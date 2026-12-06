@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import PaintIntro from '../components/PaintIntro.astro';
 ---
 
 <BaseLayout>
@@ -8,6 +9,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1>Kaio's studio</h1>
     </section>
   </main>
+  <PaintIntro />
 </BaseLayout>
 
 <style>
@@ -26,5 +28,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: clamp(2.5rem, 8vw, 6rem);
     letter-spacing: -0.02em;
     line-height: 1.1;
+  }
+
+  /* 塗り終わったら白い画面だけを残す（コンテンツは後日ここに載せる） */
+  :global(html.is-painted),
+  :global(html.is-painted body) {
+    background: #fff;
+  }
+  :global(html.is-painted) h1 {
+    opacity: 0;
   }
 </style>

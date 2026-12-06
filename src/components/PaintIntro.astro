@@ -1,0 +1,80 @@
+---
+// 開いた直後のヒーローに、左上から白い絵の具を塗り重ねて真っ白な画面にするオープニング演出。
+---
+
+<canvas class="paint-intro" aria-hidden="true"></canvas>
+<div class="paint-fallback" aria-hidden="true"></div>
+
+<script>
+  import { gsap } from 'gsap';
+
+  const root = document.documentElement;
+  const canvas = document.querySelector<HTMLCanvasElement>('.paint-intro');
+  const fallback = document.querySelector<HTMLDivElement>('.paint-fallback');
+
+  const finish = () => {
+    root.classList.add('is-painted');
+    root.dispatchEvent(new CustomEvent('paint-intro:done'));
+  };
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  async function run() {
+    if (!canvas || !fallback) return finish();
+
+    if (reduceMotion) {
+      // 動きを抑える設定では、静かにフェードするだけにする
+      canvas.remove();
+      gsap.set(fallback, { clipPath: 'none', opacity: 0 });
+      gsap.to(fallback, { opacity: 1, duration: 0.6, delay: 0.6, ease: 'sine.inOut', onComplete: finish });
+      return;
+    }
+
+    const mod = await import('../scripts/paint-intro');
+    if (mod.webglAvailable()) {
+      fallback.remove();
+      try {
+        mod.startPaintIntro({ canvas, onComplete: finish });
+        return;
+      } catch (err) {
+        console.warn('[paint-intro] WebGL failed, using fallback', err);
+      }
+    }
+
+    // WebGL が使えない環境: 左上から斜めに白を払う
+    canvas.remove();
+    const state = { p: 0 };
+    gsap.to(state, {
+      p: 1,
+      duration: 1.6,
+      delay: 0.9,
+      ease: 'power2.inOut',
+      onUpdate: () => {
+        const v = state.p * 220;
+        fallback.style.clipPath = `polygon(0 0, ${v}% 0, 0 ${v}%)`;
+      },
+      onComplete: finish,
+    });
+  }
+
+  run();
+</script>
+
+<style>
+  .paint-intro,
+  .paint-fallback {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 100;
+    pointer-events: none;
+  }
+  .paint-fallback {
+    background: #fff;
+    clip-path: polygon(0 0, 0 0, 0 0);
+  }
+  :global(html.is-painted) .paint-fallback {
+    display: none;
+  }
+</style>
