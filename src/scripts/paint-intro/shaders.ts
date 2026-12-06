@@ -59,6 +59,7 @@ export const simFrag = /* glsl */ `
   uniform float uAspect;
   uniform float uDt;
   uniform int uCount;
+  uniform float uLevel; // 0→1: 乾きながら表面がならされていく
   uniform vec4 uSegA[${MAX_SEGMENTS}]; // a.xy, b.xy（画面座標: x∈[0,aspect], y∈[0,1] 下向き）
   uniform vec4 uSegB[${MAX_SEGMENTS}]; // 始点の半幅, 始点の絵の具の残量, 開始時の筆の移動距離, シード
   uniform vec4 uSegC[${MAX_SEGMENTS}]; // 終点の半幅, 終点の残量（補間して段差を出さない）, 始点/終点を丸くつなぐか
@@ -84,7 +85,9 @@ export const simFrag = /* glsl */ `
     s.r = max(s.r, mix(s.r, max(max(n0.r, n1.r), max(n2.r, n3.r)), bleed) * 0.985);
     s.g = max(s.g * exp(-uDt * 0.9), avg.g * bleed * 0.92);
     // 湿っている間は厚みがならされ、表面が流れる
-    s.b = mix(s.b, avg.b, clamp(s.g * 0.35, 0.0, 0.35));
+    s.b = mix(s.b, avg.b, clamp(s.g * 0.35 + uLevel * 0.6, 0.0, 0.7));
+    // 仕上げでは凹凸が少しずつ沈み、最後は平らになる
+    s.b *= 1.0 - uLevel * 0.006;
 
     // ---- 筆のスタンプ ----
     for (int i = 0; i < ${MAX_SEGMENTS}; i++) {
@@ -160,7 +163,7 @@ export const displayFrag = /* glsl */ `
   uniform vec2 uResolution;
   uniform float uAspect;
   uniform float uFlood;   // 0→1: 最後に全面を白で覆う
-  uniform float uFlatten; // 0→1: 凹凸を消して真っ白な平面にする
+  uniform float uFlatten; // 0→1: 凹凸と陰影を場所ごとにならし、真っ白な平面にする
 
   ${noise}
 
@@ -175,22 +178,31 @@ export const displayFrag = /* glsl */ `
 
     // 表示解像度の細かい筆目を足して、低解像度シミュレーションのぼけを隠す
     vec2 fp = gl_FragCoord.xy / uResolution.y;
+    // 落ち着き方を場所ごとにずらす: 左上（先に塗った側）から、ムラを伴って白に馴染む
+    float diag = (p.x / uAspect + p.y) * 0.5;
+    float lag = clamp(diag * 0.6 + fbm(p * 2.2 + 3.1) * 0.5 - 0.1, 0.0, 1.0) * 0.3;
+    float settle = clamp((uFlatten - lag) / 0.7, 0.0, 1.0);
+    settle = 1.0 - (1.0 - settle) * (1.0 - settle); // 最初は素早く、白に近づくほどゆっくり
+    float relief = 1.0 - settle;
     // 筆の進行方向（画面上で右上がり45°）に沿って引き伸ばした筆目
     vec2 sp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * fp;
     float grain = fbm(sp * vec2(14.0, 520.0)) - 0.5;
-    float strength = 7.0 * (1.0 - uFlatten);
-    vec3 n = normalize(vec3((hL - hR) * strength + grain * 0.6 * s.r * (1.0 - uFlatten),
-                            (hD - hU) * strength + grain * 0.6 * s.r * (1.0 - uFlatten),
+    float strength = 7.0 * relief;
+    vec3 n = normalize(vec3((hL - hR) * strength + grain * 0.6 * s.r * relief,
+                            (hD - hU) * strength + grain * 0.6 * s.r * relief,
                             1.0));
     vec3 l = normalize(vec3(-0.55, 0.6, 0.75));
     float diff = clamp(dot(n, l), 0.0, 1.0);
     vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));
     float spec = pow(max(dot(n, h), 0.0), 60.0) * (0.15 + 0.85 * s.g);
 
-    vec3 paint = vec3(1.0, 0.996, 0.99);
-    float shade = mix(0.80 + 0.22 * diff, 1.0, uFlatten);
+    vec3 paint = mix(vec3(1.0, 0.994, 0.986), vec3(1.0), settle);
+    // 平らな面がちょうど白(1.0)になるよう、陰影は平面との差分だけで付ける。
+    // こうすると凹凸が沈むにつれて、明るさが段差なく純白へ収束する。
+    float diffFlat = l.z;
+    float shade = 0.965 + 0.35 * (diff - diffFlat) * relief - 0.035 * relief;
     // 薄い部分はわずかに冷たく、下地が透ける
-    vec3 col = paint * shade + spec * 0.35 * (1.0 - uFlatten);
+    vec3 col = paint * shade + spec * 0.35 * relief * relief;
 
     float edgeNoise = (fbm(sp * vec2(30.0, 600.0)) - 0.5) * 0.45;
     float alpha = smoothstep(0.22, 0.5, s.r + edgeNoise * (1.0 - s.r));
@@ -200,7 +212,8 @@ export const displayFrag = /* glsl */ `
     float fiber = paperFiber(p * 9.0);
     float flood = smoothstep(fiber * 0.6, fiber * 0.6 + 0.4, uFlood * 1.4 - 0.2 + s.r * 0.3);
     alpha = max(alpha, flood);
-    col = mix(col, vec3(1.0), max(flood * 0.6, uFlatten));
+    col = mix(col, vec3(1.0), max(flood * 0.35, settle * settle));
+    col = mix(col, vec3(1.0), uFlatten * uFlatten * uFlatten); // 最後の数%だけ全体で純白に揃える
     col = min(col, vec3(1.0));
 
     fragColor = vec4(col * alpha, alpha);
