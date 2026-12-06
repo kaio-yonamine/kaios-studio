@@ -1,5 +1,6 @@
 ---
-// サイトヘッダー。オープニング演出で白くなった直後（html.is-painted）に、
+// サイトヘッダー。オープニングの絵の具が白に馴染みはじめた時点（html.is-paint-settled）で、
+// 絵の具に重ねて
 // 左から順に文字がせり上がり、下の細い線が左から引かれて現れる。
 
 const links = [
@@ -87,8 +88,17 @@ const links = [
     visibility: hidden;
   }
 
-  :global(html.is-painted) .site-header {
+  :global(html.is-paint-settled) .site-header {
     visibility: visible;
+  }
+
+  /* 演出のキャンバスが外れるまでは、その上に重ねる。
+     （不透明な背景をWebGLキャンバスに重ねると描画が欠ける環境があるため、背景は白い画面になってから付ける） */
+  :global(html.is-paint-settled:not(.is-painted)) .site-header {
+    z-index: 101;
+  }
+  :global(html:not(.is-painted)) .site-header__inner {
+    background: transparent;
   }
 
   .site-header__inner {
@@ -135,7 +145,7 @@ const links = [
     transition: transform 0.9s var(--ease);
     transition-delay: calc(0.05s + var(--i, 0) * 0.08s);
   }
-  :global(html.is-painted) .reveal > span {
+  :global(html.is-paint-settled) .reveal > span {
     transform: none;
   }
 
@@ -153,7 +163,7 @@ const links = [
     transform-origin: left center;
     transition: transform 1.4s var(--ease);
   }
-  :global(html.is-painted) .site-header__rule {
+  :global(html.is-paint-settled) .site-header__rule {
     transform: scaleX(1);
   }
 

@@ -12,7 +12,11 @@
   const canvas = document.querySelector<HTMLCanvasElement>('.paint-intro');
   const fallback = document.querySelector<HTMLDivElement>('.paint-fallback');
 
+  // 絵の具が白に馴染みはじめた時点。ヘッダーなどはここから重ねて出す
+  const settle = () => root.classList.add('is-paint-settled');
+
   const finish = () => {
+    settle();
     root.classList.add('is-painted');
     root.dispatchEvent(new CustomEvent('paint-intro:done'));
   };
@@ -34,7 +38,7 @@
     if (mod.webglAvailable()) {
       fallback.remove();
       try {
-        mod.startPaintIntro({ canvas, onComplete: finish });
+        mod.startPaintIntro({ canvas, onComplete: finish, onSettled: settle });
         return;
       } catch (err) {
         console.warn('[paint-intro] WebGL failed, using fallback', err);

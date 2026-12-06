@@ -107,6 +107,8 @@ function planStrokes(aspect: number): Stroke[] {
 export interface PaintIntroOptions {
   canvas: HTMLCanvasElement;
   onComplete: () => void;
+  /** 絵の具が白に馴染みはじめ、後続の要素を重ねて出してよい時点で呼ばれる（描画には影響しない） */
+  onSettled?: () => void;
 }
 
 export function webglAvailable(): boolean {
@@ -118,7 +120,13 @@ export function webglAvailable(): boolean {
   }
 }
 
-export function startPaintIntro({ canvas, onComplete }: PaintIntroOptions) {
+export function startPaintIntro({ canvas, onComplete, onSettled }: PaintIntroOptions) {
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    onSettled?.();
+  };
   const renderer = new WebGLRenderer({
     canvas,
     alpha: true,
@@ -241,6 +249,8 @@ export function startPaintIntro({ canvas, onComplete }: PaintIntroOptions) {
   // flatten が 0.77 付近で凹凸と陰影は白と見分けがつかなくなる（最大でも 1/255 程度）。
   // 残りの見えない余韻を待たずにここで白い背景へ切り替え、後続のヘッダーを早く出す。
   tl.call(() => cleanup(true), [], strokesEnd - 0.3 + 2.8 * 0.68);
+  // 凹凸がうっすら残る段階（flatten 0.43 付近）から、ヘッダーなどを重ねて出し始める
+  tl.call(settle, [], strokesEnd - 0.3 + 2.8 * 0.45);
 
   let segCount = 0;
   function pushSegments() {
@@ -310,6 +320,7 @@ export function startPaintIntro({ canvas, onComplete }: PaintIntroOptions) {
     disposed = true;
     cancelAnimationFrame(raf);
     tl.kill();
+    settle();
     onComplete();
     if (completed) {
       // 白い背景に切り替わったあとでキャンバスを外す
