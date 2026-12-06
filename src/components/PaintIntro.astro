@@ -23,8 +23,17 @@
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // ヒーローの文字が筆の書体で表示されてから塗りはじめる（読み込みが遅くても最大1.5秒で始める）
+  const fontsReady = () =>
+    Promise.race([
+      document.fonts?.load("1em 'Kaushan Script'") ?? Promise.resolve(),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]).catch(() => undefined);
+
   async function run() {
     if (!canvas || !fallback) return finish();
+
+    await fontsReady();
 
     if (reduceMotion) {
       // 動きを抑える設定では、静かにフェードするだけにする
