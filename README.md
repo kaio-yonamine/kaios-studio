@@ -4,6 +4,7 @@ Kaio's studio のオフィシャルサイト。
 
 - フレームワーク: [Astro](https://astro.build/)（静的サイト生成）
 - ホスティング: Cloudflare Workers（静的アセット配信）
+- 公開URL: https://kaios.studio （workers.dev: https://kaios-studio.kaioyonamine66.workers.dev）
 
 ## ディレクトリ構成
 
