@@ -369,7 +369,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     transition-delay: calc(0.2s + var(--i, 0) * 0.07s);
   }
 
-  /* ヘッダーのすぐ下に置く Close の行（スクロールしても残る） */
+  /* ヘッダーのすぐ下に置く Close の行（スクロールしても同じ位置に残る） */
   .contact__bar {
     position: sticky;
     top: 0;
@@ -380,8 +380,14 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     /* 本文と同じ幅にそろえ、Close をフォーム（Name 欄）の右上に置く */
     max-width: 78rem;
     height: 3.5rem;
+    /* 場所を取らず本文の上に重ねる。背景を持たないので、スクロールした本文は
+       ヘッダーの線（パネルの上端）でちょうど隠れる */
+    margin-bottom: -3.5rem;
     padding: 0 var(--pad-x);
-    background: #fff;
+    pointer-events: none;
+  }
+  .contact__bar > * {
+    pointer-events: auto;
   }
   /* ロゴ・見出し・ボタンは筆で描いたような書体。日本語の本文と入力欄は読みやすさを優先して --font-sans のまま */
   .contact__title,
@@ -442,7 +448,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
     gap: clamp(2.5rem, 6vw, 6rem);
     max-width: 78rem;
-    padding: clamp(0.5rem, 3vh, 2.5rem) var(--pad-x) clamp(4rem, 12vh, 8rem);
+    padding: calc(3.5rem + clamp(0.5rem, 3vh, 2.5rem)) var(--pad-x) clamp(4rem, 12vh, 8rem);
   }
 
   .contact__title {
@@ -679,7 +685,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     .contact__body {
       grid-template-columns: 1fr;
       gap: 2.5rem;
-      padding-top: 2.5rem;
+      padding-top: 6rem;
     }
     .contact__title {
       margin-bottom: 1rem;
