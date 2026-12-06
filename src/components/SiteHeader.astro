@@ -1,0 +1,272 @@
+---
+// サイトヘッダー。オープニング演出で白くなった後（html.is-painted）に、
+// 左から順に文字がせり上がり、下の細い線が左から引かれて現れる。
+
+const links = [
+  { href: '#works', label: 'Works' },
+  { href: '#about', label: 'About' },
+  { href: '#contact', label: 'Contact' },
+];
+---
+
+<header class="site-header">
+  <div class="site-header__inner">
+    <a class="site-header__logo" href="/" style="--i: 0">
+      <span class="reveal"><span>Kaio's studio</span></span>
+    </a>
+
+    <button
+      class="site-header__toggle"
+      type="button"
+      aria-expanded="false"
+      aria-controls="site-nav"
+      style="--i: 1"
+    >
+      <span class="reveal"><span class="site-header__toggle-label">Menu</span></span>
+    </button>
+
+    <nav id="site-nav" class="site-header__nav" aria-label="メインメニュー">
+      <ul>
+        {
+          links.map((link, index) => (
+            <li style={`--i: ${index + 1}`}>
+              <a href={link.href}>
+                <span class="reveal">
+                  <span>{link.label}</span>
+                </span>
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+  </div>
+  <span class="site-header__rule" aria-hidden="true"></span>
+</header>
+
+<script>
+  const header = document.querySelector<HTMLElement>('.site-header');
+  const toggle = header?.querySelector<HTMLButtonElement>('.site-header__toggle');
+  const label = header?.querySelector<HTMLElement>('.site-header__toggle-label');
+  const nav = header?.querySelector<HTMLElement>('.site-header__nav');
+
+  if (header && toggle && label && nav) {
+    const setOpen = (open: boolean) => {
+      header.classList.toggle('is-open', open);
+      toggle.setAttribute('aria-expanded', String(open));
+      label.textContent = open ? 'Close' : 'Menu';
+      document.documentElement.classList.toggle('is-menu-open', open);
+    };
+
+    toggle.addEventListener('click', () => setOpen(!header.classList.contains('is-open')));
+    nav.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('a')) setOpen(false);
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && header.classList.contains('is-open')) {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+    window.matchMedia('(min-width: 768px)').addEventListener('change', (e) => {
+      if (e.matches) setOpen(false);
+    });
+  }
+</script>
+
+<style>
+  .site-header {
+    --ink: #111;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --pad-x: clamp(1.25rem, 4vw, 3rem);
+
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 50;
+    color: var(--ink);
+    visibility: hidden;
+  }
+
+  :global(html.is-painted) .site-header {
+    visibility: visible;
+  }
+
+  .site-header__inner {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2rem;
+    height: clamp(4rem, 8vw, 5.5rem);
+    padding: 0 var(--pad-x);
+    background: #fff;
+  }
+
+  .site-header a,
+  .site-header button {
+    color: inherit;
+    text-decoration: none;
+    font: inherit;
+  }
+
+  .site-header__logo,
+  .site-header__toggle {
+    position: relative;
+    z-index: 2;
+  }
+
+  .site-header .site-header__logo {
+    font-weight: 700;
+    font-size: 1.125rem;
+    letter-spacing: -0.01em;
+  }
+
+  /* 文字がマスクの下からせり上がる */
+  .reveal {
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: bottom;
+    padding-bottom: 0.1em;
+  }
+  .reveal > span {
+    display: inline-block;
+    transform: translateY(110%);
+    transition: transform 0.9s var(--ease);
+    transition-delay: calc(0.25s + var(--i, 0) * 0.08s);
+  }
+  :global(html.is-painted) .reveal > span {
+    transform: none;
+  }
+
+  /* ヘッダー下の細い線（絵の具と同じく左から引かれる） */
+  .site-header__rule {
+    position: absolute;
+    left: var(--pad-x);
+    right: var(--pad-x);
+    bottom: 0;
+    z-index: 2;
+    height: 1px;
+    background: currentColor;
+    opacity: 0.14;
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform 1.4s var(--ease) 0.2s;
+  }
+  :global(html.is-painted) .site-header__rule {
+    transform: scaleX(1);
+  }
+
+  .site-header__nav ul {
+    display: flex;
+    gap: clamp(1.5rem, 3vw, 2.75rem);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .site-header__nav a {
+    position: relative;
+    display: inline-block;
+    font-size: 0.9375rem;
+    letter-spacing: 0.02em;
+  }
+
+  /* ホバー時に下線が左から伸びる */
+  .site-header__nav a::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1px;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: right center;
+    transition: transform 0.5s var(--ease);
+  }
+  .site-header__nav a:hover::after,
+  .site-header__nav a:focus-visible::after {
+    transform: scaleX(1);
+    transform-origin: left center;
+  }
+
+  .site-header a:focus-visible,
+  .site-header button:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: 6px;
+  }
+
+  .site-header .site-header__toggle {
+    display: none;
+    padding: 0.5rem 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    font-size: 0.9375rem;
+    letter-spacing: 0.02em;
+  }
+
+  /* モバイル: 「Menu」で全画面の白いメニューを開く */
+  @media (max-width: 767px) {
+    .site-header .site-header__toggle {
+      display: block;
+    }
+
+    .site-header__nav {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: flex;
+      align-items: flex-end;
+      padding: 0 var(--pad-x) clamp(3rem, 12vh, 6rem);
+      background: #fff;
+      clip-path: inset(0 0 100% 0);
+      visibility: hidden;
+      transition:
+        clip-path 0.7s var(--ease),
+        visibility 0s linear 0.7s;
+    }
+
+    .site-header__nav ul {
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .site-header__nav a {
+      font-size: clamp(2.25rem, 11vw, 3rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .site-header .site-header__nav .reveal > span {
+      transform: translateY(110%);
+      transition-delay: 0s;
+    }
+
+    .site-header.is-open .site-header__nav {
+      clip-path: inset(0 0 0 0);
+      visibility: visible;
+      transition: clip-path 0.7s var(--ease);
+    }
+
+    .site-header.is-open .site-header__nav .reveal > span {
+      transform: none;
+      transition-delay: calc(0.15s + var(--i, 0) * 0.07s);
+    }
+
+    :global(html.is-menu-open) {
+      overflow: hidden;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reveal > span,
+    .site-header__rule,
+    .site-header__nav,
+    .site-header__nav a::after {
+      transition-duration: 0.01s !important;
+      transition-delay: 0s !important;
+    }
+  }
+</style>
