@@ -1,6 +1,6 @@
 ---
-// お問い合わせパネル。ヘッダーの Contact（#contact へのリンク）で、白い面が上から下へ
-// 引かれて現れる。中の文字はヘッダーと同じく下からせり上がり、入力欄の線は左から引かれる。
+// お問い合わせパネル。ヘッダーの Contact（#contact へのリンク）で、ヘッダーの下に
+// 白い面が上から下へ引かれて現れる。ヘッダー（ロゴ・ナビ）は表示したまま動かさない。中の文字はヘッダーと同じく下からせり上がり、入力欄の線は左から引かれる。
 // 送信先は Worker の /api/contact（worker/index.ts）。
 import { TURNSTILE_SITE_KEY } from '../config/contact';
 ---
@@ -15,11 +15,9 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
   data-sitekey={TURNSTILE_SITE_KEY}
 >
   <div class="contact__bar">
-    <span class="contact__logo reveal" style="--i: 0"><span>Kaio's studio</span></span>
     <button class="contact__close" type="button" data-contact-close style="--i: 1">
       <span class="reveal"><span>Close</span></span>
     </button>
-    <span class="contact__rule" aria-hidden="true"></span>
   </div>
 
   <div class="contact__body">
@@ -154,7 +152,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     // --- 開閉 ---
     const others = () =>
       Array.from(document.body.children).filter(
-        (el): el is HTMLElement => el instanceof HTMLElement && el !== panel && el.tagName !== 'SCRIPT',
+        (el): el is HTMLElement => el instanceof HTMLElement && el !== panel && el.tagName !== 'SCRIPT' && !el.classList.contains('site-header'),
       );
 
     const open = () => {
@@ -197,7 +195,10 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
       if (link) {
         e.preventDefault();
         open();
+        return;
       }
+      // 開いている間にヘッダーのほかのリンク（ロゴ・Works など）を押したら閉じる
+      if ((e.target as HTMLElement).closest('.site-header a')) close();
     });
     panel.querySelector('[data-contact-close]')?.addEventListener('click', close);
     window.addEventListener('keydown', (e) => {
@@ -308,9 +309,10 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
     --pad-x: clamp(1.25rem, 4vw, 3rem);
 
+    /* ヘッダー（z-index: 50）の下に敷き、ヘッダーの高さぶん下から始める */
     position: fixed;
-    inset: 0;
-    z-index: 60;
+    inset: clamp(4rem, 8vw, 5.5rem) 0 0 0;
+    z-index: 40;
     overflow-y: auto;
     overscroll-behavior: contain;
     color: var(--ink);
@@ -327,6 +329,11 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
 
   :global(html.is-contact-open) {
     overflow: hidden;
+  }
+  /* 開いている間はヘッダーの Contact に下線を引いたままにする */
+  :global(html.is-contact-open .site-header__nav a[href='#contact']::after) {
+    transform: scaleX(1);
+    transform-origin: left center;
   }
 
   /* 文字がマスクの下からせり上がる（ヘッダーと同じ動き） */
@@ -349,20 +356,19 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     transition-delay: calc(0.2s + var(--i, 0) * 0.07s);
   }
 
-  /* 上部のバー（ヘッダーと同じ高さ・位置） */
+  /* ヘッダーのすぐ下に置く Close の行（スクロールしても残る） */
   .contact__bar {
     position: sticky;
     top: 0;
     z-index: 2;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    height: clamp(4rem, 8vw, 5.5rem);
+    justify-content: flex-end;
+    height: 3.5rem;
     padding: 0 var(--pad-x);
     background: #fff;
   }
   /* ロゴ・見出し・ボタンは筆で描いたような書体。日本語の本文と入力欄は読みやすさを優先して --font-sans のまま */
-  .contact__logo,
   .contact__close,
   .contact__title,
   .contact__submit,
@@ -373,9 +379,6 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     letter-spacing: 0.01em;
   }
 
-  .contact__logo {
-    font-size: 1.5rem;
-  }
   .contact__close {
     padding: 0.5rem 0;
     border: 0;
@@ -384,22 +387,13 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     font-size: 1.125rem;
     cursor: pointer;
   }
-  .contact__rule {
-    position: absolute;
-    left: var(--pad-x);
-    right: var(--pad-x);
-    bottom: 0;
-    height: 1px;
-    background: currentColor;
-    opacity: 0.14;
-  }
 
   .contact__body {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
     gap: clamp(2.5rem, 6vw, 6rem);
     max-width: 78rem;
-    padding: clamp(3rem, 9vh, 6.5rem) var(--pad-x) clamp(4rem, 12vh, 8rem);
+    padding: clamp(0.5rem, 3vh, 2.5rem) var(--pad-x) clamp(4rem, 12vh, 8rem);
   }
 
   .contact__title {
