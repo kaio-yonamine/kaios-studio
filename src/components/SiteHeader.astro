@@ -1,5 +1,5 @@
 ---
-// サイトヘッダー。オープニング演出で白くなった後（html.is-painted）に、
+// サイトヘッダー。オープニング演出で白くなった直後（html.is-painted）に、
 // 左から順に文字がせり上がり、下の細い線が左から引かれて現れる。
 
 const links = [
@@ -133,7 +133,7 @@ const links = [
     display: inline-block;
     transform: translateY(110%);
     transition: transform 0.9s var(--ease);
-    transition-delay: calc(0.25s + var(--i, 0) * 0.08s);
+    transition-delay: calc(0.05s + var(--i, 0) * 0.08s);
   }
   :global(html.is-painted) .reveal > span {
     transform: none;
@@ -151,7 +151,7 @@ const links = [
     opacity: 0.14;
     transform: scaleX(0);
     transform-origin: left center;
-    transition: transform 1.4s var(--ease) 0.2s;
+    transition: transform 1.4s var(--ease);
   }
   :global(html.is-painted) .site-header__rule {
     transform: scaleX(1);

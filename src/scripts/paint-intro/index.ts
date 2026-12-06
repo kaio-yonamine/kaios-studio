@@ -238,6 +238,9 @@ export function startPaintIntro({ canvas, onComplete }: PaintIntroOptions) {
   // （高さをぼかしてならすと、細い筆目が幅の広い影に変わって一瞬暗く見えるため使わない）
   tl.to(finish, { flood: 1, duration: 1.1, ease: 'power2.inOut' }, strokesEnd - 0.35);
   tl.to(finish, { flatten: 1, duration: 2.8, ease: 'sine.inOut' }, strokesEnd - 0.3);
+  // flatten が 0.77 付近で凹凸と陰影は白と見分けがつかなくなる（最大でも 1/255 程度）。
+  // 残りの見えない余韻を待たずにここで白い背景へ切り替え、後続のヘッダーを早く出す。
+  tl.call(() => cleanup(true), [], strokesEnd - 0.3 + 2.8 * 0.68);
 
   let segCount = 0;
   function pushSegments() {

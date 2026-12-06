@@ -74,6 +74,8 @@
     background: #fff;
     clip-path: polygon(0 0, 0 0, 0 0);
   }
+  /* 背景が白に切り替わった時点で、白一色のキャンバスは同じフレームで隠す */
+  :global(html.is-painted) .paint-intro,
   :global(html.is-painted) .paint-fallback {
     display: none;
   }
