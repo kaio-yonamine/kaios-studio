@@ -59,7 +59,6 @@ export const simFrag = /* glsl */ `
   uniform float uAspect;
   uniform float uDt;
   uniform int uCount;
-  uniform float uLevel; // 0→1: 乾きながら表面がならされていく
   uniform vec4 uSegA[${MAX_SEGMENTS}]; // a.xy, b.xy（画面座標: x∈[0,aspect], y∈[0,1] 下向き）
   uniform vec4 uSegB[${MAX_SEGMENTS}]; // 始点の半幅, 始点の絵の具の残量, 開始時の筆の移動距離, シード
   uniform vec4 uSegC[${MAX_SEGMENTS}]; // 終点の半幅, 終点の残量（補間して段差を出さない）, 始点/終点を丸くつなぐか
@@ -85,9 +84,7 @@ export const simFrag = /* glsl */ `
     s.r = max(s.r, mix(s.r, max(max(n0.r, n1.r), max(n2.r, n3.r)), bleed) * 0.985);
     s.g = max(s.g * exp(-uDt * 0.9), avg.g * bleed * 0.92);
     // 湿っている間は厚みがならされ、表面が流れる
-    s.b = mix(s.b, avg.b, clamp(s.g * 0.35 + uLevel * 0.6, 0.0, 0.7));
-    // 仕上げでは凹凸が少しずつ沈み、最後は平らになる
-    s.b *= 1.0 - uLevel * 0.006;
+    s.b = mix(s.b, avg.b, clamp(s.g * 0.35, 0.0, 0.35));
 
     // ---- 筆のスタンプ ----
     for (int i = 0; i < ${MAX_SEGMENTS}; i++) {

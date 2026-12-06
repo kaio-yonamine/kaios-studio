@@ -176,7 +176,6 @@ export function startPaintIntro({ canvas, onComplete }: PaintIntroOptions) {
       uAspect: { value: aspect },
       uDt: { value: 1 / 60 },
       uCount: { value: 0 },
-      uLevel: { value: 0 },
       uSegA: { value: segA },
       uSegB: { value: segB },
       uSegC: { value: segC },
@@ -224,7 +223,7 @@ export function startPaintIntro({ canvas, onComplete }: PaintIntroOptions) {
   }
 
   const strokes = planStrokes(aspect);
-  const finish = { flood: 0, level: 0, flatten: 0 };
+  const finish = { flood: 0, flatten: 0 };
 
   // ---- タイムライン ----
   const tl = gsap.timeline({ paused: true, delay: 0.9, onComplete: () => cleanup(true) });
@@ -235,9 +234,9 @@ export function startPaintIntro({ canvas, onComplete }: PaintIntroOptions) {
     tl.to(s, { progress: 1, duration: dur, ease: 'power3.inOut' }, i * stagger);
   });
   const strokesEnd = tl.duration();
-  // 塗り終わり: 隙間を埋めつつ、絵の具が乾いて凹凸と陰影がゆっくり沈み、白に馴染む
+  // 塗り終わり: 隙間を埋めつつ、凹凸と陰影を表示側でゆっくり弱めて白に馴染ませる。
+  // （高さをぼかしてならすと、細い筆目が幅の広い影に変わって一瞬暗く見えるため使わない）
   tl.to(finish, { flood: 1, duration: 1.1, ease: 'power2.inOut' }, strokesEnd - 0.35);
-  tl.to(finish, { level: 1, duration: 2.0, ease: 'sine.inOut' }, strokesEnd - 0.2);
   tl.to(finish, { flatten: 1, duration: 2.8, ease: 'sine.inOut' }, strokesEnd - 0.3);
 
   let segCount = 0;
@@ -274,7 +273,6 @@ export function startPaintIntro({ canvas, onComplete }: PaintIntroOptions) {
   function simStep(dt: number, withStamps: boolean) {
     simMat.uniforms.uState.value = read.texture;
     simMat.uniforms.uDt.value = dt;
-    simMat.uniforms.uLevel.value = finish.level;
     simMat.uniforms.uCount.value = withStamps ? segCount : 0;
     quad.material = simMat;
     renderer.setRenderTarget(write);
