@@ -145,6 +145,8 @@ export const simFrag = /* glsl */ `
       s.b = max(s.b, h);
     }
 
+    // 一部のGPUで NaN が出ると、その画素が黒い点として残り続けるため除去する
+    if (any(isnan(s)) || any(isinf(s))) s = vec4(avg.rgb, 0.0);
     fragColor = clamp(s, 0.0, 1.0);
   }
 `;
@@ -183,7 +185,12 @@ export const displayFrag = /* glsl */ `
     float relief = 1.0 - settle;
     // 筆の進行方向（画面上で右上がり45°）に沿って引き伸ばした筆目
     vec2 sp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * fp;
-    float grain = fbm(sp * vec2(14.0, 520.0)) - 0.5;
+    // 画素より細かい模様はちらつき（エイリアシング）になるため、
+    // 最も細かい成分でも数ピクセル幅に収まる周波数に抑える
+    float pxPerUnit = uResolution.y;
+    float fine = min(1.0, pxPerUnit / 1400.0);
+    float grain = vnoise(sp * vec2(10.0, 150.0)) * 0.6
+                + vnoise(sp * vec2(18.0, 150.0 + 170.0 * fine) + 7.3) * 0.4 - 0.5;
     float strength = 7.0 * relief;
     vec3 n = normalize(vec3((hL - hR) * strength + grain * 0.6 * s.r * relief,
                             (hD - hU) * strength + grain * 0.6 * s.r * relief,
@@ -198,18 +205,18 @@ export const displayFrag = /* glsl */ `
     // こうすると凹凸が沈むにつれて、明るさが段差なく純白へ収束する。
     float diffFlat = l.z;
     float shade = 0.965 + 0.35 * (diff - diffFlat) * relief - 0.035 * relief;
-    // 薄い部分はわずかに冷たく、下地が透ける
     vec3 col = paint * shade + spec * 0.35 * relief * relief;
 
-    float edgeNoise = (fbm(sp * vec2(30.0, 600.0)) - 0.5) * 0.45;
+    float edgeNoise = (vnoise(sp * vec2(24.0, 160.0 + 160.0 * fine)) - 0.5) * 0.45;
     float alpha = smoothstep(0.22, 0.5, s.r + edgeNoise * (1.0 - s.r));
-    alpha *= mix(0.86, 1.0, smoothstep(0.08, 0.35, s.b)); // 薄塗りは半透明
+    // 絵の具は不透明に保つ（半透明だと黒い下地が透け、仕上げで灰色のまだらが出る）
 
-    // 仕上げのひと塗り: 紙の繊維に沿ってにじむように残りを埋める
-    float fiber = paperFiber(p * 9.0);
-    float flood = smoothstep(fiber * 0.6, fiber * 0.6 + 0.4, uFlood * 1.4 - 0.2 + s.r * 0.3);
+    // 仕上げのひと塗り: 残った隙間を、なめらかなムラで広がる白で埋める。
+    // 細かい繊維ノイズでマスクすると、埋まる途中がざらついた黒い点々に見えるため使わない。
+    float floodLag = fbm(p * 1.6 + 9.7) * 0.5 + diag * 0.3;
+    float flood = smoothstep(floodLag, floodLag + 0.35, uFlood * 1.15);
     alpha = max(alpha, flood);
-    col = mix(col, vec3(1.0), max(flood * 0.35, settle * settle));
+    col = mix(col, vec3(1.0), max(flood * (1.0 - s.r) * 0.6, settle * settle));
     col = mix(col, vec3(1.0), uFlatten * uFlatten * uFlatten); // 最後の数%だけ全体で純白に揃える
     col = min(col, vec3(1.0));
 
