@@ -515,9 +515,11 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     margin-bottom: 1.5rem;
   }
 
+  /* Send は右端に置き、状態メッセージはその左に出す */
   .contact__actions {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 1.5rem;
     flex-wrap: wrap;
     opacity: 0;
@@ -544,7 +546,6 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     width: 3rem;
     height: 1px;
     background: currentColor;
-    transition: width 0.5s var(--ease);
   }
   .contact__arrow::after {
     content: '';
@@ -559,7 +560,18 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
   }
   .contact__submit:hover .contact__arrow,
   .contact__submit:focus-visible .contact__arrow {
-    width: 4.25rem;
+    animation: contact-draw 0.7s var(--ease);
+  }
+  /* ホバーで矢印を左から引き直す（右端からはみ出さないように） */
+  @keyframes contact-draw {
+    from {
+      transform: scaleX(0);
+      transform-origin: left center;
+    }
+    to {
+      transform: scaleX(1);
+      transform-origin: left center;
+    }
   }
   .contact__submit:disabled {
     cursor: default;
@@ -587,6 +599,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
   }
 
   .contact__status {
+    order: -1;
     margin: 0;
     font-size: 0.8125rem;
     opacity: 0.72;
