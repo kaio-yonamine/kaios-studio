@@ -334,7 +334,9 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     display: inline-block;
     overflow: hidden;
     vertical-align: bottom;
-    padding-bottom: 0.1em;
+    /* 筆の書体は払いが字幅の外にはみ出すので、左右にも余白をとって切れないようにする */
+    padding: 0 0.2em 0.1em;
+    margin: 0 -0.2em;
   }
   .reveal > span {
     display: inline-block;
@@ -359,19 +361,27 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     padding: 0 var(--pad-x);
     background: #fff;
   }
+  /* ロゴ・見出し・ボタンは筆で描いたような書体。日本語の本文と入力欄は読みやすさを優先して --font-sans のまま */
+  .contact__logo,
+  .contact__close,
+  .contact__title,
+  .contact__submit,
+  .contact__done-title {
+    font-family: var(--font-paint);
+    font-weight: 400;
+    font-synthesis: none;
+    letter-spacing: 0.01em;
+  }
+
   .contact__logo {
-    font-weight: 700;
-    font-size: 1.125rem;
-    letter-spacing: -0.01em;
+    font-size: 1.5rem;
   }
   .contact__close {
     padding: 0.5rem 0;
     border: 0;
     background: none;
     color: inherit;
-    font: inherit;
-    font-size: 0.9375rem;
-    letter-spacing: 0.02em;
+    font-size: 1.125rem;
     cursor: pointer;
   }
   .contact__rule {
@@ -394,10 +404,8 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
 
   .contact__title {
     margin: 0 0 1.75rem;
-    font-weight: 700;
-    font-size: clamp(2.75rem, 7vw, 5.5rem);
-    letter-spacing: -0.03em;
-    line-height: 1;
+    font-size: clamp(3rem, 7.5vw, 6rem);
+    line-height: 1.1;
   }
   .contact__lead {
     margin: 0;
@@ -528,10 +536,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     border: 0;
     background: none;
     color: inherit;
-    font: inherit;
-    font-weight: 700;
-    font-size: 1.125rem;
-    letter-spacing: 0.01em;
+    font-size: 1.5rem;
     cursor: pointer;
   }
   .contact__arrow {
@@ -596,9 +601,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
   }
   .contact__done-title {
     margin: 0 0 1rem;
-    font-weight: 700;
-    font-size: clamp(1.75rem, 3.5vw, 2.5rem);
-    letter-spacing: -0.02em;
+    font-size: clamp(2rem, 4vw, 2.75rem);
     line-height: 1.2;
   }
   .contact__done:not([hidden]) {

@@ -126,10 +126,18 @@ const links = [
     z-index: 2;
   }
 
+  /* ロゴとナビは筆で描いたような書体（global.css の --font-paint） */
+  .site-header .site-header__logo,
+  .site-header .site-header__nav a,
+  .site-header .site-header__toggle {
+    font-family: var(--font-paint);
+    font-weight: 400;
+    font-synthesis: none;
+    letter-spacing: 0.01em;
+  }
+
   .site-header .site-header__logo {
-    font-weight: 700;
-    font-size: 1.125rem;
-    letter-spacing: -0.01em;
+    font-size: 1.5rem;
   }
 
   /* 文字がマスクの下からせり上がる */
@@ -137,7 +145,9 @@ const links = [
     display: inline-block;
     overflow: hidden;
     vertical-align: bottom;
-    padding-bottom: 0.1em;
+    /* 筆の書体は払いが字幅の外にはみ出すので、左右にも余白をとって切れないようにする */
+    padding: 0 0.2em 0.1em;
+    margin: 0 -0.2em;
   }
   .reveal > span {
     display: inline-block;
@@ -178,8 +188,7 @@ const links = [
   .site-header__nav a {
     position: relative;
     display: inline-block;
-    font-size: 0.9375rem;
-    letter-spacing: 0.02em;
+    font-size: 1.125rem;
   }
 
   /* ホバー時に下線が左から伸びる */
@@ -213,8 +222,7 @@ const links = [
     border: 0;
     background: none;
     cursor: pointer;
-    font-size: 0.9375rem;
-    letter-spacing: 0.02em;
+    font-size: 1.125rem;
   }
 
   /* モバイル: 「Menu」で全画面の白いメニューを開く */
@@ -244,9 +252,7 @@ const links = [
     }
 
     .site-header__nav a {
-      font-size: clamp(2.25rem, 11vw, 3rem);
-      font-weight: 700;
-      letter-spacing: -0.02em;
+      font-size: clamp(2.5rem, 12vw, 3.25rem);
     }
 
     .site-header .site-header__nav .reveal > span {
