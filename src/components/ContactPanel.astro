@@ -15,8 +15,21 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
   data-sitekey={TURNSTILE_SITE_KEY}
 >
   <div class="contact__bar">
-    <button class="contact__close" type="button" data-contact-close style="--i: 1">
-      <span class="reveal"><span>Close</span></span>
+    <button class="contact__close" type="button" data-contact-close aria-label="Close">
+      <!-- 筆で払ったような ×。開くと2画が順に引かれる -->
+      <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <defs>
+          <mask id="contact-close-m1" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+            <path class="contact__close-draw" d="M7.5 6.5 Q 15 16.5 25.5 25.5" />
+          </mask>
+          <mask id="contact-close-m2" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+            <path class="contact__close-draw" d="M24.5 6 Q 15.5 15 6.5 25.5" />
+          </mask>
+        </defs>
+        <!-- 入りで押さえて抜きで細く払う形。マスクの線を伸ばして描く -->
+        <path class="contact__close-ink" mask="url(#contact-close-m1)" d="M7.36 6.61 L7.60 8.40 L8.20 9.96 L8.97 11.40 L10.07 12.60 L11.19 13.77 L12.34 14.94 L13.51 16.10 L14.71 17.24 L15.93 18.36 L17.18 19.48 L18.46 20.57 L19.76 21.65 L21.10 22.70 L22.47 23.73 L23.90 24.71 L25.39 25.63 L25.61 25.37 L24.50 24.03 L23.37 22.74 L22.24 21.48 L21.11 20.23 L20.00 18.98 L18.91 17.74 L17.84 16.50 L16.79 15.26 L15.76 14.02 L14.75 12.78 L13.77 11.53 L12.81 10.28 L11.87 9.03 L10.65 8.01 L9.30 7.09 L7.64 6.39 Z" />
+        <path class="contact__close-ink" mask="url(#contact-close-m2)" d="M24.38 5.88 L22.61 6.38 L21.13 7.18 L19.78 8.12 L18.71 9.35 L17.64 10.59 L16.57 11.85 L15.51 13.12 L14.45 14.40 L13.39 15.70 L12.34 17.01 L11.30 18.34 L10.27 19.69 L9.25 21.06 L8.25 22.46 L7.28 23.89 L6.37 25.39 L6.63 25.61 L7.97 24.49 L9.25 23.34 L10.50 22.17 L11.73 20.99 L12.95 19.82 L14.16 18.66 L15.36 17.50 L16.55 16.35 L17.74 15.21 L18.93 14.07 L20.11 12.95 L21.29 11.84 L22.47 10.73 L23.37 9.37 L24.14 7.89 L24.62 6.12 Z" />
+      </svg>
     </button>
   </div>
 
@@ -371,7 +384,6 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     background: #fff;
   }
   /* ロゴ・見出し・ボタンは筆で描いたような書体。日本語の本文と入力欄は読みやすさを優先して --font-sans のまま */
-  .contact__close,
   .contact__title,
   .contact__submit,
   .contact__done-title {
@@ -382,12 +394,47 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
   }
 
   .contact__close {
-    padding: 0.5rem 0;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin-right: -0.6rem;
+    padding: 0;
     border: 0;
     background: none;
     color: inherit;
-    font-size: 1.125rem;
     cursor: pointer;
+  }
+  .contact__close svg {
+    width: 1.625rem;
+    height: 1.625rem;
+    overflow: visible;
+    transition: transform 0.6s var(--ease);
+  }
+  .contact__close:hover svg,
+  .contact__close:focus-visible svg {
+    transform: rotate(90deg);
+  }
+  .contact__close-ink {
+    fill: currentColor;
+  }
+  /* マスクの線。開くたびに1画ずつ引く */
+  .contact__close-draw {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 8;
+    stroke-linecap: round;
+    stroke-dasharray: 30;
+    stroke-dashoffset: 30;
+    transition: stroke-dashoffset 0.3s var(--ease);
+  }
+  .contact.is-open .contact__close-draw {
+    stroke-dashoffset: 0;
+    transition-duration: 0.55s;
+    transition-delay: 0.35s;
+  }
+  .contact.is-open #contact-close-m2 .contact__close-draw {
+    transition-delay: 0.6s;
   }
 
   .contact__body {
@@ -648,7 +695,9 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     .field,
     .field__line,
     .contact__actions,
-    .contact__arrow {
+    .contact__arrow,
+    .contact__close svg,
+    .contact__close-draw {
       transition-duration: 0.01s !important;
       transition-delay: 0s !important;
       animation: none !important;
