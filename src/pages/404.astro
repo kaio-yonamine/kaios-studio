@@ -1,0 +1,24 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="404 | Kaio's studio">
+  <main class="notfound">
+    <p>404 — Page not found</p>
+    <a href="/">Kaio's studio</a>
+  </main>
+</BaseLayout>
+
+<style>
+  .notfound {
+    min-height: 100svh;
+    display: grid;
+    place-content: center;
+    gap: 1rem;
+    text-align: center;
+  }
+  a {
+    color: inherit;
+    font-weight: 700;
+  }
+</style>
