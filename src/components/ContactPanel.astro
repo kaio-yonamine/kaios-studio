@@ -1,0 +1,645 @@
+---
+// お問い合わせパネル。ヘッダーの Contact（#contact へのリンク）で、白い面が上から下へ
+// 引かれて現れる。中の文字はヘッダーと同じく下からせり上がり、入力欄の線は左から引かれる。
+// 送信先は Worker の /api/contact（worker/index.ts）。
+import { TURNSTILE_SITE_KEY } from '../config/contact';
+---
+
+<div
+  class="contact"
+  id="contact"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="contact-title"
+  hidden
+  data-sitekey={TURNSTILE_SITE_KEY}
+>
+  <div class="contact__bar">
+    <span class="contact__logo reveal" style="--i: 0"><span>Kaio's studio</span></span>
+    <button class="contact__close" type="button" data-contact-close style="--i: 1">
+      <span class="reveal"><span>Close</span></span>
+    </button>
+    <span class="contact__rule" aria-hidden="true"></span>
+  </div>
+
+  <div class="contact__body">
+    <div class="contact__intro">
+      <h2 id="contact-title" class="contact__title">
+        <span class="reveal" style="--i: 1"><span>Contact</span></span>
+      </h2>
+      <p class="contact__lead">
+        <span class="reveal" style="--i: 2"><span>お仕事のご依頼やご相談は、</span></span><br />
+        <span class="reveal" style="--i: 3"><span>こちらのフォームからお送りください。</span></span>
+      </p>
+    </div>
+
+    <form class="contact__form" action="/api/contact" method="post" novalidate>
+      <div class="field" style="--i: 3">
+        <label for="contact-name">Name<span class="field__ja">お名前</span><em>必須</em></label>
+        <input id="contact-name" name="name" type="text" autocomplete="name" maxlength="100" required />
+        <span class="field__line" aria-hidden="true"></span>
+        <p class="field__error" id="contact-name-error" aria-live="polite"></p>
+      </div>
+
+      <div class="field" style="--i: 4">
+        <label for="contact-email">Email<span class="field__ja">メールアドレス</span><em>必須</em></label>
+        <input
+          id="contact-email"
+          name="email"
+          type="email"
+          autocomplete="email"
+          inputmode="email"
+          maxlength="254"
+          required
+        />
+        <span class="field__line" aria-hidden="true"></span>
+        <p class="field__error" id="contact-email-error" aria-live="polite"></p>
+      </div>
+
+      <div class="field" style="--i: 5">
+        <label for="contact-phone">Phone<span class="field__ja">電話番号</span><em>任意</em></label>
+        <input id="contact-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="30" />
+        <span class="field__line" aria-hidden="true"></span>
+        <p class="field__error" id="contact-phone-error" aria-live="polite"></p>
+      </div>
+
+      <div class="field" style="--i: 6">
+        <label for="contact-message">Message<span class="field__ja">お問い合わせ内容</span><em>必須</em></label>
+        <textarea id="contact-message" name="message" rows="5" maxlength="5000" required></textarea>
+        <span class="field__line" aria-hidden="true"></span>
+        <p class="field__error" id="contact-message-error" aria-live="polite"></p>
+      </div>
+
+      <!-- ボット対策の見えない入力欄 -->
+      <div class="contact__trap" aria-hidden="true">
+        <label>Website<input name="website" type="text" tabindex="-1" autocomplete="off" /></label>
+      </div>
+
+      <div class="contact__turnstile" data-turnstile></div>
+
+      <div class="contact__actions" style="--i: 7">
+        <button class="contact__submit" type="submit">
+          <span class="contact__submit-label">Send</span>
+          <span class="contact__arrow" aria-hidden="true"></span>
+        </button>
+        <p class="contact__status" role="status" aria-live="polite"></p>
+      </div>
+    </form>
+
+    <div class="contact__done" hidden tabindex="-1">
+      <p class="contact__done-title">Thank you.</p>
+      <p>送信が完了しました。<br />内容を確認のうえ、ご連絡いたします。</p>
+    </div>
+  </div>
+</div>
+
+<script>
+  type Turnstile = {
+    render: (el: HTMLElement, opts: Record<string, unknown>) => string;
+    reset: (id?: string) => void;
+    getResponse: (id?: string) => string | undefined;
+  };
+  declare global {
+    interface Window {
+      turnstile?: Turnstile;
+    }
+  }
+
+  const panel = document.querySelector<HTMLElement>('.contact');
+  const form = panel?.querySelector<HTMLFormElement>('.contact__form');
+  const done = panel?.querySelector<HTMLElement>('.contact__done');
+  const status = panel?.querySelector<HTMLElement>('.contact__status');
+  const submit = panel?.querySelector<HTMLButtonElement>('.contact__submit');
+  const turnstileBox = panel?.querySelector<HTMLElement>('[data-turnstile]');
+
+  if (panel && form && done && status && submit && turnstileBox) {
+    const root = document.documentElement;
+    const DURATION = 700;
+    let lastFocus: HTMLElement | null = null;
+    let closeTimer = 0;
+
+    // --- Turnstile（初めて開いたときに読み込む） ---
+    let widgetId: string | undefined;
+    let tokenWaiters: Array<(t: string) => void> = [];
+    const loadTurnstile = () => {
+      if (document.querySelector('script[data-turnstile-api]')) return;
+      const s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__contactTurnstile';
+      s.async = true;
+      s.defer = true;
+      s.dataset.turnstileApi = '';
+      (window as unknown as Record<string, unknown>).__contactTurnstile = () => {
+        widgetId = window.turnstile!.render(turnstileBox, {
+          sitekey: panel.dataset.sitekey,
+          appearance: 'interaction-only',
+          size: 'flexible',
+          theme: 'light',
+          language: 'ja',
+          callback: (token: string) => {
+            tokenWaiters.forEach((fn) => fn(token));
+            tokenWaiters = [];
+          },
+        });
+      };
+      document.head.append(s);
+    };
+    const getToken = () =>
+      new Promise<string>((resolve) => {
+        const now = widgetId !== undefined ? window.turnstile?.getResponse(widgetId) : undefined;
+        if (now) return resolve(now);
+        tokenWaiters.push(resolve);
+        setTimeout(() => resolve(''), 15000);
+      });
+
+    // --- 開閉 ---
+    const others = () =>
+      Array.from(document.body.children).filter(
+        (el): el is HTMLElement => el instanceof HTMLElement && el !== panel && el.tagName !== 'SCRIPT',
+      );
+
+    const open = () => {
+      if (panel.classList.contains('is-open')) return;
+      clearTimeout(closeTimer);
+      lastFocus = document.activeElement as HTMLElement | null;
+      panel.hidden = false;
+      others().forEach((el) => (el.inert = true));
+      root.classList.add('is-contact-open');
+      loadTurnstile();
+      // hidden を外した直後のスタイルを確定させてから開く
+      panel.getBoundingClientRect();
+      panel.classList.add('is-open');
+      setTimeout(() => {
+        const first = done.hidden ? form.querySelector<HTMLElement>('input') : done;
+        first?.focus({ preventScroll: true });
+      }, 450);
+    };
+
+    const close = () => {
+      if (!panel.classList.contains('is-open')) return;
+      panel.classList.remove('is-open');
+      others().forEach((el) => (el.inert = false));
+      closeTimer = window.setTimeout(() => {
+        panel.hidden = true;
+        root.classList.remove('is-contact-open');
+        // 送信後に閉じたら、次に開いたときは空のフォームから
+        if (!done.hidden) {
+          form.reset();
+          form.hidden = false;
+          done.hidden = true;
+          if (widgetId !== undefined) window.turnstile?.reset(widgetId);
+        }
+      }, DURATION);
+      lastFocus?.focus({ preventScroll: true });
+    };
+
+    document.addEventListener('click', (e) => {
+      const link = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[href="#contact"]');
+      if (link) {
+        e.preventDefault();
+        open();
+      }
+    });
+    panel.querySelector('[data-contact-close]')?.addEventListener('click', close);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') close();
+    });
+
+    // URL が #contact で開かれたら、オープニング演出の後に開く
+    if (location.hash === '#contact') {
+      const openLater = () => setTimeout(open, 600);
+      if (root.classList.contains('is-painted')) openLater();
+      else window.addEventListener('paint-intro:done', openLater, { once: true });
+    }
+
+    // --- 入力チェック（サーバー側と同じ基準） ---
+    const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
+    const PHONE_RE = /^[0-9+\-() 　]{6,30}$/;
+    const messages: Record<string, (v: string) => string> = {
+      name: (v) => (v ? '' : 'お名前を入力してください。'),
+      email: (v) =>
+        !v ? 'メールアドレスを入力してください。' : EMAIL_RE.test(v) ? '' : 'メールアドレスの形式をご確認ください。',
+      phone: (v) => (!v || PHONE_RE.test(v) ? '' : '電話番号の形式をご確認ください。'),
+      message: (v) => (v ? '' : 'お問い合わせ内容を入力してください。'),
+    };
+
+    const setError = (name: string, text: string) => {
+      const input = form.elements.namedItem(name) as HTMLInputElement | null;
+      const out = panel.querySelector<HTMLElement>(`#contact-${name}-error`);
+      if (!input || !out) return;
+      out.textContent = text;
+      input.closest('.field')?.classList.toggle('is-invalid', !!text);
+      input.setAttribute('aria-invalid', String(!!text));
+      if (text) input.setAttribute('aria-describedby', out.id);
+      else input.removeAttribute('aria-describedby');
+    };
+
+    const validate = () => {
+      let firstInvalid: HTMLElement | null = null;
+      for (const name of Object.keys(messages)) {
+        const input = form.elements.namedItem(name) as HTMLInputElement;
+        const text = messages[name](input.value.trim());
+        setError(name, text);
+        if (text && !firstInvalid) firstInvalid = input;
+      }
+      return firstInvalid;
+    };
+
+    // 一度エラーを出した欄は、入力に合わせてすぐ消す
+    form.addEventListener('input', (e) => {
+      const input = e.target as HTMLInputElement;
+      if (input.name in messages && input.closest('.field')?.classList.contains('is-invalid')) {
+        setError(input.name, messages[input.name](input.value.trim()));
+      }
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      status.textContent = '';
+      const invalid = validate();
+      if (invalid) {
+        invalid.focus();
+        return;
+      }
+
+      submit.disabled = true;
+      panel.classList.add('is-sending');
+      status.textContent = '送信しています…';
+
+      try {
+        const token = await getToken();
+        const data = new FormData(form);
+        data.set('cf-turnstile-response', token);
+        const res = await fetch(form.action, { method: 'POST', body: data });
+        const body = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          fields?: Record<string, string>;
+        };
+
+        if (res.ok && body.ok) {
+          status.textContent = '';
+          form.hidden = true;
+          done.hidden = false;
+          done.focus({ preventScroll: true });
+          return;
+        }
+        if (body.fields) {
+          Object.entries(body.fields).forEach(([k, v]) => setError(k, v));
+          status.textContent = '入力内容をご確認ください。';
+        } else if (body.error === 'turnstile') {
+          status.textContent = '確認が完了しませんでした。もう一度お試しください。';
+        } else {
+          status.textContent = '送信できませんでした。時間をおいてもう一度お試しください。';
+        }
+        if (widgetId !== undefined) window.turnstile?.reset(widgetId);
+      } catch {
+        status.textContent = '送信できませんでした。通信環境をご確認ください。';
+      } finally {
+        submit.disabled = false;
+        panel.classList.remove('is-sending');
+      }
+    });
+  }
+</script>
+
+<style>
+  .contact {
+    --ink: #111;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --pad-x: clamp(1.25rem, 4vw, 3rem);
+
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    color: var(--ink);
+    background: #fff;
+    clip-path: inset(0 0 100% 0);
+    transition: clip-path 0.7s var(--ease);
+  }
+  .contact[hidden] {
+    display: none;
+  }
+  .contact.is-open {
+    clip-path: inset(0 0 0 0);
+  }
+
+  :global(html.is-contact-open) {
+    overflow: hidden;
+  }
+
+  /* 文字がマスクの下からせり上がる（ヘッダーと同じ動き） */
+  .reveal {
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: bottom;
+    padding-bottom: 0.1em;
+  }
+  .reveal > span {
+    display: inline-block;
+    transform: translateY(110%);
+    transition: transform 0.5s var(--ease);
+  }
+  .contact.is-open .reveal > span {
+    transform: none;
+    transition-duration: 0.9s;
+    transition-delay: calc(0.2s + var(--i, 0) * 0.07s);
+  }
+
+  /* 上部のバー（ヘッダーと同じ高さ・位置） */
+  .contact__bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: clamp(4rem, 8vw, 5.5rem);
+    padding: 0 var(--pad-x);
+    background: #fff;
+  }
+  .contact__logo {
+    font-weight: 700;
+    font-size: 1.125rem;
+    letter-spacing: -0.01em;
+  }
+  .contact__close {
+    padding: 0.5rem 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 0.9375rem;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+  }
+  .contact__rule {
+    position: absolute;
+    left: var(--pad-x);
+    right: var(--pad-x);
+    bottom: 0;
+    height: 1px;
+    background: currentColor;
+    opacity: 0.14;
+  }
+
+  .contact__body {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(2.5rem, 6vw, 6rem);
+    max-width: 78rem;
+    padding: clamp(3rem, 9vh, 6.5rem) var(--pad-x) clamp(4rem, 12vh, 8rem);
+  }
+
+  .contact__title {
+    margin: 0 0 1.75rem;
+    font-weight: 700;
+    font-size: clamp(2.75rem, 7vw, 5.5rem);
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .contact__lead {
+    margin: 0;
+    font-size: 0.9375rem;
+    line-height: 2;
+    opacity: 0.72;
+  }
+
+  /* 入力欄：見出しの小さなラベルと、左から引かれる線 */
+  .field {
+    position: relative;
+    margin-bottom: 2.25rem;
+    opacity: 0;
+    transform: translateY(0.75rem);
+    transition:
+      opacity 0.4s var(--ease),
+      transform 0.4s var(--ease);
+  }
+  .contact.is-open .field,
+  .contact.is-open .contact__actions {
+    opacity: 1;
+    transform: none;
+    transition-duration: 0.9s;
+    transition-delay: calc(0.25s + var(--i, 0) * 0.07s);
+  }
+
+  .field label {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.8125rem;
+    letter-spacing: 0.04em;
+  }
+  .field__ja {
+    font-size: 0.75rem;
+    opacity: 0.5;
+  }
+  .field em {
+    margin-left: auto;
+    font-style: normal;
+    font-size: 0.6875rem;
+    opacity: 0.4;
+  }
+
+  .field input,
+  .field textarea {
+    display: block;
+    width: 100%;
+    padding: 0.5rem 0 0.75rem;
+    border: 0;
+    border-bottom: 1px solid rgb(17 17 17 / 0.16);
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1.7;
+    outline: none;
+    appearance: none;
+  }
+  .field textarea {
+    resize: vertical;
+    min-height: 9rem;
+  }
+
+  .field__line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1px;
+    margin-top: -1px;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: right center;
+    transition: transform 0.6s var(--ease);
+  }
+  .field:focus-within .field__line,
+  .field.is-invalid .field__line {
+    transform: scaleX(1);
+    transform-origin: left center;
+  }
+  .field.is-invalid {
+    color: #9b1c1c;
+  }
+  .field.is-invalid input,
+  .field.is-invalid textarea {
+    color: var(--ink);
+  }
+
+  .field__error {
+    min-height: 1.25rem;
+    margin: 0.5rem 0 0;
+    font-size: 0.75rem;
+    letter-spacing: 0.02em;
+  }
+
+  .contact__trap {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .contact__turnstile:not(:empty) {
+    margin-bottom: 1.5rem;
+  }
+
+  .contact__actions {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+    opacity: 0;
+    transform: translateY(0.75rem);
+    transition:
+      opacity 0.4s var(--ease),
+      transform 0.4s var(--ease);
+  }
+
+  .contact__submit {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.75rem 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    font-size: 1.125rem;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+  }
+  .contact__arrow {
+    position: relative;
+    width: 3rem;
+    height: 1px;
+    background: currentColor;
+    transition: width 0.5s var(--ease);
+  }
+  .contact__arrow::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 0.5rem;
+    height: 1px;
+    background: currentColor;
+    transform: rotate(35deg);
+    transform-origin: right center;
+  }
+  .contact__submit:hover .contact__arrow,
+  .contact__submit:focus-visible .contact__arrow {
+    width: 4.25rem;
+  }
+  .contact__submit:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+  .contact.is-sending .contact__arrow {
+    animation: contact-sending 1.2s var(--ease) infinite;
+  }
+  @keyframes contact-sending {
+    0% {
+      transform: scaleX(0);
+      transform-origin: left center;
+    }
+    50% {
+      transform: scaleX(1);
+      transform-origin: left center;
+    }
+    50.01% {
+      transform-origin: right center;
+    }
+    100% {
+      transform: scaleX(0);
+      transform-origin: right center;
+    }
+  }
+
+  .contact__status {
+    margin: 0;
+    font-size: 0.8125rem;
+    opacity: 0.72;
+  }
+
+  .contact__done {
+    grid-column: 2;
+    align-self: start;
+    outline: none;
+    font-size: 0.9375rem;
+    line-height: 2;
+  }
+  .contact__done-title {
+    margin: 0 0 1rem;
+    font-weight: 700;
+    font-size: clamp(1.75rem, 3.5vw, 2.5rem);
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  .contact__done:not([hidden]) {
+    animation: contact-fade 0.9s var(--ease) both;
+  }
+  @keyframes contact-fade {
+    from {
+      opacity: 0;
+      transform: translateY(0.75rem);
+    }
+  }
+
+  .contact button:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: 6px;
+  }
+
+  @media (max-width: 767px) {
+    .contact__body {
+      grid-template-columns: 1fr;
+      gap: 2.5rem;
+      padding-top: 2.5rem;
+    }
+    .contact__title {
+      margin-bottom: 1rem;
+    }
+    .contact__done {
+      grid-column: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .contact,
+    .contact .reveal > span,
+    .field,
+    .field__line,
+    .contact__actions,
+    .contact__arrow {
+      transition-duration: 0.01s !important;
+      transition-delay: 0s !important;
+      animation: none !important;
+    }
+  }
+</style>
