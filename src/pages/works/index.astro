@@ -11,6 +11,7 @@ import { works } from '../../data/works';
   <main class="works">
     <header class="works__head">
       <h1 class="works__title">Works</h1>
+      <span class="works__rule" aria-hidden="true"></span>
       <p class="works__lead">Produced by Kaio's studio</p>
     </header>
 
@@ -71,8 +72,29 @@ import { works } from '../../data/works';
     font-size: clamp(3rem, 8vw, 5.5rem);
     line-height: 1.1;
   }
+  /* 見出しの下の細い線。ヘッダーの線と同じく、開いたときに左から引かれる */
+  .works__rule {
+    display: block;
+    height: 1px;
+    margin-top: 1.25rem;
+    background: currentColor;
+    opacity: 0.14;
+    transform-origin: left center;
+    animation: works-rule 1.4s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
+  }
+  @keyframes works-rule {
+    from {
+      transform: scaleX(0);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .works__rule {
+      animation: none;
+    }
+  }
+
   .works__lead {
-    margin: 1rem 0 0;
+    margin: 1.25rem 0 0;
     font-size: 1rem;
     line-height: 1.8;
     color: #444;
