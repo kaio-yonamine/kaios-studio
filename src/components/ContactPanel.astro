@@ -393,20 +393,26 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     position: sticky;
     top: 0;
     z-index: 2;
+    /* 本文と同じ幅にそろえ、× をフォームの右側の余白（Name 欄の「必須」の右）に置く。
+       高さは × が Name の見出しの行の斜め右上（角）に来るように決める */
+    --bar-h: calc(3.75rem + clamp(0.5rem, 3vh, 2.5rem));
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     justify-content: flex-end;
-    /* 本文と同じ幅にそろえ、Close をフォーム（Name 欄）の右上に置く */
     max-width: 78rem;
-    height: 3.5rem;
+    height: var(--bar-h);
     /* 場所を取らず本文の上に重ねる。背景を持たないので、スクロールした本文は
        ヘッダーの線（パネルの上端）でちょうど隠れる */
-    margin-bottom: -3.5rem;
+    margin-bottom: calc(-1 * var(--bar-h));
     padding: 0 var(--pad-x);
     pointer-events: none;
   }
   .contact__bar > * {
     pointer-events: auto;
+  }
+  /* × の通り道をあけるため、フォームの右側に余白をとる（スクロールしても × と重ならない） */
+  .contact__form {
+    padding-right: 3.5rem;
   }
   /* ロゴ・見出し・ボタンは筆で描いたような書体。日本語の本文と入力欄は読みやすさを優先して --font-sans のまま */
   .contact__title,
@@ -705,6 +711,14 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
       grid-template-columns: 1fr;
       gap: 2.5rem;
       padding-top: 6rem;
+    }
+    /* モバイルは Name が下にあるので、× はヘッダーの下に置く */
+    .contact__bar {
+      --bar-h: 3.5rem;
+      align-items: center;
+    }
+    .contact__form {
+      padding-right: 2.75rem;
     }
     .contact__title {
       margin-bottom: 1rem;
