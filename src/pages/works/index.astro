@@ -1,0 +1,132 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import SiteHeader from '../../components/SiteHeader.astro';
+import ContactPanel from '../../components/ContactPanel.astro';
+import SketchShot from '../../components/SketchShot.astro';
+import { works } from '../../data/works';
+---
+
+<BaseLayout title="Works | Kaio's studio" description="Kaio's studio がつくったプロダクトの一覧です。" painted>
+  <SiteHeader />
+  <main class="works">
+    <header class="works__head">
+      <h1 class="works__title">Works</h1>
+      <p class="works__lead">Kaio's studio がつくったプロダクトです。どれもブラウザからすぐに使えます。</p>
+    </header>
+
+    <ul class="works__list">
+      {
+        works.map((work, i) => (
+          <li class="work-card">
+            <a class="work-card__link" href={`/works/${work.slug}/`}>
+              <SketchShot
+                id={`work-${work.slug}`}
+                src={work.cover.src}
+                alt={work.cover.alt}
+                sketch={work.cover.sketch}
+                seed={i + 1}
+                eager={i < 2}
+                class="work-card__shot"
+              />
+              <div class="work-card__body">
+                <h2 class="work-card__name">{work.name}</h2>
+                <p class="work-card__summary">{work.summary}</p>
+                <span class="work-card__more">
+                  詳しく見る<span aria-hidden="true"> →</span>
+                </span>
+              </div>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </main>
+  <ContactPanel />
+</BaseLayout>
+
+<script>
+  import { initSketchShots } from '../../scripts/sketch-shot';
+  initSketchShots();
+</script>
+
+<style>
+  :global(html.is-painted),
+  :global(html.is-painted body) {
+    background: #fff;
+    color: #111;
+  }
+
+  .works {
+    --pad-x: clamp(1.25rem, 4vw, 3rem);
+    max-width: 76rem;
+    margin: 0 auto;
+    padding: calc(clamp(4rem, 8vw, 5.5rem) + clamp(2.5rem, 6vw, 5rem)) var(--pad-x) 6rem;
+  }
+
+  .works__title {
+    margin: 0;
+    font-family: var(--font-paint);
+    font-weight: 400;
+    font-synthesis: none;
+    font-size: clamp(3rem, 8vw, 5.5rem);
+    line-height: 1.1;
+  }
+  .works__lead {
+    margin: 1rem 0 0;
+    font-size: 1rem;
+    line-height: 1.8;
+    color: #444;
+  }
+
+  .works__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+    gap: clamp(3rem, 6vw, 4.5rem) clamp(2rem, 4vw, 3.5rem);
+    margin: clamp(3rem, 7vw, 5rem) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .work-card__link {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+  }
+  .work-card__link :global(.work-card__shot) {
+    max-width: 22rem;
+    /* 縁にはみ出す絵の具の分だけ内側に寄せる */
+    padding: 0 0.5rem;
+    transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .work-card__link:hover :global(.work-card__shot) {
+    transform: translateY(-4px);
+  }
+
+  .work-card__body {
+    margin-top: 1.75rem;
+  }
+  .work-card__name {
+    margin: 0;
+    font-family: var(--font-paint);
+    font-weight: 400;
+    font-synthesis: none;
+    font-size: 2rem;
+    line-height: 1.2;
+  }
+  .work-card__summary {
+    margin: 0.6rem 0 0;
+    line-height: 1.8;
+    color: #333;
+  }
+  .work-card__more {
+    display: inline-block;
+    margin-top: 1rem;
+    font-size: 0.9375rem;
+    border-bottom: 1px solid currentColor;
+    padding-bottom: 2px;
+  }
+  .work-card__link:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: 8px;
+  }
+</style>
