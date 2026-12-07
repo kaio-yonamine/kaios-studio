@@ -200,7 +200,26 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
           if (widgetId !== undefined) window.turnstile?.reset(widgetId);
         }
       }, DURATION);
-      lastFocus?.focus({ preventScroll: true });
+      backToHome();
+    };
+
+    // 閉じたら、塗り終わった白いホーム画面にそのまま戻す（オープニングは再生しない）。
+    // URL の #contact を消し、スクロールを先頭へ、モバイルのメニューが開いていれば閉じる。
+    const backToHome = () => {
+      if (location.hash || location.pathname !== '/') {
+        history.replaceState(history.state, '', '/');
+      }
+      window.scrollTo({ top: 0 });
+      const header = document.querySelector<HTMLElement>('.site-header');
+      if (header?.classList.contains('is-open')) {
+        header.querySelector<HTMLButtonElement>('.site-header__toggle')?.click();
+      }
+      // 見えている要素にだけフォーカスを戻す（モバイルでは閉じたメニュー内のリンクになるため）
+      if (lastFocus && lastFocus.offsetParent !== null && lastFocus.checkVisibility?.() !== false) {
+        lastFocus.focus({ preventScroll: true });
+      } else {
+        document.querySelector<HTMLElement>('.site-header__logo')?.focus({ preventScroll: true });
+      }
     };
 
     document.addEventListener('click', (e) => {
@@ -222,7 +241,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     if (location.hash === '#contact') {
       const openLater = () => setTimeout(open, 600);
       if (root.classList.contains('is-painted')) openLater();
-      else window.addEventListener('paint-intro:done', openLater, { once: true });
+      else root.addEventListener('paint-intro:done', openLater, { once: true });
     }
 
     // --- 入力チェック（サーバー側と同じ基準） ---
