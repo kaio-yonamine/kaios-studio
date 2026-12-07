@@ -1,0 +1,289 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import SiteHeader from '../../components/SiteHeader.astro';
+import ContactPanel from '../../components/ContactPanel.astro';
+import SketchShot from '../../components/SketchShot.astro';
+import { works, type Work } from '../../data/works';
+
+export function getStaticPaths() {
+  return works.map((work) => ({ params: { slug: work.slug }, props: { work } }));
+}
+
+const { work } = Astro.props as { work: Work };
+---
+
+<BaseLayout title={`${work.name} | Works | Kaio's studio`} description={work.summary} painted>
+  <SiteHeader />
+  <main class="work">
+    <section class="work__hero">
+      <div class="work__intro">
+        <a class="work__back" href="/works/"><span aria-hidden="true">← </span>Works</a>
+        <h1 class="work__name">{work.name}</h1>
+        <p class="work__summary">{work.summary}</p>
+        <p class="work__kind">{work.kind}</p>
+        <div class="work__cta">
+          <a class="cta" href={work.url} target="_blank" rel="noopener">
+            今すぐ使う<span class="cta__arrow" aria-hidden="true">↗</span>
+          </a>
+          <p class="work__note">{work.note}</p>
+        </div>
+      </div>
+      <SketchShot
+        id={`${work.slug}-cover`}
+        src={work.cover.src}
+        alt={work.cover.alt}
+        sketch={work.cover.sketch}
+        seed={11}
+        eager
+        class="work__cover"
+      />
+    </section>
+
+    <section class="work__section" aria-labelledby="problem-title">
+      <h2 class="work__heading" id="problem-title">解決できること</h2>
+      <div class="work__problem">
+        {work.problem.map((p) => <p>{p}</p>)}
+      </div>
+    </section>
+
+    <section class="work__section" aria-labelledby="usage-title">
+      <h2 class="work__heading" id="usage-title">主な使い方</h2>
+      <ol class="usages">
+        {
+          work.usages.map((u, i) => (
+            <li class="usage">
+              <SketchShot
+                id={`${work.slug}-usage-${i}`}
+                src={u.shot.src}
+                alt={u.shot.alt}
+                sketch={u.shot.sketch}
+                seed={21 + i}
+                class="usage__shot"
+              />
+              <div class="usage__text">
+                <span class="usage__num" aria-hidden="true">
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                <h3 class="usage__title">{u.title}</h3>
+                <p class="usage__body">{u.body}</p>
+              </div>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+
+    <section class="work__end">
+      <p class="work__end-name">{work.name}</p>
+      <a class="cta" href={work.url} target="_blank" rel="noopener">
+        今すぐ使う<span class="cta__arrow" aria-hidden="true">↗</span>
+      </a>
+    </section>
+  </main>
+  <ContactPanel />
+</BaseLayout>
+
+<script>
+  import { initSketchShots } from '../../scripts/sketch-shot';
+  initSketchShots();
+</script>
+
+<style>
+  :global(html.is-painted),
+  :global(html.is-painted body) {
+    background: #fff;
+    color: #111;
+  }
+
+  .work {
+    --pad-x: clamp(1.25rem, 4vw, 3rem);
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: calc(clamp(4rem, 8vw, 5.5rem) + clamp(2rem, 5vw, 4rem)) var(--pad-x) 6rem;
+  }
+
+  /* --- 先頭: 名前・一言説明・「今すぐ使う」と、画面写真 --- */
+  .work__hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    align-items: center;
+    gap: clamp(2rem, 6vw, 5rem);
+  }
+  .work__back {
+    color: #555;
+    text-decoration: none;
+    font-size: 0.9375rem;
+  }
+  .work__back:hover {
+    color: #111;
+  }
+  .work__name {
+    margin: 0.75rem 0 0;
+    font-family: var(--font-paint);
+    font-weight: 400;
+    font-synthesis: none;
+    font-size: clamp(3rem, 8vw, 5.5rem);
+    line-height: 1.1;
+  }
+  .work__summary {
+    margin: 1.25rem 0 0;
+    font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
+    line-height: 1.8;
+  }
+  .work__kind {
+    margin: 0.5rem 0 0;
+    font-size: 0.9375rem;
+    color: #555;
+  }
+  .work__cta {
+    margin-top: 2.25rem;
+  }
+  .work__note {
+    max-width: 30rem;
+    margin: 1rem 0 0;
+    font-size: 0.875rem;
+    line-height: 1.8;
+    color: #555;
+  }
+  .work :global(.work__cover) {
+    max-width: 22rem;
+    justify-self: center;
+    width: 100%;
+  }
+
+  /* 「今すぐ使う」: ページでいちばん目立つ、黒い大きなボタン */
+  .cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 4rem;
+    padding: 0 2.25rem;
+    border-radius: 999px;
+    background: #111;
+    color: #fff;
+    text-decoration: none;
+    font-size: 1.1875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    box-shadow: 0 10px 30px -12px rgb(0 0 0 / 0.55);
+    transition:
+      transform 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .cta:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 16px 36px -14px rgb(0 0 0 / 0.6);
+  }
+  .cta:focus-visible {
+    outline: 2px solid #111;
+    outline-offset: 4px;
+  }
+  .cta__arrow {
+    font-size: 1.1em;
+    font-weight: 400;
+  }
+
+  /* --- 解決できること・主な使い方 --- */
+  .work__section {
+    margin-top: clamp(5rem, 12vw, 9rem);
+  }
+  .work__heading {
+    margin: 0;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid rgb(0 0 0 / 0.14);
+    font-size: clamp(1.375rem, 2.4vw, 1.75rem);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .work__problem {
+    max-width: 44rem;
+    margin-top: 2rem;
+  }
+  .work__problem p {
+    margin: 0 0 1.25rem;
+    font-size: clamp(1rem, 1.5vw, 1.125rem);
+    line-height: 2;
+  }
+
+  .usages {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .usage {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    align-items: center;
+    gap: clamp(2rem, 6vw, 5rem);
+    margin-top: clamp(3rem, 8vw, 5.5rem);
+  }
+  .usage:nth-child(even) .usage__text {
+    order: -1;
+  }
+  .usage :global(.usage__shot) {
+    max-width: 18rem;
+    width: 100%;
+    justify-self: center;
+  }
+  .usage__num {
+    font-family: var(--font-paint);
+    font-size: 2.5rem;
+    line-height: 1;
+    color: #111;
+  }
+  .usage__title {
+    margin: 0.75rem 0 0;
+    font-size: clamp(1.25rem, 2.2vw, 1.5rem);
+    font-weight: 700;
+    line-height: 1.5;
+  }
+  .usage__body {
+    max-width: 30rem;
+    margin: 1rem 0 0;
+    font-size: 1rem;
+    line-height: 2;
+    color: #333;
+  }
+
+  /* --- 最後にもう一度「今すぐ使う」 --- */
+  .work__end {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.5rem;
+    margin-top: clamp(5rem, 12vw, 9rem);
+    padding: clamp(3rem, 8vw, 5rem) 1rem;
+    border-top: 1px solid rgb(0 0 0 / 0.14);
+    text-align: center;
+  }
+  .work__end-name {
+    margin: 0;
+    font-family: var(--font-paint);
+    font-size: clamp(2.25rem, 6vw, 3.5rem);
+    line-height: 1.1;
+  }
+
+  @media (max-width: 767px) {
+    .work__hero {
+      grid-template-columns: 1fr;
+    }
+    .work :global(.work__cover) {
+      max-width: 17rem;
+    }
+    .cta {
+      width: 100%;
+      justify-content: center;
+    }
+    .usage {
+      grid-template-columns: 1fr;
+      gap: 1.5rem;
+    }
+    /* スマホでは見出しと説明を先に読み、その下で画面が描かれる */
+    .usage .usage__text {
+      order: -1;
+    }
+    .usage :global(.usage__shot) {
+      max-width: 15rem;
+    }
+  }
+</style>

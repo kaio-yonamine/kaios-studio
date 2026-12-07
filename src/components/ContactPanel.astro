@@ -205,11 +205,13 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
 
     // 閉じたら、塗り終わった白いホーム画面にそのまま戻す（オープニングは再生しない）。
     // URL の #contact を消し、スクロールを先頭へ、モバイルのメニューが開いていれば閉じる。
+    // Works など別のページで開いた場合は、そのページの元の位置に戻す。
+    const isHome = location.pathname === '/';
     const backToHome = () => {
-      if (location.hash || location.pathname !== '/') {
-        history.replaceState(history.state, '', '/');
+      if (location.hash) {
+        history.replaceState(history.state, '', location.pathname + location.search);
       }
-      window.scrollTo({ top: 0 });
+      if (isHome) window.scrollTo({ top: 0 });
       const header = document.querySelector<HTMLElement>('.site-header');
       if (header?.classList.contains('is-open')) {
         header.querySelector<HTMLButtonElement>('.site-header__toggle')?.click();

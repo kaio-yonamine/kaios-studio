@@ -4,10 +4,12 @@
 // 左から順に文字がせり上がり、下の細い線が左から引かれて現れる。
 
 const links = [
-  { href: '#works', label: 'Works' },
-  { href: '#about', label: 'About' },
+  { href: '/works/', label: 'Works' },
+  { href: '/#about', label: 'About' },
   { href: '#contact', label: 'Contact' },
 ];
+const path = Astro.url.pathname;
+const isCurrent = (href: string) => href.startsWith('/') && !href.includes('#') && path.startsWith(href);
 ---
 
 <header class="site-header">
@@ -31,7 +33,7 @@ const links = [
         {
           links.map((link, index) => (
             <li style={`--i: ${index + 1}`}>
-              <a href={link.href}>
+              <a href={link.href} aria-current={isCurrent(link.href) ? 'page' : undefined}>
                 <span class="reveal">
                   <span>{link.label}</span>
                 </span>

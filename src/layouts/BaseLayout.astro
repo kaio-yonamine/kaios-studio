@@ -4,16 +4,19 @@ import '../styles/global.css';
 interface Props {
   title?: string;
   description?: string;
+  /** オープニング演出のないページ。最初から塗り終わった白い画面として表示する */
+  painted?: boolean;
 }
 
 const {
   title = "Kaio's studio",
   description = "Kaio's studio official website.",
+  painted = false,
 } = Astro.props;
 ---
 
 <!doctype html>
-<html lang="ja">
+<html lang="ja" class:list={{ 'is-paint-settled is-painted': painted }}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -21,6 +24,7 @@ const {
     <link rel="preload" href="/fonts/kaushan-script-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title}</title>
+    <script is:inline>document.documentElement.classList.add('js');</script>
   </head>
   <body>
     <slot />
