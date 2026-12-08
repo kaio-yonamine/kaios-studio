@@ -106,10 +106,27 @@ const recent = [...works].reverse().slice(0, 3);
     });
   };
 
+  // 3D を出せないと決まったときだけ、文字を普通のページとして並べる
+  const showPlain = () => {
+    root.classList.remove('is-atelier', 'is-atelier-ready');
+    root.classList.add('is-atelier-plain');
+    panels.forEach((p) => p.removeAttribute('style'));
+  };
+
+  // 3D の部品はオープニングの間に先に読み込んでおき、塗り終えた瞬間に待たせない
+  // （読み込むだけで、WebGL はまだ作らない）
+  const modReady = import('../scripts/atelier');
+
   async function start() {
     if (!wrap || !canvas || !track) return;
-    const mod = await import('../scripts/atelier');
-    if (!mod.webglAvailable()) return;
+    let mod: Awaited<typeof modReady>;
+    try {
+      mod = await modReady;
+    } catch (err) {
+      console.warn('[atelier] failed to load, showing plain content', err);
+      return showPlain();
+    }
+    if (!mod.webglAvailable()) return showPlain();
     await Promise.race([
       document.fonts?.load("1em 'Kaushan Script'") ?? Promise.resolve(),
       new Promise((r) => setTimeout(r, 1500)),
@@ -128,9 +145,7 @@ const recent = [...works].reverse().slice(0, 3);
       });
     } catch (err) {
       console.warn('[atelier] WebGL failed, showing plain content', err);
-      root.classList.remove('is-atelier', 'is-atelier-ready');
-      panels.forEach((p) => p.removeAttribute('style'));
-      return;
+      return showPlain();
     }
     // /#about などで開かれたときは、その場所へ移る
     const id = location.hash.slice(1);
@@ -176,8 +191,15 @@ const recent = [...works].reverse().slice(0, 3);
     padding: calc(clamp(4rem, 8vw, 5.5rem) + clamp(2.5rem, 6vw, 5rem)) var(--pad-x) 6rem;
   }
 
+  /* スクリプトが動く環境では、3D で見せるか普通のページで見せるかが決まるまで文字を出さない。
+     （決まる前に普通のページの並びが一瞬見えると、塗り終えた直後に別の画面が挟まって見えるため） */
+  :global(html.js:not(.is-atelier):not(.is-atelier-plain)) .atelier__panels {
+    visibility: hidden;
+  }
+
   /* ---- 3D のアトリエ ---- */
-  :global(html.is-atelier) .atelier {
+  /* 最初のコマが描けるまでは、塗り終えた白い画面のまま待つ */
+  :global(html.is-atelier-ready) .atelier {
     background: #f6f5f2;
   }
   :global(html.is-atelier) .atelier__canvas {
