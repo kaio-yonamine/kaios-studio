@@ -16,10 +16,9 @@
 -->
 <div class="scroll-hint" aria-hidden="true">
   <span class="scroll-hint__label">Scroll</span>
-  <span class="scroll-hint__mouse"><span class="scroll-hint__wheel"></span></span>
   <span class="scroll-hint__chevrons">
-    <svg viewBox="0 0 24 12" width="22" height="11"><path d="M2 2l10 8 10-8" /></svg>
-    <svg viewBox="0 0 24 12" width="22" height="11"><path d="M2 2l10 8 10-8" /></svg>
+    <svg viewBox="0 0 24 12" width="28" height="14"><path d="M2 2l10 8 10-8" /></svg>
+    <svg viewBox="0 0 24 12" width="28" height="14"><path d="M2 2l10 8 10-8" /></svg>
   </span>
 </div>
 
@@ -38,15 +37,24 @@
   const PAINTED_KEY = 'kaios:painted';
   const finish = () => {
     settle();
-    // 塗るためのスクロール区間は、塗り終わったら役目を終えるので畳む。
-    // 畳んだ分だけスクロール位置を戻し、同じフレームで下のコンテンツを画面の先頭に寄せる。
-    const before = opening?.offsetHeight ?? 0;
-    const y = window.scrollY;
+    // 塗るためのスクロール区間は、塗り終わったら役目を終えるので畳み、Works を画面の先頭に置く。
     root.classList.add('is-painted');
     if (opening) {
-      const removed = before - opening.offsetHeight;
-      window.scrollTo(0, Math.max(0, y - removed));
+      // 勢いよくスクロールしていても、塗り終えた所（Works の先頭）で一度ぴたりと止める。
+      // 止める間（0.65秒）はホイールとタッチの慣性を打ち消す。その後は下へスクロールすれば普通に進む。
+      window.scrollTo(0, 0);
       root.classList.add('is-opening-collapsed');
+      // タッチ端末の慣性は overflow を止めて打ち切る（スクロールバーの出ないタッチ端末だけ。
+      // PC で止めるとスクロールバーが消えて横にずれるため、ホイールの打ち消しだけにする）
+      if (window.matchMedia('(pointer: coarse)').matches) root.classList.add('is-scroll-held');
+      const block = (e: Event) => e.preventDefault();
+      window.addEventListener('wheel', block, { passive: false });
+      window.addEventListener('touchmove', block, { passive: false });
+      setTimeout(() => {
+        root.classList.remove('is-scroll-held');
+        window.removeEventListener('wheel', block);
+        window.removeEventListener('touchmove', block);
+      }, 650);
     }
     try {
       sessionStorage.setItem(PAINTED_KEY, '1');
@@ -192,49 +200,11 @@
   .scroll-hint__label {
     font-family: var(--font-paint);
     font-size: 1.5rem;
-    line-height: 1;
+    line-height: 1.3;
     letter-spacing: 0.04em;
-  }
-
-  /* マウスの形。中のホイールが下へ転がる */
-  .scroll-hint__mouse {
-    position: relative;
-    display: block;
-    width: 26px;
-    height: 40px;
-    border: 2px solid currentColor;
-    border-radius: 13px;
-  }
-  .scroll-hint__wheel {
-    position: absolute;
-    left: 50%;
-    top: 7px;
-    width: 4px;
-    height: 8px;
-    margin-left: -2px;
-    border-radius: 2px;
-    background: currentColor;
-    animation: scroll-wheel 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-  }
-  @keyframes scroll-wheel {
-    0% {
-      transform: translateY(0);
-      opacity: 0;
-    }
-    15% {
-      opacity: 1;
-    }
-    70%,
-    100% {
-      transform: translateY(12px);
-      opacity: 0;
-    }
-  }
-  /* スマホなどマウスのない端末では、マウスの形は出さず矢印だけにする */
-  @media (hover: none), (pointer: coarse) {
-    .scroll-hint__mouse {
-      display: none;
-    }
+    /* 筆の書体は払いが字幅の外へはみ出す。合成レイヤー（mix-blend-mode）の範囲は箱の大きさで
+       決まるため、余白がないと最後の「l」の払いなどが切れる。上下左右にゆとりを持たせる */
+    padding: 0.15em 0.45em 0.1em 0.35em;
   }
 
   /* 下向きの矢印が順に点灯して、下へ流れる */
@@ -242,7 +212,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    margin-top: -0.15rem;
+    margin-top: -0.35rem;
   }
   .scroll-hint__chevrons svg {
     display: block;
@@ -269,7 +239,6 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .scroll-hint__wheel,
     .scroll-hint__chevrons svg {
       animation: none;
       opacity: 1;
