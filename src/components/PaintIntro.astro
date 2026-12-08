@@ -21,9 +21,16 @@
   // 絵の具が白に馴染みはじめた時点。ヘッダーなどはここから重ねて出す
   const settle = () => root.classList.add('is-paint-settled');
 
+  // 塗り切ったことをこのタブに覚えておく（リロードで演出を繰り返さないため。BaseLayout で参照）
+  const PAINTED_KEY = 'kaios:painted';
   const finish = () => {
     settle();
     root.classList.add('is-painted');
+    try {
+      sessionStorage.setItem(PAINTED_KEY, '1');
+    } catch {
+      /* プライベートモードなどで保存できなくても演出には影響しない */
+    }
     root.dispatchEvent(new CustomEvent('paint-intro:done'));
   };
 
@@ -47,7 +54,7 @@
   const autoPaint = () => {
     gsap.to({ v: 0 }, { v: 1, duration: 2.2, ease: 'sine.inOut', onUpdate() { auto = this.targets()[0].v; } });
   };
-  if (location.hash === '#contact' || !opening) autoPaint();
+  if (!root.classList.contains('is-painted') && (location.hash === '#contact' || !opening)) autoPaint();
   const progress = () => Math.max(scrollProgress(), auto);
 
   // ヒーローの文字が筆の書体で表示されてから始める（読み込みが遅くても最大1.5秒で始める）
@@ -83,6 +90,12 @@
   }
 
   async function run() {
+    // すでに塗り終わっている（このタブでリロードした）ときは何もしない
+    if (root.classList.contains('is-painted')) {
+      canvas?.remove();
+      fallback?.remove();
+      return;
+    }
     if (!canvas || !fallback) return finish();
 
     await fontsReady();
