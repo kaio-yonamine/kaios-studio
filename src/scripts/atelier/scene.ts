@@ -8,6 +8,7 @@ import {
   ConeGeometry,
   CylinderGeometry,
   EdgesGeometry,
+  IcosahedronGeometry,
   Group,
   LineBasicMaterial,
   LineSegments,
@@ -23,6 +24,23 @@ import {
 
 /** イーゼルに掛けた肖像デッサン */
 const PORTRAIT_SRC = '/atelier/portrait.webp';
+
+/** 部屋の色 */
+export const PALETTE = {
+  white: 0xfbfaf7,
+  wall: 0xf8f7f4,
+  sageWall: 0xd3d9cb,
+  wood: 0xe6cfab,
+  floor: 0xe3d0b4,
+  sage: 0x93a389,
+  sageDeep: 0x6f8466,
+  terracotta: 0xc2714f,
+  rug: 0xf0ebe2,
+  tapeSage: 0xbcc7b2,
+  tapeTerra: 0xe0b19b,
+  /** 背景と霧（index.ts と Atelier.astro の背景もこの色） */
+  background: 0xf5f2ed,
+};
 
 export const PAPER = { x: 0, y: 0.782, z: -1.25, w: 0.62, d: 0.44 };
 
@@ -91,13 +109,21 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   // 輪郭線が面に埋もれて点線にならないよう、面を少し奥へずらして描く
   const mat = (hex: number) =>
     track(new MeshLambertMaterial({ color: new Color(hex), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-  const white = mat(0xfbfaf7);
+  // 北欧風の配色: 明るい木と白を基調に、くすんだグリーンとテラコッタを家具や小物に少しだけ
+  const white = mat(PALETTE.white);
   const paperMat = mat(0xffffff);
-  const wood = mat(0xf1eee8);
-  const wall = mat(0xf6f5f2);
-  const floor = mat(0xeceae5);
-  const dark = mat(0x1a1a1a);
+  const wood = mat(PALETTE.wood);
+  const wall = mat(PALETTE.wall);
+  const accentWall = mat(PALETTE.sageWall);
+  const floor = mat(PALETTE.floor);
+  const dark = mat(0x1f1f1f);
   const grey = mat(0xbdbab4);
+  const sage = mat(PALETTE.sage);
+  const sageDeep = mat(PALETTE.sageDeep);
+  const terracotta = mat(PALETTE.terracotta);
+  const rugMat = mat(PALETTE.rug);
+  const tapeSage = mat(PALETTE.tapeSage);
+  const tapeTerra = mat(PALETTE.tapeTerra);
 
   /** 面と輪郭線をひとまとめに置く */
   function solid(geo: BufferGeometry, m: Material, opts2: { edges?: 'ink' | 'soft' | false; angle?: number } = {}) {
@@ -129,7 +155,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   back.position.set(0, 2, -2);
   back.receiveShadow = true;
   root.add(back);
-  const left = new Mesh(track(new PlaneGeometry(9, 4)), wall);
+  const left = new Mesh(track(new PlaneGeometry(9, 4)), accentWall);
   left.rotation.y = Math.PI / 2;
   left.position.set(-2.6, 2, 0);
   left.receiveShadow = true;
@@ -265,7 +291,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   // デスクライト
   {
     const g = new Group();
-    g.add(solid(new CylinderGeometry(0.07, 0.08, 0.02, 24), white, { angle: 60 }));
+    g.add(solid(new CylinderGeometry(0.07, 0.08, 0.02, 24), terracotta, { angle: 60 }));
     const arm1 = solid(new CylinderGeometry(0.008, 0.008, 0.42, 8), white, { angle: 80 });
     arm1.position.set(0.06, 0.2, 0);
     arm1.rotation.z = -0.3;
@@ -274,7 +300,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
     arm2.position.set(0.0, 0.48, 0.0);
     arm2.rotation.z = 1.1;
     g.add(arm2);
-    const shade = solid(new ConeGeometry(0.075, 0.12, 24, 1, true), white, { angle: 60 });
+    const shade = solid(new ConeGeometry(0.075, 0.12, 24, 1, true), terracotta, { angle: 60 });
     shade.position.set(-0.17, 0.52, 0);
     shade.rotation.z = 0.5;
     g.add(shade);
@@ -317,7 +343,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
       g.add(img);
     }
     // マスキングテープ
-    const tape = solid(new BoxGeometry(0.09, 0.028, 0.002), grey, { edges: false });
+    const tape = solid(new BoxGeometry(0.09, 0.028, 0.002), i % 2 ? tapeTerra : tapeSage, { edges: false });
     tape.position.set(0, SHEET.h / 2 - 0.005, 0.002);
     tape.rotation.z = 0.08;
     g.add(tape);
@@ -362,20 +388,60 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   easel.rotation.y = -0.55;
   place(easel, 1.75, 0, -0.55);
 
+  // ---- ラグ（机と椅子の下） ----
+  {
+    const rug = solid(new BoxGeometry(1.9, 0.008, 1.35), rugMat, { edges: 'soft' });
+    place(rug, 0.05, 0.004, -0.95);
+    // テラコッタの細い縁取り
+    for (const z of [-0.5, 0.5]) place(solid(new BoxGeometry(1.7, 0.009, 0.035), terracotta, { edges: false }), 0.05, 0.005, -0.95 + z * 1.15);
+  }
+
+  // ---- 観葉植物（窓辺の角） ----
+  {
+    const g = new Group();
+    const pot = solid(new CylinderGeometry(0.15, 0.115, 0.3, 20), terracotta, { angle: 60 });
+    pot.position.y = 0.15;
+    g.add(pot);
+    const soil = solid(new CylinderGeometry(0.14, 0.14, 0.01, 20), dark, { edges: false });
+    soil.position.y = 0.29;
+    g.add(soil);
+    const leaf = new IcosahedronGeometry(0.11, 0);
+    track(leaf);
+    const leaves: [number, number, number, number, number][] = [
+      [0, 0.55, 0, 1.1, 0],
+      [0.1, 0.72, 0.05, 0.9, 1],
+      [-0.12, 0.68, -0.04, 0.95, 0],
+      [0.04, 0.9, -0.06, 0.8, 1],
+      [-0.06, 0.48, 0.1, 0.8, 1],
+      [0.14, 0.5, -0.08, 0.75, 0],
+    ];
+    for (const [x, y, z, sc, m] of leaves) {
+      const l = solid(leaf.clone(), m ? sageDeep : sage, { angle: 20 });
+      l.scale.set(sc, sc * 1.35, sc);
+      l.position.set(x, y, z);
+      l.rotation.set(x * 3, y * 4, z * 5);
+      g.add(l);
+    }
+    const stem = solid(new CylinderGeometry(0.008, 0.01, 0.45, 6), sageDeep, { edges: false });
+    stem.position.y = 0.5;
+    g.add(stem);
+    place(g, -2.25, 0, -1.65);
+  }
+
   // ---- 椅子 ----
   {
     const g = new Group();
-    g.add(place(solid(new BoxGeometry(0.42, 0.035, 0.4), wood), 0, 0.46, 0, g));
+    g.add(place(solid(new BoxGeometry(0.42, 0.035, 0.4), sage), 0, 0.46, 0, g));
     for (const [x, z] of [
       [-0.18, -0.17],
       [0.18, -0.17],
       [-0.18, 0.17],
       [0.18, 0.17],
     ])
-      place(solid(new BoxGeometry(0.03, 0.46, 0.03), wood), x, 0.23, z, g);
-    place(solid(new BoxGeometry(0.42, 0.34, 0.025), wood), 0, 0.8, 0.19, g);
-    place(solid(new BoxGeometry(0.03, 0.36, 0.03), wood), -0.18, 0.63, 0.19, g);
-    place(solid(new BoxGeometry(0.03, 0.36, 0.03), wood), 0.18, 0.63, 0.19, g);
+      place(solid(new BoxGeometry(0.03, 0.46, 0.03), sage), x, 0.23, z, g);
+    place(solid(new BoxGeometry(0.42, 0.34, 0.025), sage), 0, 0.8, 0.19, g);
+    place(solid(new BoxGeometry(0.03, 0.36, 0.03), sage), -0.18, 0.63, 0.19, g);
+    place(solid(new BoxGeometry(0.03, 0.36, 0.03), sage), 0.18, 0.63, 0.19, g);
     g.rotation.y = 0.25;
     place(g, -0.15, 0, -0.75);
   }
@@ -383,8 +449,8 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   // ---- 棚と封筒（Contact） ----
   const shelf = new Group();
   {
-    place(solid(new BoxGeometry(0.42, 0.9, 0.32), white), 0, 0.45, 0, shelf);
-    for (const y of [0.3, 0.6]) place(solid(new BoxGeometry(0.4, 0.015, 0.3), white), 0, y, 0.005, shelf);
+    place(solid(new BoxGeometry(0.42, 0.9, 0.32), wood), 0, 0.45, 0, shelf);
+    for (const y of [0.3, 0.6]) place(solid(new BoxGeometry(0.4, 0.015, 0.3), wood), 0, y, 0.005, shelf);
     // 封筒
     const env = solid(new BoxGeometry(0.24, 0.004, 0.16), paperMat);
     env.rotation.y = 0.2;
@@ -397,7 +463,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
     shelf.add(f);
     // 本
     for (let i = 0; i < 6; i++) {
-      const b = solid(new BoxGeometry(0.03 + (i % 3) * 0.006, 0.2 + (i % 2) * 0.04, 0.2), i % 2 ? white : dark, { edges: i % 2 ? 'ink' : false });
+      const b = solid(new BoxGeometry(0.03 + (i % 3) * 0.006, 0.2 + (i % 2) * 0.04, 0.2), [white, terracotta, sage, dark, white, sageDeep][i], { edges: i === 3 ? false : 'ink' });
       place(b, -0.15 + i * 0.045, 0.42 + (0.2 + (i % 2) * 0.04) / 2 - 0.1, 0, shelf);
     }
   }

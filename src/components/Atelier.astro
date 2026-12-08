@@ -200,7 +200,7 @@ const recent = [...works].reverse().slice(0, 3);
   /* ---- 3D のアトリエ ---- */
   /* 最初のコマが描けるまでは、塗り終えた白い画面のまま待つ */
   :global(html.is-atelier-ready) .atelier {
-    background: #f6f5f2;
+    background: #f5f2ed; /* scene.ts の PALETTE.background */
   }
   :global(html.is-atelier) .atelier__canvas {
     position: fixed;

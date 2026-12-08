@@ -17,7 +17,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { buildAtelier, layoutWorks, PAPER, type PinnedWork } from './scene';
+import { buildAtelier, layoutWorks, PALETTE, PAPER, type PinnedWork } from './scene';
 
 type V3 = [number, number, number];
 export interface Stop {
@@ -120,11 +120,11 @@ export function startAtelier(opts: AtelierOptions) {
   renderer.shadowMap.type = PCFShadowMap;
 
   const scene = new Scene();
-  const bg = new Color(0xf6f5f2);
+  const bg = new Color(PALETTE.background);
   scene.background = bg;
   scene.fog = new Fog(bg, 3.2, 8.5);
 
-  const hemi = new HemisphereLight(0xffffff, 0xe4e1da, 2.9);
+  const hemi = new HemisphereLight(0xffffff, 0xeeeae4, 2.9);
   scene.add(hemi);
   const sun = new DirectionalLight(0xffffff, 1.3);
   sun.position.set(-3.6, 3.4, 0.6);
