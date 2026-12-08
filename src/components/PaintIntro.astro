@@ -25,7 +25,16 @@
   const PAINTED_KEY = 'kaios:painted';
   const finish = () => {
     settle();
+    // 塗るためのスクロール区間は、塗り終わったら役目を終えるので畳む。
+    // 畳んだ分だけスクロール位置を戻し、同じフレームで下のコンテンツを画面の先頭に寄せる。
+    const before = opening?.offsetHeight ?? 0;
+    const y = window.scrollY;
     root.classList.add('is-painted');
+    if (opening) {
+      const removed = before - opening.offsetHeight;
+      window.scrollTo(0, Math.max(0, y - removed));
+      root.classList.add('is-opening-collapsed');
+    }
     try {
       sessionStorage.setItem(PAINTED_KEY, '1');
     } catch {
