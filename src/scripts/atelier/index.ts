@@ -320,8 +320,8 @@ export function startAtelier(opts: AtelierOptions) {
       const u = kp / (keys.length - 1);
       posCurve.getPoint(u, pos);
       lookCurve.getPoint(u, look);
-      // 扉へ近づく途中から、くぐる手前までに扉が内側へ開く
-      atelier.setDoor(smooth(clamp01((kp - doorKey - 0.05) / 0.75)));
+      // 扉へ近づいていく途中から扉が内側へ開きはじめ、くぐる手前で開ききる
+      atelier.setDoor(smooth(clamp01((kp - doorKey + 0.45) / 0.95)));
       // 外では霧を遠くへ、中に入ったら部屋の奥がやわらかく霞む程度に
       const inside = smooth(clamp01(kp - doorKey - 0.6));
       fog.near = 40 + (3.2 - 40) * inside;
