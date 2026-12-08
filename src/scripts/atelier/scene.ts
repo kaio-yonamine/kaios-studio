@@ -1,5 +1,7 @@
 // アトリエの空間（手続き生成）。白い紙・白い家具に、黒いインクの輪郭線を引いた「線画の部屋」。
 // 単位はメートル。床 y=0、奥の壁 z=-2、左の壁 x=-2.6。机は奥の壁に付けて置く。
+import { PALETTE } from './palette';
+import { buildExterior, ROOM } from './exterior';
 import {
   BoxGeometry,
   BufferGeometry,
@@ -25,22 +27,7 @@ import {
 /** イーゼルに掛けた肖像デッサン */
 const PORTRAIT_SRC = '/atelier/portrait.webp';
 
-/** 部屋の色 */
-export const PALETTE = {
-  white: 0xfbfaf7,
-  wall: 0xf8f7f4,
-  sageWall: 0xd3d9cb,
-  wood: 0xe6cfab,
-  floor: 0xe3d0b4,
-  sage: 0x93a389,
-  sageDeep: 0x6f8466,
-  terracotta: 0xc2714f,
-  rug: 0xf0ebe2,
-  tapeSage: 0xbcc7b2,
-  tapeTerra: 0xe0b19b,
-  /** 背景と霧（index.ts と Atelier.astro の背景もこの色） */
-  background: 0xf5f2ed,
-};
+export { PALETTE };
 
 export const PAPER = { x: 0, y: 0.782, z: -1.25, w: 0.62, d: 0.44 };
 
@@ -50,8 +37,10 @@ export interface AtelierScene {
   root: Group;
   /** 壁に貼った作品（userData.href に詳細ページ） */
   pinned: Object3D[];
-  /** 紙に書いたタイトルの濃さ（0→1） */
-  setTitle: (v: number) => void;
+  /** 外観の描かれ具合（線 0→1、色 0→1） */
+  setIntro: (draw: number, fill: number) => void;
+  /** 扉の開き具合（0→1） */
+  setDoor: (open: number) => void;
   /** 動かすもの（紙のめくれ等）。毎コマ t 秒で呼ぶ */
   update: (t: number) => void;
   dispose: () => void;
@@ -146,23 +135,37 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
     return o;
   };
 
-  // ---- 部屋 ----
-  const floorMesh = new Mesh(track(new PlaneGeometry(9, 9)), floor);
+  // ---- 部屋（建物の内側。外側の壁と屋根は exterior.ts） ----
+  const RW = ROOM.x1 - ROOM.x0;
+  const RD = ROOM.z1 - ROOM.z0;
+  const RCX = (ROOM.x0 + ROOM.x1) / 2;
+  const RCZ = (ROOM.z0 + ROOM.z1) / 2;
+  const floorMesh = new Mesh(track(new PlaneGeometry(RW, RD)), floor);
   floorMesh.rotation.x = -Math.PI / 2;
+  floorMesh.position.set(RCX, 0, RCZ);
   floorMesh.receiveShadow = true;
   root.add(floorMesh);
-  const back = new Mesh(track(new PlaneGeometry(9, 4)), wall);
-  back.position.set(0, 2, -2);
+  const back = new Mesh(track(new PlaneGeometry(RW, ROOM.h)), wall);
+  back.position.set(RCX, ROOM.h / 2, ROOM.z0);
   back.receiveShadow = true;
   root.add(back);
-  const left = new Mesh(track(new PlaneGeometry(9, 4)), accentWall);
+  const left = new Mesh(track(new PlaneGeometry(RD, ROOM.h)), accentWall);
   left.rotation.y = Math.PI / 2;
-  left.position.set(-2.6, 2, 0);
+  left.position.set(ROOM.x0, ROOM.h / 2, RCZ);
   left.receiveShadow = true;
   root.add(left);
+  const right = new Mesh(track(new PlaneGeometry(RD, ROOM.h)), wall);
+  right.rotation.y = -Math.PI / 2;
+  right.position.set(ROOM.x1 - 0.001, ROOM.h / 2, RCZ);
+  right.receiveShadow = true;
+  root.add(right);
+  const ceiling = new Mesh(track(new PlaneGeometry(RW, RD)), wall);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.set(RCX, ROOM.h - 0.001, RCZ);
+  root.add(ceiling);
   // 幅木
-  place(solid(new BoxGeometry(9, 0.08, 0.015), white), 0, 0.04, -1.99);
-  place(solid(new BoxGeometry(0.015, 0.08, 9), white), -2.59, 0.04, 0);
+  place(solid(new BoxGeometry(RW, 0.08, 0.015), white), RCX, 0.04, ROOM.z0 + 0.01);
+  place(solid(new BoxGeometry(0.015, 0.08, RD), white), ROOM.x0 + 0.01, 0.04, RCZ);
 
   // 窓（左の壁）
   {
@@ -197,8 +200,6 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
 
   // ---- 机の上 ----
   // 大きな紙（最初の画面はこの紙を真上から見る。オープニングの白い紙がそのまま机の上の紙になる）
-  const titleTex = makeTitleTexture(opts.title, opts.portrait);
-  disposables.push(titleTex);
   // 紙の表は光の当たり方に依らず真っ白にする（オープニングの白い画面と色の段差を出さない）
   const paperTop = track(new MeshBasicMaterial({ color: 0xffffff }));
   const paper = new Mesh(track(new BoxGeometry(PAPER.w, 0.002, PAPER.d)), [
@@ -212,12 +213,6 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   paper.receiveShadow = true;
   paper.position.set(PAPER.x, PAPER.y - 0.001, PAPER.z);
   root.add(paper);
-  // 紙に書いたタイトル（インクが染みるように現れる）
-  const titleMat = track(new MeshBasicMaterial({ map: titleTex, transparent: true, opacity: 0, depthWrite: false }));
-  const titleMesh = new Mesh(track(new PlaneGeometry(PAPER.w, PAPER.d)), titleMat);
-  titleMesh.rotation.x = -Math.PI / 2;
-  titleMesh.position.set(PAPER.x, PAPER.y + 0.0005, PAPER.z);
-  root.add(titleMesh);
   {
     const eg = track(new EdgesGeometry(paper.geometry));
     const l = new LineSegments(eg, lineSoft);
@@ -405,7 +400,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
     const soil = solid(new CylinderGeometry(0.14, 0.14, 0.01, 20), dark, { edges: false });
     soil.position.y = 0.29;
     g.add(soil);
-    const leaf = new IcosahedronGeometry(0.11, 0);
+    const leaf = new IcosahedronGeometry(0.11, 1);
     track(leaf);
     const leaves: [number, number, number, number, number][] = [
       [0, 0.55, 0, 1.1, 0],
@@ -416,7 +411,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
       [0.14, 0.5, -0.08, 0.75, 0],
     ];
     for (const [x, y, z, sc, m] of leaves) {
-      const l = solid(leaf.clone(), m ? sageDeep : sage, { angle: 20 });
+      const l = solid(leaf.clone(), m ? sageDeep : sage, { angle: 40 });
       l.scale.set(sc, sc * 1.35, sc);
       l.position.set(x, y, z);
       l.rotation.set(x * 3, y * 4, z * 5);
@@ -470,14 +465,24 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   shelf.rotation.y = Math.PI / 2;
   place(shelf, -2.38, 0, 0.55);
 
+  // ここまでが部屋の中。外観をかぶせる
+  const interior = new Group();
+  interior.add(...root.children);
+  root.add(interior);
+  const exterior = buildExterior({ title: opts.title });
+  root.add(exterior.group);
+  disposables.push(exterior);
+
   let lastT = 0;
   return {
     root,
     pinned,
-    setTitle(v: number) {
-      titleMat.opacity = v;
-      titleMesh.visible = v > 0;
+    setIntro(draw: number, fill: number) {
+      exterior.setIntro(draw, fill);
+      // 外観の色が入りきるまでは、透けて中が見えないよう部屋を隠す
+      interior.visible = fill >= 1;
     },
+    setDoor: exterior.setDoor,
     update(t: number) {
       // 筆立ての筆が、空気でごくわずかに揺れる
       const dt = t - lastT;
@@ -505,24 +510,6 @@ function canvasTex(w: number, h: number, draw: (c: CanvasRenderingContext2D) => 
   t.colorSpace = SRGBColorSpace;
   t.anisotropy = 4;
   return t;
-}
-
-function makeTitleTexture(title: string, portrait: boolean) {
-  return canvasTex(2048, 1453, (ctx) => {
-    ctx.fillStyle = '#111';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    if (portrait) {
-      // 縦長の画面では紙の中央の細い範囲しか見えないので、2行に分けて書く
-      const words = title.split(' ');
-      ctx.font = "150px 'Kaushan Script', 'Brush Script MT', cursive";
-      ctx.fillText(words[0], 1024, 640);
-      ctx.fillText(words.slice(1).join(' '), 1024, 820);
-    } else {
-      ctx.font = "260px 'Kaushan Script', 'Brush Script MT', cursive";
-      ctx.fillText(title, 1024, 726);
-    }
-  });
 }
 
 function makeSketchTexture() {
