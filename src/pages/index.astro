@@ -130,8 +130,10 @@ import WorksList from '../components/WorksList.astro';
     background: #fff;
     color: #111;
   }
-  :global(html.is-painted) .hero {
-    visibility: hidden;
+  /* 塗り終わったら、ヒーローと塗るためのスクロール区間ごと畳み、Works をページの先頭に置く。
+     （リロード時は BaseLayout が描画前に is-painted を付けるので、最初から畳んだ状態で表示される） */
+  :global(html.is-painted) .opening {
+    display: none;
   }
 
   /* 塗り切った先に続くコンテンツ。塗り終わる前に見えても白い紙の上にあるようにする */
@@ -140,7 +142,23 @@ import WorksList from '../components/WorksList.astro';
     position: relative;
     background: #fff;
     color: #111;
-    padding: clamp(3rem, 8vw, 6rem) var(--pad-x) 6rem;
+    /* 固定ヘッダーの下から始める（Works ページと同じ余白） */
+    padding: calc(clamp(4rem, 8vw, 5.5rem) + clamp(2.5rem, 6vw, 5rem)) var(--pad-x) 6rem;
+  }
+  /* 塗り終わった直後は、白い紙の上に Works がふわりと浮かび上がる */
+  :global(html.is-opening-collapsed) .home-works {
+    animation: home-works-in 1s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes home-works-in {
+    from {
+      opacity: 0;
+      transform: translateY(1.5rem);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(html.is-opening-collapsed) .home-works {
+      animation: none;
+    }
   }
   .home-works > * {
     max-width: 76rem;
