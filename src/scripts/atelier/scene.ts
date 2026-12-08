@@ -21,6 +21,9 @@ import {
   TextureLoader,
 } from 'three';
 
+/** イーゼルに掛けた肖像デッサン */
+const PORTRAIT_SRC = '/atelier/portrait.webp';
+
 export const PAPER = { x: 0, y: 0.782, z: -1.25, w: 0.62, d: 0.44 };
 
 const INK = 0x161616;
@@ -342,14 +345,17 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
     const ledge = solid(new BoxGeometry(0.7, 0.025, 0.06), wood);
     ledge.position.set(0, 0.78, 0.04);
     easel.add(ledge);
-    const canvasBoard = solid(new BoxGeometry(0.62, 0.78, 0.025), white);
-    canvasBoard.position.set(0, 1.18, 0.05);
+    // キャンバスは肖像デッサン（縦横比 4:5）に合わせた大きさで、受け台の上に載せる
+    const canvasBoard = solid(new BoxGeometry(0.74, 0.92, 0.025), white);
+    canvasBoard.position.set(0, 1.252, 0.05);
     canvasBoard.rotation.x = -0.06;
     easel.add(canvasBoard);
-    const port = makePortraitTexture();
+    const port = new TextureLoader().load(PORTRAIT_SRC);
+    port.colorSpace = SRGBColorSpace;
+    port.anisotropy = 4;
     disposables.push(port);
-    const face = new Mesh(track(new PlaneGeometry(0.56, 0.72)), track(new MeshBasicMaterial({ map: port, transparent: true })));
-    face.position.set(0, 1.18, 0.064);
+    const face = new Mesh(track(new PlaneGeometry(0.72, 0.9)), track(new MeshBasicMaterial({ map: port })));
+    face.position.set(0, 1.252, 0.064);
     face.rotation.x = -0.06;
     easel.add(face);
   }
@@ -467,31 +473,6 @@ function makeSketchTexture() {
       ctx.stroke();
     }
     ctx.strokeRect(40, 40, 176, 120);
-  });
-}
-
-function makePortraitTexture() {
-  return canvasTex(512, 660, (ctx) => {
-    ctx.strokeStyle = 'rgba(20,20,20,0.85)';
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 5;
-    // 筆で描いた、ごく簡単な肖像の線
-    ctx.beginPath();
-    ctx.ellipse(256, 260, 105, 135, 0, 0.2, Math.PI * 2 - 0.1);
-    ctx.stroke();
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(150, 600);
-    ctx.quadraticCurveTo(256, 400, 362, 600);
-    ctx.stroke();
-    ctx.globalAlpha = 0.35;
-    for (let i = 0; i < 26; i++) {
-      ctx.beginPath();
-      const x = 160 + i * 8;
-      ctx.moveTo(x, 150);
-      ctx.lineTo(x - 30, 210);
-      ctx.stroke();
-    }
   });
 }
 

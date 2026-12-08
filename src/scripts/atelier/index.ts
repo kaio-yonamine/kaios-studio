@@ -55,7 +55,7 @@ function stopsFor(portrait: boolean, works: Stop): Stop[] {
       { id: 'hero', pos: [0, top + 0.46, PAPER.z + 0.004], look: [0, top, PAPER.z] },
       { id: 'room', pos: [1.25, 1.7, 1.35], look: [-0.15, 0.95, -1.35] },
       works,
-      { id: 'about', pos: [0.6, 1.32, 0.95], look: [1.85, 1.2, -0.62] },
+      { id: 'about', pos: [0.45, 1.38, 1.15], look: [1.5, 1.22, -0.62] },
       { id: 'contact', pos: [-1.2, 1.45, 1.25], look: [-2.45, 0.95, 0.4] },
     ];
   }
@@ -63,7 +63,7 @@ function stopsFor(portrait: boolean, works: Stop): Stop[] {
     { id: 'hero', pos: [0, top + 0.45, PAPER.z + 0.004], look: [0, top, PAPER.z] },
     { id: 'room', pos: [1.0, 1.75, 1.9], look: [-0.1, 0.95, -1.35] },
     works,
-    { id: 'about', pos: [0.55, 1.35, 1.25], look: [1.72, 1.12, -0.5] },
+    { id: 'about', pos: [0.3, 1.5, 1.75], look: [1.72, 0.98, -0.5] },
     { id: 'contact', pos: [-0.95, 1.55, 1.15], look: [-2.4, 0.85, 0.5] },
   ];
 }
