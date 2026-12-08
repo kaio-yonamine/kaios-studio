@@ -1,0 +1,405 @@
+---
+// ホームのアトリエ。オープニングで塗った白い紙が、そのまま机の上の紙になり、
+// スクロールに合わせてカメラが引いて部屋を見せ、壁の作品（Works）→イーゼル（About）→棚の封筒（Contact）とめぐる。
+//
+// 3D は飾りで、文字とリンクはすべてこの HTML にある（読み上げ・検索・WebGL が使えない環境でも読める）。
+// WebGL で表示できるときだけ html.is-atelier を付け、文字を画面に重ねて、カメラの位置に合わせて出し入れする。
+// それ以外の環境では、文字は普通のページとして縦に並ぶ。
+import { works } from '../data/works';
+import { about } from '../data/about';
+
+// カメラが止まる場所の数（src/scripts/atelier/index.ts の stopsFor と揃える）
+const STOPS = 5;
+// 文字の枠に載せるのは新しい順に3件まで（すべての作品は壁に並び、一覧は Works ページで見られる）
+const recent = [...works].reverse().slice(0, 3);
+---
+
+<div class="atelier" data-atelier>
+  <canvas class="atelier__canvas" aria-hidden="true"></canvas>
+
+  <div class="atelier__track" data-atelier-track style={`--stops: ${STOPS}`}>
+    <!-- ヘッダーの /#about などで、その場所までスクロールして移るための目印 -->
+    <span class="atelier__anchor" id="atelier" style="--i: 1"></span>
+    <span class="atelier__anchor" id="works" style="--i: 2"></span>
+    <span class="atelier__anchor" id="about" style="--i: 3"></span>
+    <span class="atelier__anchor" id="atelier-contact" style="--i: 4"></span>
+  </div>
+
+  <div class="atelier__panels">
+    <div class="atelier__panel atelier__panel--hint" data-panel="0" aria-hidden="true">
+      <span class="atelier__hint-label">Scroll</span>
+      <span class="atelier__hint-chevrons">
+        <svg viewBox="0 0 24 12" width="28" height="14"><path d="M2 2l10 8 10-8"></path></svg>
+        <svg viewBox="0 0 24 12" width="28" height="14"><path d="M2 2l10 8 10-8"></path></svg>
+      </span>
+    </div>
+
+    <section class="atelier__panel" data-panel="1" aria-labelledby="atelier-title">
+      <h2 id="atelier-title" class="atelier__title">Atelier</h2>
+      <span class="atelier__rule" aria-hidden="true"></span>
+      <p class="atelier__text">{about.lead}</p>
+    </section>
+
+    <section class="atelier__panel" data-panel="2" aria-labelledby="atelier-works-title">
+      <h2 id="atelier-works-title" class="atelier__title">Works</h2>
+      <span class="atelier__rule" aria-hidden="true"></span>
+      <ul class="atelier__works">
+        {
+          recent.map((work) => (
+            <li>
+              <a class="atelier__work" href={`/works/${work.slug}/`}>
+                <h3 class="atelier__work-name">{work.name}</h3>
+                <p class="atelier__work-summary">{work.summary}</p>
+                <span class="atelier__more">
+                  詳しく見る<span aria-hidden="true"> →</span>
+                </span>
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+      <a class="atelier__link" href="/works/">All works ({works.length})<span aria-hidden="true"> →</span></a>
+    </section>
+
+    <section class="atelier__panel" data-panel="3" aria-labelledby="atelier-about-title">
+      <h2 id="atelier-about-title" class="atelier__title">About</h2>
+      <span class="atelier__rule" aria-hidden="true"></span>
+      {about.body.map((p) => <p class="atelier__text">{p}</p>)}
+    </section>
+
+    <section class="atelier__panel atelier__panel--right" data-panel="4" aria-labelledby="atelier-contact-title">
+      <h2 id="atelier-contact-title" class="atelier__title">Contact</h2>
+      <span class="atelier__rule" aria-hidden="true"></span>
+      <p class="atelier__text">お仕事のご依頼やご相談は、こちらからお送りください。</p>
+      <a class="atelier__button" href="#contact">Contact<span aria-hidden="true"> →</span></a>
+    </section>
+  </div>
+</div>
+
+<script>
+  import { works } from '../data/works';
+
+  const root = document.documentElement;
+  const wrap = document.querySelector<HTMLElement>('[data-atelier]');
+  const canvas = wrap?.querySelector<HTMLCanvasElement>('.atelier__canvas');
+  const track = wrap?.querySelector<HTMLElement>('[data-atelier-track]');
+  const panels = [...(wrap?.querySelectorAll<HTMLElement>('[data-panel]') ?? [])];
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const progress = () => {
+    if (!track) return 0;
+    const top = track.getBoundingClientRect().top + window.scrollY;
+    return (window.scrollY - top) / Math.max(1, track.offsetHeight - window.innerHeight);
+  };
+
+  // 前のコマと同じ値なら DOM を触らない
+  const shown: number[] = [];
+  const showPanels = (near: number[]) => {
+    panels.forEach((p, i) => {
+      const v = Math.round((near[i] ?? 0) * 100) / 100;
+      if (shown[i] === v) return;
+      shown[i] = v;
+      p.style.opacity = String(v);
+      p.style.transform = reduceMotion ? '' : `translate3d(0, ${((1 - v) * 18).toFixed(1)}px, 0)`;
+      p.style.visibility = v > 0 ? 'visible' : 'hidden';
+      p.classList.toggle('is-active', v > 0.6);
+    });
+  };
+
+  async function start() {
+    if (!wrap || !canvas || !track) return;
+    const mod = await import('../scripts/atelier');
+    if (!mod.webglAvailable()) return;
+    await Promise.race([
+      document.fonts?.load("1em 'Kaushan Script'") ?? Promise.resolve(),
+      new Promise((r) => setTimeout(r, 1500)),
+    ]).catch(() => undefined);
+    root.classList.add('is-atelier');
+    showPanels([1]);
+    try {
+      mod.startAtelier({
+        canvas,
+        getProgress: progress,
+        title: "Kaio's studio",
+        works: works.map((w) => ({ cover: w.cover.src, href: `/works/${w.slug}/` })),
+        reduceMotion,
+        onReady: () => root.classList.add('is-atelier-ready'),
+        onStop: (_i, near) => showPanels(near),
+      });
+    } catch (err) {
+      console.warn('[atelier] WebGL failed, showing plain content', err);
+      root.classList.remove('is-atelier', 'is-atelier-ready');
+      panels.forEach((p) => p.removeAttribute('style'));
+      return;
+    }
+    // /#about などで開かれたときは、その場所へ移る
+    const id = location.hash.slice(1);
+    if (id && id !== 'contact') document.getElementById(id)?.scrollIntoView();
+  }
+
+  // オープニングの絵の具（WebGL）が外れてから始める（WebGL はページで1つ）
+  if (root.classList.contains('is-painted')) start();
+  else root.addEventListener('paint-intro:done', () => requestAnimationFrame(() => requestAnimationFrame(start)), { once: true });
+</script>
+
+<style>
+  .atelier {
+    --pad-x: clamp(1.25rem, 4vw, 3rem);
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    position: relative;
+    background: #fff;
+    color: #111;
+  }
+
+  /* 塗り終わるまでは置かない（勢いよくスクロールしても塗り切る前に流れていかない） */
+  :global(html.js:not(.is-painted)) .atelier {
+    display: none;
+  }
+
+  /* WebGL キャンバスに完全に不透明な要素を重ねると、キャンバスの下端がその高さぶん欠ける環境がある
+     （ヘッドレス Chrome で確認）。見た目が変わらない程度にヘッダーの背景をわずかに透かして避ける */
+  :global(html.is-atelier) :global(.site-header__inner) {
+    background: rgba(255, 255, 255, 0.99);
+  }
+
+  /* ---- WebGL が使えない・スクリプトが無いとき: 普通のページとして縦に並べる ---- */
+  .atelier__canvas,
+  .atelier__track,
+  .atelier__panel--hint {
+    display: none;
+  }
+  .atelier__panels {
+    display: grid;
+    gap: 5rem;
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: calc(clamp(4rem, 8vw, 5.5rem) + clamp(2.5rem, 6vw, 5rem)) var(--pad-x) 6rem;
+  }
+
+  /* ---- 3D のアトリエ ---- */
+  :global(html.is-atelier) .atelier {
+    background: #f6f5f2;
+  }
+  :global(html.is-atelier) .atelier__canvas {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    opacity: 0;
+  }
+  /* 最初のコマ（白い紙を真上から見た画面）が描けたら見せる。白い画面と同じ見た目なので切り替えは見えない */
+  :global(html.is-atelier-ready) .atelier__canvas {
+    opacity: 1;
+  }
+  /* スクロールしてカメラを動かすための区間。止まる場所ごとに 125svh */
+  :global(html.is-atelier) .atelier__track {
+    position: relative;
+    display: block;
+    height: calc(100vh + (var(--stops) - 1) * 125vh);
+    height: calc(100svh + (var(--stops) - 1) * 125svh);
+  }
+  .atelier__anchor {
+    position: absolute;
+    left: 0;
+    top: calc(var(--i) * 125vh);
+    top: calc(var(--i) * 125svh);
+  }
+  :global(html.is-atelier) .atelier__panels {
+    display: contents;
+  }
+  :global(html.is-atelier) .atelier__panel {
+    position: fixed;
+    left: var(--pad-x);
+    bottom: max(clamp(1.5rem, 7vh, 4.5rem), env(safe-area-inset-bottom));
+    z-index: 2;
+    width: min(26rem, calc(100vw - var(--pad-x) * 2));
+    padding: 1.5rem 1.6rem 1.6rem;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    will-change: opacity, transform;
+  }
+  :global(html.is-atelier) .atelier__panel.is-active {
+    pointer-events: auto;
+  }
+  :global(html.is-atelier) .atelier__panel--right {
+    left: auto;
+    right: var(--pad-x);
+  }
+  @media (max-width: 767px) {
+    :global(html.is-atelier) .atelier__panel,
+    :global(html.is-atelier) .atelier__panel--right {
+      left: var(--pad-x);
+      right: var(--pad-x);
+      width: auto;
+      padding: 1.1rem 1.2rem 1.25rem;
+    }
+  }
+
+  /* 最初の場所（白い紙）でのスクロール案内 */
+  :global(html.is-atelier) .atelier__panel--hint {
+    left: 50%;
+    right: auto;
+    width: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    translate: -50% 0;
+  }
+  .atelier__hint-label {
+    font-family: var(--font-paint);
+    font-size: 1.5rem;
+    line-height: 1.3;
+    letter-spacing: 0.04em;
+  }
+  .atelier__hint-chevrons {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: -0.35rem;
+  }
+  .atelier__hint-chevrons svg {
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    margin-top: -2px;
+    animation: atelier-chevron 1.6s ease-in-out infinite;
+  }
+  .atelier__hint-chevrons svg:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  @keyframes atelier-chevron {
+    0%,
+    100% {
+      opacity: 0.2;
+      transform: translateY(-3px);
+    }
+    40% {
+      opacity: 1;
+      transform: translateY(2px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .atelier__hint-chevrons svg {
+      animation: none;
+      opacity: 1;
+    }
+  }
+
+  /* ---- 文字 ---- */
+  .atelier__title {
+    margin: 0;
+    font-family: var(--font-paint);
+    font-weight: 400;
+    font-synthesis: none;
+    font-size: clamp(2.5rem, 6vw, 3.75rem);
+    line-height: 1.1;
+  }
+  .atelier__rule {
+    display: block;
+    height: 1px;
+    margin: 0.9rem 0 1rem;
+    background: currentColor;
+    opacity: 0.14;
+  }
+  .atelier__text {
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.9;
+    color: #333;
+  }
+  .atelier__text + .atelier__text {
+    margin-top: 0.75rem;
+  }
+  .atelier__works {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  @media (max-width: 767px) {
+    /* スマホでは作品名だけにして、壁の作品が隠れないようにする */
+    :global(html.is-atelier) .atelier__work-summary {
+      display: none;
+    }
+    :global(html.is-atelier) .atelier__works {
+      gap: 0.4rem;
+    }
+  }
+  .atelier__work {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+  }
+  .atelier__work-name {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+  }
+  .atelier__work-summary {
+    margin: 0.3rem 0 0.5rem;
+    font-size: 0.9rem;
+    line-height: 1.8;
+    color: #444;
+  }
+  .atelier__more,
+  .atelier__link {
+    position: relative;
+    display: inline-block;
+    font-size: 0.9rem;
+    color: inherit;
+    text-decoration: none;
+  }
+  .atelier__link {
+    margin-top: 1rem;
+    font-family: var(--font-paint);
+    font-size: 1.1rem;
+  }
+  .atelier__more::after,
+  .atelier__link::after,
+  .atelier__button::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -2px;
+    height: 1px;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: right center;
+    transition: transform 0.5s var(--ease);
+  }
+  .atelier__work:hover .atelier__more::after,
+  .atelier__work:focus-visible .atelier__more::after,
+  .atelier__link:hover::after,
+  .atelier__link:focus-visible::after,
+  .atelier__button:hover::after,
+  .atelier__button:focus-visible::after {
+    transform: scaleX(1);
+    transform-origin: left center;
+  }
+  .atelier__button {
+    position: relative;
+    display: inline-block;
+    margin-top: 1rem;
+    font-family: var(--font-paint);
+    font-size: 1.35rem;
+    color: inherit;
+    text-decoration: none;
+  }
+  .atelier a:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: 4px;
+  }
+</style>

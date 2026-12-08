@@ -3,7 +3,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import PaintIntro from '../components/PaintIntro.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 import ContactPanel from '../components/ContactPanel.astro';
-import WorksList from '../components/WorksList.astro';
+import Atelier from '../components/Atelier.astro';
 ---
 
 <BaseLayout>
@@ -16,14 +16,8 @@ import WorksList from '../components/WorksList.astro';
       </section>
     </div>
 
-    <section class="home-works" aria-labelledby="home-works-title">
-      <header class="home-works__head">
-        <h2 id="home-works-title" class="home-works__title">Works</h2>
-        <span class="home-works__rule" aria-hidden="true"></span>
-        <p class="home-works__lead">Produced by Kaio's studio</p>
-      </header>
-      <WorksList headingLevel={3} eager={false} />
-    </section>
+    <!-- 塗り切った白い紙が、そのまま机の上の紙になる -->
+    <Atelier />
   </main>
   <ContactPanel />
   <PaintIntro />
@@ -69,65 +63,10 @@ import WorksList from '../components/WorksList.astro';
     display: none;
   }
 
-  /* 塗り終わるまでは Works をページに置かない。ページの終わりが塗る区間の終わりになるので、
-     勢いよくスクロールしても塗り切る前に Works まで流れていかない（スクリプトが無い環境では最初から出す） */
-  :global(html.js:not(.is-painted)) .home-works {
-    display: none;
-  }
-  /* 塗り終えた直後、Works の先頭で一度止める間はスクロールさせない */
+  /* 塗り終えた直後、アトリエの先頭で一度止める間はスクロールさせない */
   :global(html.is-scroll-held),
   :global(html.is-scroll-held body) {
     overflow: hidden;
   }
 
-  /* 塗り切った先に続くコンテンツ。塗り終わる前に見えても白い紙の上にあるようにする */
-  .home-works {
-    --pad-x: clamp(1.25rem, 4vw, 3rem);
-    position: relative;
-    background: #fff;
-    color: #111;
-    /* 固定ヘッダーの下から始める（Works ページと同じ余白） */
-    padding: calc(clamp(4rem, 8vw, 5.5rem) + clamp(2.5rem, 6vw, 5rem)) var(--pad-x) 6rem;
-  }
-  /* 塗り終わった直後は、白い紙の上に Works がふわりと浮かび上がる */
-  :global(html.is-opening-collapsed) .home-works {
-    animation: home-works-in 1s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  @keyframes home-works-in {
-    from {
-      opacity: 0;
-      transform: translateY(1.5rem);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    :global(html.is-opening-collapsed) .home-works {
-      animation: none;
-    }
-  }
-  .home-works > * {
-    max-width: 76rem;
-    margin-left: auto;
-    margin-right: auto;
-  }
-  .home-works__title {
-    margin: 0;
-    font-family: var(--font-paint);
-    font-weight: 400;
-    font-synthesis: none;
-    font-size: clamp(3rem, 8vw, 5.5rem);
-    line-height: 1.1;
-  }
-  .home-works__rule {
-    display: block;
-    height: 1px;
-    margin-top: 1.25rem;
-    background: currentColor;
-    opacity: 0.14;
-  }
-  .home-works__lead {
-    margin: 1.25rem 0 0;
-    font-size: 1rem;
-    line-height: 1.8;
-    color: #444;
-  }
 </style>
