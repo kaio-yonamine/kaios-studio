@@ -141,6 +141,7 @@ const recent = [...works].reverse().slice(0, 3);
         works: works.map((w) => ({ cover: w.cover.src, href: `/works/${w.slug}/` })),
         reduceMotion,
         onReady: () => root.classList.add('is-atelier-ready'),
+        onIntroDone: () => root.classList.add('is-atelier-drawn'),
         onStop: (_i, near) => showPanels(near),
       });
     } catch (err) {
@@ -200,7 +201,7 @@ const recent = [...works].reverse().slice(0, 3);
   /* ---- 3D のアトリエ ---- */
   /* 最初のコマが描けるまでは、塗り終えた白い画面のまま待つ */
   :global(html.is-atelier-ready) .atelier {
-    background: #f5f2ed; /* scene.ts の PALETTE.background */
+    background: #fff;
   }
   :global(html.is-atelier) .atelier__canvas {
     position: fixed;
@@ -274,6 +275,14 @@ const recent = [...works].reverse().slice(0, 3);
     background: none;
     box-shadow: none;
     translate: -50% 0;
+  }
+  /* 外観が描き終わってから、スクロールの案内を出す */
+  .atelier__panel--hint > * {
+    opacity: 0;
+    transition: opacity 0.8s ease;
+  }
+  :global(html.is-atelier-drawn) .atelier__panel--hint > * {
+    opacity: 1;
   }
   .atelier__hint-label {
     font-family: var(--font-paint);
