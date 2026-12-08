@@ -32,6 +32,10 @@ interface Stroke {
 }
 
 const SUBSTEPS = 3;
+/** 塗ってから乾いて白に馴染むまでの秒数（筆を止めると、塗ったところはこの時間で白になる） */
+const DRY_SECONDS = 2.4;
+/** スクロールの位置に筆が追いつく速さ。大きいほど機敏、小さいほどなめらか */
+const FOLLOW = 7;
 
 function bezier(s: Stroke, t: number): Pt {
   const u = 1 - t;
@@ -106,6 +110,13 @@ function planStrokes(aspect: number): Stroke[] {
 
 export interface PaintIntroOptions {
   canvas: HTMLCanvasElement;
+  /**
+   * どこまで塗るか（0→1）。毎コマ呼ばれる。スクロール量などを返す。
+   * 値が戻っても塗りは戻さない（一度塗ったところは残る）。
+   */
+  getProgress: () => number;
+  /** 最初に筆が紙に触れたとき */
+  onStart?: () => void;
   onComplete: () => void;
   /** 絵の具が白に馴染みはじめ、後続の要素を重ねて出してよい時点で呼ばれる（描画には影響しない） */
   onSettled?: () => void;
@@ -120,7 +131,7 @@ export function webglAvailable(): boolean {
   }
 }
 
-export function startPaintIntro({ canvas, onComplete, onSettled }: PaintIntroOptions) {
+export function startPaintIntro({ canvas, getProgress, onStart, onComplete, onSettled }: PaintIntroOptions) {
   let settled = false;
   const settle = () => {
     if (settled) return;
@@ -183,6 +194,7 @@ export function startPaintIntro({ canvas, onComplete, onSettled }: PaintIntroOpt
       uTexel: { value: texel },
       uAspect: { value: aspect },
       uDt: { value: 1 / 60 },
+      uDryRate: { value: 1 / DRY_SECONDS },
       uCount: { value: 0 },
       uSegA: { value: segA },
       uSegB: { value: segB },
@@ -233,8 +245,8 @@ export function startPaintIntro({ canvas, onComplete, onSettled }: PaintIntroOpt
   const strokes = planStrokes(aspect);
   const finish = { flood: 0, flatten: 0 };
 
-  // ---- タイムライン ----
-  const tl = gsap.timeline({ paused: true, delay: 0.9, onComplete: () => cleanup(true) });
+  // ---- タイムライン（スクロール量で時間を動かす。自動では再生しない） ----
+  const tl = gsap.timeline({ paused: true });
   const stagger = 0.2;
   strokes.forEach((s, i) => {
     const dur = 0.42 + s.length * 0.06;
@@ -242,15 +254,29 @@ export function startPaintIntro({ canvas, onComplete, onSettled }: PaintIntroOpt
     tl.to(s, { progress: 1, duration: dur, ease: 'power3.inOut' }, i * stagger);
   });
   const strokesEnd = tl.duration();
-  // 塗り終わり: 隙間を埋めつつ、凹凸と陰影を表示側でゆっくり弱めて白に馴染ませる。
+
+  // 塗り終わり（時間で進める）: 隙間を埋めつつ、まだ濡れている最後の筆跡も白に馴染ませる。
   // （高さをぼかしてならすと、細い筆目が幅の広い影に変わって一瞬暗く見えるため使わない）
-  tl.to(finish, { flood: 1, duration: 1.1, ease: 'power2.inOut' }, strokesEnd - 0.35);
-  tl.to(finish, { flatten: 1, duration: 2.8, ease: 'sine.inOut' }, strokesEnd - 0.3);
-  // flatten が 0.77 付近で凹凸と陰影は白と見分けがつかなくなる（最大でも 1/255 程度）。
-  // 残りの見えない余韻を待たずにここで白い背景へ切り替え、後続のヘッダーを早く出す。
-  tl.call(() => cleanup(true), [], strokesEnd - 0.3 + 2.8 * 0.68);
-  // 凹凸がうっすら残る段階（flatten 0.43 付近）から、ヘッダーなどを重ねて出し始める
-  tl.call(settle, [], strokesEnd - 0.3 + 2.8 * 0.45);
+  let finishing = false;
+  function startFinish() {
+    if (finishing) return;
+    finishing = true;
+    const ft = gsap.timeline({ onComplete: () => cleanup(true) });
+    ft.to(finish, { flood: 1, duration: 1.1, ease: 'power2.inOut' }, 0);
+    ft.to(finish, { flatten: 1, duration: 2.2, ease: 'sine.inOut' }, 0.05);
+    // 凹凸がうっすら残る段階から、ヘッダーなどを重ねて出し始める
+    ft.call(settle, [], 0.05 + 2.2 * 0.45);
+    // flatten が 0.77 付近で白と見分けがつかなくなるので、残りの余韻を待たずに白い背景へ切り替える
+    ft.call(() => cleanup(true), [], 0.05 + 2.2 * 0.7);
+    finishTl = ft;
+  }
+  let finishTl: gsap.core.Timeline | null = null;
+
+  // スクロール位置 → 筆の進み。目標は増える方向にだけ動き、表示はそこへなめらかに追いつく
+  let target = 0;
+  let painted = 0;
+  let started = false;
+  let lastStamp = -Infinity;
 
   let segCount = 0;
   function pushSegments() {
@@ -301,17 +327,39 @@ export function startPaintIntro({ canvas, onComplete, onSettled }: PaintIntroOpt
     const now = performance.now();
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
-    pushSegments();
-    // フレームレートに依らずにじみの速さを揃える（60Hz 相当で回す）
-    const steps = Math.max(1, Math.min(3, Math.round(dt * 60)));
-    for (let i = 0; i < steps; i++) simStep(1 / 60, i === 0);
 
-    displayMat.uniforms.uState.value = read.texture;
-    displayMat.uniforms.uFlood.value = finish.flood;
-    displayMat.uniforms.uFlatten.value = finish.flatten;
-    quad.material = displayMat;
-    renderer.setRenderTarget(null);
-    renderer.render(scene, camera);
+    const raw = Math.min(1, Math.max(0, getProgress() || 0));
+    if (raw > target) target = raw;
+    if (painted < target) {
+      painted += (target - painted) * (1 - Math.exp(-dt * FOLLOW));
+      if (target - painted < 1e-4) painted = target;
+      tl.time(painted * strokesEnd);
+    }
+    if (painted >= 0.999) startFinish();
+
+    pushSegments();
+    if (segCount > 0) {
+      lastStamp = now;
+      if (!started) {
+        started = true;
+        onStart?.();
+      }
+    }
+
+    // 筆が止まって塗ったところが乾ききったら、描き直す必要はない（電池と処理を節約）
+    const idle = !finishing && segCount === 0 && now - lastStamp > (DRY_SECONDS + 0.6) * 1000;
+    if (!idle) {
+      // フレームレートに依らずにじみと乾きの速さを揃える（60Hz 相当で回す）
+      const steps = Math.max(1, Math.min(3, Math.round(dt * 60)));
+      for (let i = 0; i < steps; i++) simStep(1 / 60, i === 0);
+
+      displayMat.uniforms.uState.value = read.texture;
+      displayMat.uniforms.uFlood.value = finish.flood;
+      displayMat.uniforms.uFlatten.value = finish.flatten;
+      quad.material = displayMat;
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+    }
     raf = requestAnimationFrame(frame);
   }
 
@@ -320,6 +368,7 @@ export function startPaintIntro({ canvas, onComplete, onSettled }: PaintIntroOpt
     disposed = true;
     cancelAnimationFrame(raf);
     tl.kill();
+    finishTl?.kill();
     settle();
     onComplete();
     if (completed) {
@@ -336,18 +385,17 @@ export function startPaintIntro({ canvas, onComplete, onSettled }: PaintIntroOpt
     }
   }
 
-  // クリックやキー入力で早送り
-  const skip = () => tl.timeScale(4);
-  window.addEventListener('pointerdown', skip, { once: true });
-  window.addEventListener('keydown', skip, { once: true });
-
   canvas.addEventListener('webglcontextlost', () => cleanup(true), { once: true });
 
   if (new URLSearchParams(location.search).has('intro-debug')) {
-    (window as unknown as { __paintIntro: unknown }).__paintIntro = { tl, finish, strokes };
+    (window as unknown as { __paintIntro: unknown }).__paintIntro = {
+      tl,
+      finish,
+      strokes,
+      state: () => ({ target, painted, finishing }),
+    };
   }
 
   raf = requestAnimationFrame(frame);
-  tl.play();
   return tl;
 }

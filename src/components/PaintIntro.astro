@@ -1,5 +1,10 @@
 ---
-// 開いた直後のヒーローに、左上から白い絵の具を塗り重ねて真っ白な画面にするオープニング演出。
+// ホームのオープニング。下にスクロールした分だけ、左上から白い絵の具が塗られていく。
+// 途中で止めると、塗ったところだけが乾いて白に馴染む。上に戻しても塗りは戻さない。
+// 塗り切ると白い画面になり、そのまま下のコンテンツへ進む。
+//
+// どこまで塗るかは、ホームの [data-opening]（ヒーローを留めておくスクロール区間）の
+// スクロール量で決める。区間の終わり 15% は、塗り終わりの余韻のためのゆとり。
 ---
 
 <canvas class="paint-intro" aria-hidden="true"></canvas>
@@ -11,6 +16,7 @@
   const root = document.documentElement;
   const canvas = document.querySelector<HTMLCanvasElement>('.paint-intro');
   const fallback = document.querySelector<HTMLDivElement>('.paint-fallback');
+  const opening = document.querySelector<HTMLElement>('[data-opening]');
 
   // 絵の具が白に馴染みはじめた時点。ヘッダーなどはここから重ねて出す
   const settle = () => root.classList.add('is-paint-settled');
@@ -21,53 +27,80 @@
     root.dispatchEvent(new CustomEvent('paint-intro:done'));
   };
 
+  // 最初に塗りはじめたら、スクロールの案内を消す
+  const start = () => root.classList.add('is-painting');
+
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // ヒーローの文字が筆の書体で表示されてから塗りはじめる（読み込みが遅くても最大1.5秒で始める）
+  // ---- スクロール量 → 塗る量（0→1） ----
+  let span = 1;
+  const measure = () => {
+    const h = opening?.offsetHeight ?? 0;
+    span = Math.max(1, (h - window.innerHeight) * 0.85);
+  };
+  measure();
+  window.addEventListener('resize', measure, { passive: true });
+  const scrollProgress = () => (opening ? window.scrollY / span : 1);
+
+  // #contact で開かれたときなど、スクロールを待たずに塗り切る
+  let auto = 0;
+  const autoPaint = () => {
+    gsap.to({ v: 0 }, { v: 1, duration: 2.2, ease: 'sine.inOut', onUpdate() { auto = this.targets()[0].v; } });
+  };
+  if (location.hash === '#contact' || !opening) autoPaint();
+  const progress = () => Math.max(scrollProgress(), auto);
+
+  // ヒーローの文字が筆の書体で表示されてから始める（読み込みが遅くても最大1.5秒で始める）
   const fontsReady = () =>
     Promise.race([
       document.fonts?.load("1em 'Kaushan Script'") ?? Promise.resolve(),
       new Promise((resolve) => setTimeout(resolve, 1500)),
     ]).catch(() => undefined);
 
+  // WebGL が使えない・動きを抑える設定のとき: スクロールに合わせて白を重ねるだけ
+  function runFallback(mode: 'wipe' | 'fade') {
+    canvas?.remove();
+    if (!fallback) return finish();
+    let shown = 0;
+    if (mode === 'fade') gsap.set(fallback, { clipPath: 'none', opacity: 0 });
+    const tick = () => {
+      const p = Math.min(1, progress());
+      if (p > shown) {
+        if (shown === 0) start();
+        shown = p;
+        if (mode === 'fade') fallback.style.opacity = String(shown);
+        else {
+          const v = shown * 220;
+          fallback.style.clipPath = `polygon(0 0, ${v}% 0, 0 ${v}%)`;
+        }
+      }
+      if (shown >= 0.999) {
+        gsap.ticker.remove(tick);
+        finish();
+      }
+    };
+    gsap.ticker.add(tick);
+  }
+
   async function run() {
     if (!canvas || !fallback) return finish();
 
     await fontsReady();
+    root.classList.add('is-intro-ready');
 
-    if (reduceMotion) {
-      // 動きを抑える設定では、静かにフェードするだけにする
-      canvas.remove();
-      gsap.set(fallback, { clipPath: 'none', opacity: 0 });
-      gsap.to(fallback, { opacity: 1, duration: 0.6, delay: 0.6, ease: 'sine.inOut', onComplete: finish });
-      return;
-    }
+    if (reduceMotion) return runFallback('fade');
 
     const mod = await import('../scripts/paint-intro');
     if (mod.webglAvailable()) {
-      fallback.remove();
       try {
-        mod.startPaintIntro({ canvas, onComplete: finish, onSettled: settle });
+        mod.startPaintIntro({ canvas, getProgress: progress, onStart: start, onComplete: finish, onSettled: settle });
+        fallback.remove();
         return;
       } catch (err) {
         console.warn('[paint-intro] WebGL failed, using fallback', err);
       }
     }
-
-    // WebGL が使えない環境: 左上から斜めに白を払う
-    canvas.remove();
-    const state = { p: 0 };
-    gsap.to(state, {
-      p: 1,
-      duration: 1.6,
-      delay: 0.9,
-      ease: 'power2.inOut',
-      onUpdate: () => {
-        const v = state.p * 220;
-        fallback.style.clipPath = `polygon(0 0, ${v}% 0, 0 ${v}%)`;
-      },
-      onComplete: finish,
-    });
+    runFallback('wipe');
   }
 
   run();

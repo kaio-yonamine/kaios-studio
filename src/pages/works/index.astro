@@ -2,8 +2,7 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import SiteHeader from '../../components/SiteHeader.astro';
 import ContactPanel from '../../components/ContactPanel.astro';
-import PencilShot from '../../components/PencilShot.astro';
-import { works } from '../../data/works';
+import WorksList from '../../components/WorksList.astro';
 ---
 
 <BaseLayout title="Works | Kaio's studio" description="Kaio's studio がつくったプロダクトの一覧です。" painted>
@@ -15,82 +14,10 @@ import { works } from '../../data/works';
       <p class="works__lead">Produced by Kaio's studio</p>
     </header>
 
-    <ul class="works__list">
-      {
-        works.map((work, i) => (
-          <li class="work-card">
-            <a class="work-card__link" href={`/works/${work.slug}/`}>
-              <div class="work-card__paper" data-paper>
-                <PencilShot src={work.cover.src} alt={work.cover.alt} eager={i < 2} />
-              </div>
-              <div class="work-card__body">
-                <h2 class="work-card__name">{work.name}</h2>
-                <p class="work-card__summary">{work.summary}</p>
-                <span class="work-card__more">
-                  詳しく見る<span aria-hidden="true"> →</span>
-                </span>
-              </div>
-            </a>
-          </li>
-        ))
-      }
-    </ul>
+    <WorksList />
   </main>
   <ContactPanel />
 </BaseLayout>
-
-<script>
-  import { initPencilReveal } from '../../scripts/pencil-reveal';
-  initPencilReveal();
-
-  // ホバー: 画面写真が紙のようにページから持ち上がって影が落ち、マウスに合わせてわずかに傾く。
-  // マウスで操作する環境だけ。値は毎コマ少しずつ目標に近づけ、急に動かないようにする。
-  const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (canHover && !reduce) {
-    const TILT_X = 3; // 上下の傾き（度）
-    const TILT_Y = 4; // 左右の傾き（度）
-    document.querySelectorAll<HTMLElement>('.work-card__link').forEach((link) => {
-      const paper = link.querySelector<HTMLElement>('[data-paper]');
-      if (!paper) return;
-      const cur = { rx: 0, ry: 0, lift: 0 };
-      const target = { rx: 0, ry: 0, lift: 0 };
-      let raf = 0;
-      const tick = () => {
-        let moving = false;
-        for (const k of ['rx', 'ry', 'lift'] as const) {
-          cur[k] += (target[k] - cur[k]) * 0.14;
-          if (Math.abs(target[k] - cur[k]) > 0.001) moving = true;
-          else cur[k] = target[k];
-        }
-        paper.style.transform =
-          `perspective(1000px) translate3d(0, ${(-8 * cur.lift).toFixed(2)}px, 0) ` +
-          `rotateX(${cur.rx.toFixed(3)}deg) rotateY(${cur.ry.toFixed(3)}deg) scale(${(1 + 0.015 * cur.lift).toFixed(4)})`;
-        paper.style.setProperty('--lift', cur.lift.toFixed(3));
-        raf = moving ? requestAnimationFrame(tick) : 0;
-      };
-      const kick = () => {
-        if (!raf) raf = requestAnimationFrame(tick);
-      };
-      link.addEventListener('pointerenter', () => {
-        target.lift = 1;
-        kick();
-      });
-      link.addEventListener('pointermove', (e) => {
-        const r = paper.getBoundingClientRect();
-        const nx = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
-        const ny = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
-        target.rx = -ny * TILT_X;
-        target.ry = nx * TILT_Y;
-        kick();
-      });
-      link.addEventListener('pointerleave', () => {
-        target.rx = target.ry = target.lift = 0;
-        kick();
-      });
-    });
-  }
-</script>
 
 <style>
   :global(html.is-painted),
@@ -142,65 +69,4 @@ import { works } from '../../data/works';
     color: #444;
   }
 
-  .works__list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-    gap: clamp(3rem, 6vw, 4.5rem) clamp(2rem, 4vw, 3.5rem);
-    margin: clamp(3rem, 7vw, 5rem) 0 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .work-card__link {
-    display: block;
-    color: inherit;
-    text-decoration: none;
-  }
-  .work-card__paper {
-    --lift: 0;
-    position: relative;
-    max-width: 22rem;
-    transform-origin: 50% 50%;
-    will-change: transform;
-  }
-  /* 持ち上がったときに下へ落ちる影。影そのものは描き直さず、濃さだけを変える */
-  .work-card__paper::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: 5.6% / 3.3%;
-    box-shadow:
-      0 28px 48px -22px rgb(0 0 0 / 0.42),
-      0 10px 18px -12px rgb(0 0 0 / 0.22);
-    opacity: var(--lift);
-    pointer-events: none;
-  }
-
-  .work-card__body {
-    margin-top: 1.75rem;
-  }
-  .work-card__name {
-    margin: 0;
-    font-family: var(--font-paint);
-    font-weight: 400;
-    font-synthesis: none;
-    font-size: 2rem;
-    line-height: 1.2;
-  }
-  .work-card__summary {
-    margin: 0.6rem 0 0;
-    line-height: 1.8;
-    color: #333;
-  }
-  .work-card__more {
-    display: inline-block;
-    margin-top: 1rem;
-    font-size: 0.9375rem;
-    border-bottom: 1px solid currentColor;
-    padding-bottom: 2px;
-  }
-  .work-card__link:focus-visible {
-    outline: 1px solid currentColor;
-    outline-offset: 8px;
-  }
 </style>
