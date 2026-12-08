@@ -16,6 +16,8 @@ export const PALETTE = {
   roof: 0x4a4d50,
   glass: 0xdfe7e6,
   ground: 0xe9ece2,
+  /** 焼き込んだ地面の外側に続く地面（焼き込みの縁の色に合わせる） */
+  groundFar: 0x757c6d,
   stone: 0xe9dfd2,
   brass: 0xc9a86a,
   /** 背景（index.ts と Atelier.astro の背景もこの色） */

@@ -37,6 +37,8 @@ export interface AtelierScene {
   root: Group;
   /** 壁に貼った作品（userData.href に詳細ページ） */
   pinned: Object3D[];
+  /** 外観の読み込みが済んだら解決する */
+  ready: Promise<void>;
   /** 外観の描かれ具合（線 0→1、色 0→1） */
   setIntro: (draw: number, fill: number) => void;
   /** 扉の開き具合（0→1） */
@@ -85,7 +87,13 @@ export function layoutWorks(count: number) {
   return Object.assign(slots, { bounds });
 }
 
-export function buildAtelier(opts: { shadows: boolean; title: string; works: PinnedWork[]; portrait: boolean }): AtelierScene {
+export function buildAtelier(opts: {
+  shadows: boolean;
+  title: string;
+  works: PinnedWork[];
+  portrait: boolean;
+  exteriorSrc: string;
+}): AtelierScene {
   const root = new Group();
   const disposables: { dispose: () => void }[] = [];
   const track = <T extends { dispose: () => void }>(o: T) => {
@@ -469,7 +477,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   const interior = new Group();
   interior.add(...root.children);
   root.add(interior);
-  const exterior = buildExterior({ title: opts.title });
+  const exterior = buildExterior({ src: opts.exteriorSrc });
   root.add(exterior.group);
   disposables.push(exterior);
 
@@ -477,6 +485,7 @@ export function buildAtelier(opts: { shadows: boolean; title: string; works: Pin
   return {
     root,
     pinned,
+    ready: exterior.ready,
     setIntro(draw: number, fill: number) {
       exterior.setIntro(draw, fill);
       // 外観の色が入りきるまでは、透けて中が見えないよう部屋を隠す

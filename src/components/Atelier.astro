@@ -116,6 +116,8 @@ const recent = [...works].reverse().slice(0, 3);
   // 3D の部品はオープニングの間に先に読み込んでおき、塗り終えた瞬間に待たせない
   // （読み込むだけで、WebGL はまだ作らない）
   const modReady = import('../scripts/atelier');
+  // 外観の 3D データも、オープニングの間に読み込んでおく
+  modReady.then((m) => m.preloadAtelier()).catch(() => undefined);
 
   async function start() {
     if (!wrap || !canvas || !track) return;
