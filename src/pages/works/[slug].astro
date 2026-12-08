@@ -2,7 +2,7 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import SiteHeader from '../../components/SiteHeader.astro';
 import ContactPanel from '../../components/ContactPanel.astro';
-import BrushShot from '../../components/BrushShot.astro';
+import PencilShot from '../../components/PencilShot.astro';
 import { works, type Work } from '../../data/works';
 
 export function getStaticPaths() {
@@ -28,7 +28,7 @@ const { work } = Astro.props as { work: Work };
           <p class="work__note">{work.note}</p>
         </div>
       </div>
-      <BrushShot
+      <PencilShot
         src={work.cover.src}
         alt={work.cover.alt}
         eager
@@ -49,7 +49,7 @@ const { work } = Astro.props as { work: Work };
         {
           work.usages.map((u, i) => (
             <li class="usage">
-              <BrushShot
+              <PencilShot
                 src={u.shot.src}
                 alt={u.shot.alt}
                 class="usage__shot"
@@ -78,8 +78,8 @@ const { work } = Astro.props as { work: Work };
 </BaseLayout>
 
 <script>
-  import { initBrushReveal } from '../../scripts/brush-reveal';
-  initBrushReveal();
+  import { initPencilReveal } from '../../scripts/pencil-reveal';
+  initPencilReveal();
 </script>
 
 <style>

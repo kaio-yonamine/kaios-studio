@@ -2,7 +2,7 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import SiteHeader from '../../components/SiteHeader.astro';
 import ContactPanel from '../../components/ContactPanel.astro';
-import BrushShot from '../../components/BrushShot.astro';
+import PencilShot from '../../components/PencilShot.astro';
 import { works } from '../../data/works';
 ---
 
@@ -21,7 +21,7 @@ import { works } from '../../data/works';
           <li class="work-card">
             <a class="work-card__link" href={`/works/${work.slug}/`}>
               <div class="work-card__paper" data-paper>
-                <BrushShot src={work.cover.src} alt={work.cover.alt} eager={i < 2} />
+                <PencilShot src={work.cover.src} alt={work.cover.alt} eager={i < 2} />
               </div>
               <div class="work-card__body">
                 <h2 class="work-card__name">{work.name}</h2>
@@ -40,8 +40,8 @@ import { works } from '../../data/works';
 </BaseLayout>
 
 <script>
-  import { initBrushReveal } from '../../scripts/brush-reveal';
-  initBrushReveal();
+  import { initPencilReveal } from '../../scripts/pencil-reveal';
+  initPencilReveal();
 
   // ホバー: 画面写真が紙のようにページから持ち上がって影が落ち、マウスに合わせてわずかに傾く。
   // マウスで操作する環境だけ。値は毎コマ少しずつ目標に近づけ、急に動かないようにする。
