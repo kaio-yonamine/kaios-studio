@@ -10,6 +10,19 @@
 <canvas class="paint-intro" aria-hidden="true"></canvas>
 <div class="paint-fallback" aria-hidden="true"></div>
 
+<!--
+  スクロールの案内。塗り切るまで、絵の具の上に重ねて出し続ける。
+  mix-blend-mode: difference で、黒い背景の上では白、白く塗られた上では黒に自動で切り替わる。
+-->
+<div class="scroll-hint" aria-hidden="true">
+  <span class="scroll-hint__label">Scroll</span>
+  <span class="scroll-hint__mouse"><span class="scroll-hint__wheel"></span></span>
+  <span class="scroll-hint__chevrons">
+    <svg viewBox="0 0 24 12" width="22" height="11"><path d="M2 2l10 8 10-8" /></svg>
+    <svg viewBox="0 0 24 12" width="22" height="11"><path d="M2 2l10 8 10-8" /></svg>
+  </span>
+</div>
+
 <script>
   import { gsap } from 'gsap';
 
@@ -142,6 +155,127 @@
     background: #fff;
     clip-path: polygon(0 0, 0 0, 0 0);
   }
+  /* ---- スクロールの案内 ---- */
+  .scroll-hint {
+    position: fixed;
+    left: 50%;
+    bottom: max(1.5rem, env(safe-area-inset-bottom));
+    z-index: 102; /* 絵の具のキャンバス（100）より上 */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+    color: #fff;
+    mix-blend-mode: difference; /* 下が黒なら白、白い絵の具の上なら黒に見える */
+    transform: translate(-50%, 0.75rem);
+    opacity: 0;
+    transition:
+      opacity 0.8s ease,
+      transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+  }
+  :global(html.is-intro-ready) .scroll-hint {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition-delay: 0.4s;
+  }
+  /* 塗り切って白に馴染みはじめたら消す */
+  :global(html.is-paint-settled) .scroll-hint {
+    opacity: 0;
+    transition-delay: 0s;
+    transition-duration: 0.5s;
+  }
+  :global(html.is-painted) .scroll-hint {
+    display: none;
+  }
+
+  .scroll-hint__label {
+    font-family: var(--font-paint);
+    font-size: 1.5rem;
+    line-height: 1;
+    letter-spacing: 0.04em;
+  }
+
+  /* マウスの形。中のホイールが下へ転がる */
+  .scroll-hint__mouse {
+    position: relative;
+    display: block;
+    width: 26px;
+    height: 40px;
+    border: 2px solid currentColor;
+    border-radius: 13px;
+  }
+  .scroll-hint__wheel {
+    position: absolute;
+    left: 50%;
+    top: 7px;
+    width: 4px;
+    height: 8px;
+    margin-left: -2px;
+    border-radius: 2px;
+    background: currentColor;
+    animation: scroll-wheel 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+  @keyframes scroll-wheel {
+    0% {
+      transform: translateY(0);
+      opacity: 0;
+    }
+    15% {
+      opacity: 1;
+    }
+    70%,
+    100% {
+      transform: translateY(12px);
+      opacity: 0;
+    }
+  }
+  /* スマホなどマウスのない端末では、マウスの形は出さず矢印だけにする */
+  @media (hover: none), (pointer: coarse) {
+    .scroll-hint__mouse {
+      display: none;
+    }
+  }
+
+  /* 下向きの矢印が順に点灯して、下へ流れる */
+  .scroll-hint__chevrons {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: -0.15rem;
+  }
+  .scroll-hint__chevrons svg {
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    margin-top: -2px;
+    animation: scroll-chevron 1.6s ease-in-out infinite;
+  }
+  .scroll-hint__chevrons svg:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  @keyframes scroll-chevron {
+    0%,
+    100% {
+      opacity: 0.2;
+      transform: translateY(-3px);
+    }
+    40% {
+      opacity: 1;
+      transform: translateY(2px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .scroll-hint__wheel,
+    .scroll-hint__chevrons svg {
+      animation: none;
+      opacity: 1;
+    }
+  }
+
   /* 背景が白に切り替わった時点で、白一色のキャンバスは同じフレームで隠す */
   :global(html.is-painted) .paint-intro,
   :global(html.is-painted) .paint-fallback {
