@@ -18,7 +18,6 @@ import {
   Object3D,
   PlaneGeometry,
   SRGBColorSpace,
-  Texture,
   TextureLoader,
 } from 'three';
 
@@ -28,12 +27,55 @@ const INK = 0x161616;
 
 export interface AtelierScene {
   root: Group;
+  /** 壁に貼った作品（userData.href に詳細ページ） */
+  pinned: Object3D[];
+  /** 紙に書いたタイトルの濃さ（0→1） */
+  setTitle: (v: number) => void;
   /** 動かすもの（紙のめくれ等）。毎コマ t 秒で呼ぶ */
   update: (t: number) => void;
   dispose: () => void;
 }
 
-export function buildAtelier(opts: { shadows: boolean; title: string; coverSrc: string; portrait: boolean }): AtelierScene {
+export interface PinnedWork {
+  cover: string;
+  href: string;
+}
+
+/** 壁に貼る紙の大きさ */
+const SHEET = { w: 0.36, h: 0.5 };
+const COLS = 4;
+const GAP_X = 0.48;
+const GAP_Y = 0.6;
+const ROW0_Y = 1.58;
+
+/** 作品 count 件＋下描き1枚を、机の上の壁に下の段から左右中央揃えで並べる */
+export function layoutWorks(count: number) {
+  const n = count + 1;
+  const slots: { x: number; y: number; rot: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const row = Math.floor(i / COLS);
+    const inRow = Math.min(COLS, n - row * COLS);
+    const col = i % COLS;
+    // 手で貼ったように、少しずつ傾きと高さを揃えない
+    const jitter = Math.sin(i * 12.9898) * 0.5;
+    slots.push({
+      x: (col - (inRow - 1) / 2) * GAP_X,
+      y: ROW0_Y + row * GAP_Y + jitter * 0.06,
+      rot: jitter * 0.05,
+    });
+  }
+  const xs = slots.map((s) => s.x);
+  const ys = slots.map((s) => s.y);
+  const bounds = {
+    x0: Math.min(...xs) - SHEET.w / 2,
+    x1: Math.max(...xs) + SHEET.w / 2,
+    y0: Math.min(...ys) - SHEET.h / 2,
+    y1: Math.max(...ys) + SHEET.h / 2,
+  };
+  return Object.assign(slots, { bounds });
+}
+
+export function buildAtelier(opts: { shadows: boolean; title: string; works: PinnedWork[]; portrait: boolean }): AtelierScene {
   const root = new Group();
   const disposables: { dispose: () => void }[] = [];
   const track = <T extends { dispose: () => void }>(o: T) => {
@@ -128,18 +170,25 @@ export function buildAtelier(opts: { shadows: boolean; title: string; coverSrc: 
   // 大きな紙（最初の画面はこの紙を真上から見る。オープニングの白い紙がそのまま机の上の紙になる）
   const titleTex = makeTitleTexture(opts.title, opts.portrait);
   disposables.push(titleTex);
+  // 紙の表は光の当たり方に依らず真っ白にする（オープニングの白い画面と色の段差を出さない）
+  const paperTop = track(new MeshBasicMaterial({ color: 0xffffff }));
   const paper = new Mesh(track(new BoxGeometry(PAPER.w, 0.002, PAPER.d)), [
     paperMat,
     paperMat,
-    track(new MeshLambertMaterial({ map: titleTex })),
+    paperTop,
     paperMat,
     paperMat,
     paperMat,
   ]);
   paper.receiveShadow = true;
   paper.position.set(PAPER.x, PAPER.y - 0.001, PAPER.z);
-  paper.rotation.y = 0.0;
   root.add(paper);
+  // 紙に書いたタイトル（インクが染みるように現れる）
+  const titleMat = track(new MeshBasicMaterial({ map: titleTex, transparent: true, opacity: 0, depthWrite: false }));
+  const titleMesh = new Mesh(track(new PlaneGeometry(PAPER.w, PAPER.d)), titleMat);
+  titleMesh.rotation.x = -Math.PI / 2;
+  titleMesh.position.set(PAPER.x, PAPER.y + 0.0005, PAPER.z);
+  root.add(titleMesh);
   {
     const eg = track(new EdgesGeometry(paper.geometry));
     const l = new LineSegments(eg, lineSoft);
@@ -230,45 +279,48 @@ export function buildAtelier(opts: { shadows: boolean; title: string; coverSrc: 
   }
 
   // ---- 壁に貼った作品（Works） ----
+  // src/data/works.ts の作品が1件ずつ、紙に貼った画面写真として壁に並ぶ（作品が増えると壁の紙も増える）。
+  // 最後に、まだ何も描いていない下描きの紙を1枚貼っておく（次につくるもの）。
   const loader = new TextureLoader();
   const works = new Group();
-  const pinned: Mesh[] = [];
-  const cover = loader.load(opts.coverSrc);
-  cover.colorSpace = SRGBColorSpace;
-  disposables.push(cover);
-  const sheetSpec = [
-    { x: -0.42, y: 1.55, w: 0.36, h: 0.5, rot: -0.025, tex: cover as Texture | null },
-    { x: 0.08, y: 1.62, w: 0.36, h: 0.5, rot: 0.02, tex: null },
-    { x: 0.55, y: 1.5, w: 0.3, h: 0.42, rot: -0.015, tex: null },
-  ];
-  for (const s of sheetSpec) {
+  const pinned: Object3D[] = [];
+  const slots = layoutWorks(opts.works.length);
+  slots.forEach((slot, i) => {
+    const work = opts.works[i];
     const g = new Group();
-    const sheet = solid(new BoxGeometry(s.w, s.h, 0.002), paperMat, { edges: 'soft' });
+    const sheet = solid(new BoxGeometry(SHEET.w, SHEET.h, 0.002), paperMat, { edges: 'soft' });
     g.add(sheet);
-    if (s.tex) {
+    if (work) {
+      const tex = loader.load(work.cover);
+      tex.colorSpace = SRGBColorSpace;
+      tex.anisotropy = 4;
+      disposables.push(tex);
       // 画面写真は紙に余白を残して貼る（縦横比 390:664）
-      const ih = s.h * 0.84;
+      const ih = SHEET.h * 0.84;
       const iw = (ih * 390) / 664;
-      const img = new Mesh(track(new PlaneGeometry(iw, ih)), track(new MeshBasicMaterial({ map: s.tex })));
-      img.position.set(0, s.h * 0.02, 0.0015);
+      const img = new Mesh(track(new PlaneGeometry(iw, ih)), track(new MeshBasicMaterial({ map: tex })));
+      img.position.set(0, SHEET.h * 0.02, 0.0015);
       g.add(img);
-      pinned.push(img);
+      g.userData.href = work.href;
+      pinned.push(g);
     } else {
-      // まだ描いていない紙は、鉛筆の下描きだけ
       const sk = makeSketchTexture();
       disposables.push(sk);
-      const img = new Mesh(track(new PlaneGeometry(s.w * 0.86, s.h * 0.86)), track(new MeshBasicMaterial({ map: sk, transparent: true })));
+      const img = new Mesh(
+        track(new PlaneGeometry(SHEET.w * 0.86, SHEET.h * 0.86)),
+        track(new MeshBasicMaterial({ map: sk, transparent: true })),
+      );
       img.position.z = 0.0015;
       g.add(img);
     }
     // マスキングテープ
     const tape = solid(new BoxGeometry(0.09, 0.028, 0.002), grey, { edges: false });
-    tape.position.set(0, s.h / 2 - 0.005, 0.002);
+    tape.position.set(0, SHEET.h / 2 - 0.005, 0.002);
     tape.rotation.z = 0.08;
     g.add(tape);
-    g.rotation.z = s.rot;
-    place(g, s.x, s.y, -1.985, works);
-  }
+    g.rotation.z = slot.rot;
+    place(g, slot.x, slot.y, -1.985, works);
+  });
   root.add(works);
 
   // ---- イーゼル（About） ----
@@ -349,6 +401,11 @@ export function buildAtelier(opts: { shadows: boolean; title: string; coverSrc: 
   let lastT = 0;
   return {
     root,
+    pinned,
+    setTitle(v: number) {
+      titleMat.opacity = v;
+      titleMesh.visible = v > 0;
+    },
     update(t: number) {
       // 筆立ての筆が、空気でごくわずかに揺れる
       const dt = t - lastT;
@@ -380,8 +437,6 @@ function canvasTex(w: number, h: number, draw: (c: CanvasRenderingContext2D) => 
 
 function makeTitleTexture(title: string, portrait: boolean) {
   return canvasTex(2048, 1453, (ctx) => {
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, 2048, 1453);
     ctx.fillStyle = '#111';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

@@ -84,7 +84,12 @@
   const autoPaint = () => {
     gsap.to({ v: 0 }, { v: 1, duration: 2.2, ease: 'sine.inOut', onUpdate() { auto = this.targets()[0].v; } });
   };
-  if (!root.classList.contains('is-painted') && (location.hash === '#contact' || !opening)) autoPaint();
+  // ヘッダーの Contact・About などで開かれたときも、スクロールを待たずに塗り切ってその場所へ移る
+  const jumpHash = () => ['#contact', '#about', '#works', '#atelier'].includes(location.hash);
+  if (!root.classList.contains('is-painted') && (jumpHash() || !opening)) autoPaint();
+  window.addEventListener('hashchange', () => {
+    if (!root.classList.contains('is-painted') && auto === 0 && jumpHash()) autoPaint();
+  });
   const progress = () => Math.max(scrollProgress(), auto);
 
   // ヒーローの文字が筆の書体で表示されてから始める（読み込みが遅くても最大1.5秒で始める）
