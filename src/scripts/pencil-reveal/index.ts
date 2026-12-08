@@ -271,9 +271,73 @@ export function initPencilReveal(root: ParentNode = document) {
       requestAnimationFrame(frame);
     });
 
+  // --- 「見えて、落ち着いてから」描く ---
+  // 勢いよくスクロールして通り過ぎる間に描き終わってしまわないよう、写真が画面内にあり、
+  // スクロールがゆっくりになってから描きはじめる。速く通り過ぎた写真は描かずに残し、戻って見たときに描く。
+  let lastY = window.scrollY;
+  let lastAt = performance.now();
+  let speed = 0; // px/ms
+  window.addEventListener(
+    'scroll',
+    () => {
+      const now = performance.now();
+      const dt = Math.max(1, now - lastAt);
+      const v = Math.abs(window.scrollY - lastY) / dt;
+      speed = speed * 0.6 + v * 0.4;
+      lastY = window.scrollY;
+      lastAt = now;
+    },
+    { passive: true },
+  );
+  const scrollSpeed = () => (performance.now() - lastAt > 120 ? 0 : speed);
+  // 画面の高さの 0.8 倍/秒より遅ければ「落ち着いた」とみなす
+  const isCalm = () => scrollSpeed() < (window.innerHeight * 0.8) / 1000;
+  // 写真の 3 割以上が画面に入っているか
+  const isInView = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    if (!r.height) return false;
+    const visible = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+    return visible / r.height >= 0.3;
+  };
+
+  const state = new Map<HTMLElement, 'waiting' | 'queued' | 'done'>();
+  const timers = new Map<HTMLElement, number>();
+  const stopWatching = (el: HTMLElement) => {
+    const t = timers.get(el);
+    if (t) clearTimeout(t);
+    timers.delete(el);
+  };
+
   const play = (el: HTMLElement) => {
-    if (!gl) return reveal(el);
-    queue = queue.then(() => run(el));
+    if (!gl) {
+      state.set(el, 'done');
+      return reveal(el);
+    }
+    state.set(el, 'queued');
+    queue = queue.then(() => {
+      // 順番が来たときに画面から外れていたら描かずに待つ（また見えたら描く）
+      if (!isInView(el)) {
+        state.set(el, 'waiting');
+        watch(el);
+        return;
+      }
+      state.set(el, 'done');
+      seen.unobserve(el);
+      return run(el);
+    });
+  };
+
+  // 見えている間、スクロールが落ち着くのを待つ
+  const watch = (el: HTMLElement) => {
+    if (timers.has(el) || state.get(el) !== 'waiting') return;
+    const check = () => {
+      timers.delete(el);
+      if (state.get(el) !== 'waiting') return;
+      if (!isInView(el)) return; // 外れた。次に見えたら seen が呼び直す
+      if (isCalm()) play(el);
+      else timers.set(el, window.setTimeout(check, 100));
+    };
+    timers.set(el, window.setTimeout(check, 150));
   };
 
   if (gl) {
@@ -294,17 +358,24 @@ export function initPencilReveal(root: ParentNode = document) {
     },
     { rootMargin: '60% 0px 60% 0px' },
   );
-  // 3割ほど見えたら描きはじめる。読み込み時点で通り過ぎている（上にある）ものはすぐに表示する
+  // 3割ほど見えたら、落ち着くのを待って描きはじめる。
+  // ページを開いた時点ですでに通り過ぎている（上にある）ものは、描かずにそのまま表示する
+  const initial = new Set<HTMLElement>(shots);
   const seen = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
         const el = e.target as HTMLElement;
+        const first = initial.delete(el);
+        if (!state.has(el)) state.set(el, 'waiting');
         if (e.isIntersecting) {
-          seen.unobserve(el);
-          play(el);
-        } else if (e.boundingClientRect.bottom < 0) {
-          seen.unobserve(el);
-          finished(el);
+          watch(el);
+        } else {
+          stopWatching(el);
+          if (first && e.boundingClientRect.bottom < 0 && state.get(el) === 'waiting') {
+            state.set(el, 'done');
+            seen.unobserve(el);
+            finished(el);
+          }
         }
       }
     },

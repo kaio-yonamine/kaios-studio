@@ -69,6 +69,17 @@ import WorksList from '../components/WorksList.astro';
     display: none;
   }
 
+  /* 塗り終わるまでは Works をページに置かない。ページの終わりが塗る区間の終わりになるので、
+     勢いよくスクロールしても塗り切る前に Works まで流れていかない（スクリプトが無い環境では最初から出す） */
+  :global(html.js:not(.is-painted)) .home-works {
+    display: none;
+  }
+  /* 塗り終えた直後、Works の先頭で一度止める間はスクロールさせない */
+  :global(html.is-scroll-held),
+  :global(html.is-scroll-held body) {
+    overflow: hidden;
+  }
+
   /* 塗り切った先に続くコンテンツ。塗り終わる前に見えても白い紙の上にあるようにする */
   .home-works {
     --pad-x: clamp(1.25rem, 4vw, 3rem);
