@@ -1,6 +1,7 @@
 ---
-// 画面写真。画面に入ると、太い筆が1回だけ上から下へ横切り、通った跡から写真が現れる。
-// 筆のかすれ・にじみは src/scripts/brush-reveal（Three.js のシェーダー）で描く。
+// 画面写真。画面に入ると、鉛筆でデッサンするように画面の輪郭と陰影が描き出され、
+// 描き終えると色が入って実際の画面写真になる。
+// 線と陰影は実際の画面写真から src/scripts/pencil-reveal（Three.js のシェーダー）で描く。
 // スクリプトや WebGL が使えない環境では、そのまま写真を表示する（または上から下へ切り替える）。
 
 interface Props {
@@ -14,7 +15,7 @@ interface Props {
 const { src, alt, eager = false, class: className } = Astro.props;
 ---
 
-<figure class:list={['brush-shot', className]} data-brush-shot>
+<figure class:list={['pencil-shot', className]} data-pencil-shot>
   <img
     src={src}
     alt={alt}
@@ -27,21 +28,21 @@ const { src, alt, eager = false, class: className } = Astro.props;
 </figure>
 
 <style>
-  .brush-shot {
+  .pencil-shot {
     position: relative;
     margin: 0;
     aspect-ratio: 390 / 664;
     /* 画面写真の角の丸み（幅390に対して22） */
     --radius: 5.6% / 3.3%;
   }
-  .brush-shot img {
+  .pencil-shot img {
     display: block;
     width: 100%;
     height: 100%;
     border-radius: var(--radius);
     box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08);
   }
-  .brush-shot :global(canvas) {
+  .pencil-shot :global(canvas) {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -49,17 +50,17 @@ const { src, alt, eager = false, class: className } = Astro.props;
     pointer-events: none;
   }
 
-  /* 筆が通るまでは写真を隠しておく */
-  :global(html.js) .brush-shot:not(.is-revealed) img {
+  /* 描き終えるまでは写真を隠しておく */
+  :global(html.js) .pencil-shot:not(.is-revealed) img {
     opacity: 0;
   }
   /* WebGL が使えない環境: 上から下へ切り替える */
-  :global(html.js) .brush-shot.is-fallback img {
+  :global(html.js) .pencil-shot.is-fallback img {
     opacity: 1;
     clip-path: inset(0 0 100% 0 round 22px);
     transition: clip-path 0.8s cubic-bezier(0.45, 0, 0.25, 1);
   }
-  :global(html.js) .brush-shot.is-fallback.is-revealed img {
+  :global(html.js) .pencil-shot.is-fallback.is-revealed img {
     clip-path: inset(0 0 0 0 round 22px);
   }
 </style>
