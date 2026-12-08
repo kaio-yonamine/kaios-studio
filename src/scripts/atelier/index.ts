@@ -18,7 +18,18 @@ import {
   WebGLRenderer,
 } from 'three';
 import { buildAtelier, layoutWorks, PALETTE, type PinnedWork } from './scene';
-import { ROOM } from './exterior';
+import { EXTERIOR_SRC, ROOM, preloadExterior } from './exterior';
+
+/** スマホなど、影と解像度を抑える端末か */
+function isLight() {
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  return coarse || Math.min(window.innerWidth, window.innerHeight) < 600;
+}
+
+/** 外観の glTF の読み込みを先に始める（オープニングの間に呼ぶ） */
+export function preloadAtelier() {
+  return preloadExterior(isLight() ? EXTERIOR_SRC.light : EXTERIOR_SRC.full).catch(() => undefined);
+}
 
 type V3 = [number, number, number];
 export interface Stop {
@@ -160,8 +171,7 @@ export function webglAvailable() {
 
 export function startAtelier(opts: AtelierOptions) {
   const coarse = window.matchMedia('(pointer: coarse)').matches;
-  const small = Math.min(window.innerWidth, window.innerHeight) < 600;
-  const light = coarse || small; // スマホなど: 影と解像度を抑える
+  const light = isLight(); // スマホなど: 影と解像度を抑える
 
   const renderer = new WebGLRenderer({ canvas: opts.canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = SRGBColorSpace;
@@ -201,6 +211,13 @@ export function startAtelier(opts: AtelierOptions) {
     title: opts.title,
     works: opts.works,
     portrait: window.innerWidth / window.innerHeight < 0.9,
+    exteriorSrc: light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full,
+  });
+  // 外観が読み込めるまでは白い紙のまま待ち、そろってから描きはじめる
+  let exteriorReady = false;
+  atelier.ready.then(() => {
+    exteriorReady = true;
+    dirty = true;
   });
   scene.add(atelier.root);
 
@@ -302,7 +319,7 @@ export function startAtelier(opts: AtelierOptions) {
 
     // 外観は、白い紙の上に輪郭線がささっと描かれ（1.3秒）、続いて色が入る（0.7秒）
     const tPrev = introT;
-    introT = opts.reduceMotion ? 3 : Math.min(3, introT + dt);
+    if (exteriorReady) introT = opts.reduceMotion ? 3 : Math.min(3, introT + dt);
     if (introT !== tPrev) {
       const draw = clamp01((introT - 0.15) / 1.3);
       const fill = clamp01((introT - 1.25) / 0.7);
