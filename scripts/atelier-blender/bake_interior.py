@@ -117,10 +117,10 @@ for g, objs in groups.items():
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.002, scale_to_bounds=False)
-    bpy.ops.uv.pack_islands(margin=0.003, rotate=True)
+    bpy.ops.uv.pack_islands(margin=0.006, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
 
-scene.render.bake.margin = 8
+scene.render.bake.margin = 16
 scene.render.bake.use_pass_direct = True
 scene.render.bake.use_pass_indirect = True
 scene.render.bake.use_pass_diffuse = True
@@ -149,7 +149,7 @@ for g, objs in groups.items():
         nt.nodes.active = n
     scene.cycles.samples = SAMPLES[g]
     select_only(objs)
-    bpy.ops.object.bake(type='COMBINED', use_clear=True, margin=8)
+    bpy.ops.object.bake(type="COMBINED", use_clear=True, margin=16)
     img.filepath_raw = f'{OUT}/in_{g}.exr'
     img.file_format = 'OPEN_EXR'
     img.save()

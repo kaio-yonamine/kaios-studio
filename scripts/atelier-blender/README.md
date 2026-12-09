@@ -49,6 +49,8 @@ $B -b --python photo.py                # 外観を写真風に → photo.blend
 $B -b --python interior.py             # 室内 → atelier.blend
 # 連番（外観 → 扉 → 室内、サイトの道順と同じ。72 枚で 30〜70 分）
 MODE=path SRC=atelier.blend FRAMES=72 END=2.4 SAMPLES=96 OUT=seq $B -b --python render.py
+# 縦長の画面（スマホ）用。道順と画角がちがう → public/atelier/seq-portrait/
+ORIENT=portrait MODE=path SRC=atelier.blend FRAMES=72 END=2.4 SAMPLES=96 W=720 H=1440 FOV=52 OUT=seqp $B -b --python render.py
 # 左の窓から見える外（サイトでは窓の外の板に貼る）
 MODE=window SRC=atelier.blend W=1600 H=1000 OUT=out $B -b --python render.py
 # 室内の止まる場所の静止画（確認用）

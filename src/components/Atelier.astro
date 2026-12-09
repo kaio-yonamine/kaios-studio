@@ -148,7 +148,12 @@ const recent = [...works].reverse().slice(0, 3);
         works: works.map((w) => ({ cover: w.cover.src, href: `/works/${w.slug}/` })),
         reduceMotion,
         sequence: photo
-          ? { canvas: photo, ...SEQ, src: (i: number) => `/atelier/seq/f${String(i).padStart(3, '0')}.webp` }
+          ? {
+              canvas: photo,
+              ...SEQ,
+              src: (i: number, portrait: boolean) =>
+                `/atelier/${portrait ? 'seq-portrait' : 'seq'}/f${String(i).padStart(3, '0')}.webp`,
+            }
           : undefined,
         onReady: () => root.classList.add('is-atelier-ready'),
         onIntroDone: () => root.classList.add('is-atelier-drawn'),

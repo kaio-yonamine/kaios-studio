@@ -326,8 +326,8 @@ desk = node('desk', pos=(0, 0, -1.55))
 box(1.7, 0.045, 0.82, M['wood'], desk, (0, 0.7375, 0), bevel=0.006, name='desk_top')
 for x, z in ((-0.8, -0.36), (0.8, -0.36), (-0.8, 0.36), (0.8, 0.36)):
     box(0.045, 0.715, 0.045, M['wood'], desk, (x, 0.3575, z), bevel=0.004, name='desk_leg')
-box(1.6, 0.06, 0.02, M['wood'], desk, (0, 0.68, 0.36), name='desk_apron')
-box(1.6, 0.06, 0.02, M['wood'], desk, (0, 0.68, -0.36), name='desk_apron')
+box(1.555, 0.06, 0.02, M['wood'], desk, (0, 0.68, 0.36), name='desk_apron')
+box(1.555, 0.06, 0.02, M['wood'], desk, (0, 0.68, -0.36), name='desk_apron')
 
 # ---------------- 机の上 ----------------
 PAPER = dict(x=0, y=0.782, z=-1.25, w=0.62, d=0.44)
@@ -474,10 +474,11 @@ model('potted_plant_01', (-2.2, 0, -1.6), rot_y=0.4, height=1.05)
 # ---------------- 棚と封筒 ----------------
 shelf = node('shelf', pos=(-2.38, 0, 0.55), rot=(0, math.pi / 2, 0))
 SW, SH, SD, ST = 0.42, 0.9, 0.32, 0.018
-box(ST, SH, SD, M['wood'], shelf, (-SW / 2 + ST / 2, SH / 2, 0), bevel=0.003)
-box(ST, SH, SD, M['wood'], shelf, (SW / 2 - ST / 2, SH / 2, 0), bevel=0.003)
+# 板どうしは重ねない（重なると、焼き込みで黒くなった面が角にちらつく）
+box(ST, SH - ST, SD, M['wood'], shelf, (-SW / 2 + ST / 2, (SH - ST) / 2, 0), bevel=0.003)
+box(ST, SH - ST, SD, M['wood'], shelf, (SW / 2 - ST / 2, (SH - ST) / 2, 0), bevel=0.003)
 box(SW, ST, SD, M['wood'], shelf, (0, SH - ST / 2, 0), bevel=0.003)
-box(SW, ST, SD, M['wood'], shelf, (0, ST / 2 + 0.04, 0), bevel=0.003)
+box(SW - 2 * ST, ST, SD, M['wood'], shelf, (0, ST / 2 + 0.04, 0), bevel=0.003)
 box(SW - 0.01, 0.04, 0.012, M['wood'], shelf, (0, 0.02, SD / 2 - 0.02), bevel=0.002)
 box(SW - 2 * ST, SH - 0.06, 0.008, M['wood'], shelf, (0, SH / 2 + 0.02, -SD / 2 + 0.004), bevel=0)
 for y in (0.3, 0.6):
