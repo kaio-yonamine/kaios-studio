@@ -348,28 +348,495 @@ box(PAPER['w'], 0.002, PAPER['d'], M['paper'], pos=(PAPER['x'], PAPER['y'] - 0.0
 for i in range(5):
     box(0.3, 0.004, 0.42, M['paper'], pos=(-0.56, 0.762 + i * 0.004, -1.48), rot=(0, 0.18 + i * 0.05, 0), bevel=0.0008, name='paper_stack')
 
-# 筆立て（ガラスの瓶）と筆
-jar = node('jar', pos=(0.52, 0.825, -1.7))
-cyl(0.055, 0.05, 0.13, M['glass'], jar, open_=True, name='jar')
-cyl(0.05, 0.05, 0.006, M['glass'], jar, (0, -0.062, 0), name='jar_bottom')
-BRUSH = [(0.3, 0.006, (0.12, 0.05), 'flat'), (0.26, 0.005, (-0.1, 0.12), 'round'), (0.32, 0.0045, (0.02, -0.14), 'round'), (0.22, 0.004, (-0.16, -0.06), 'pencil')]
-for i, (ln, r, tilt, tip) in enumerate(BRUSH):
-    g = node(f'brush{i}', jar, (0, -0.055, 0), (tilt[0], 0, tilt[1]))
-    cyl(r, r * 0.8, ln, M['wood'] if tip == 'pencil' else (M['dark'] if i % 2 == 0 else M['terra_paint']), g, (0, ln / 2, 0), seg=12)
-    cyl(r * 1.15, r * 1.2, 0.035, M['metal'], g, (0, ln + 0.017, 0), seg=12)
-    if tip == 'flat':
-        box(r * 3.2, 0.04, r * 1.2, M['dark'], g, (0, ln + 0.055, 0), bevel=0.001)
-    else:
-        cyl(0, r * (1 if tip == 'pencil' else 1.5), 0.025 if tip == 'pencil' else 0.045, M['wood'] if tip == 'pencil' else M['dark'], g, (0, ln + 0.055, 0), seg=12)
 
-# インク瓶
-ink = node('ink', pos=(0.38, 0.79, -1.58))
-box(0.07, 0.06, 0.07, M['ink'], ink, bevel=0.008)
-cyl(0.018, 0.018, 0.025, M['dark'], ink, (0, 0.043, 0), seg=20)
-# 机に置いた筆
-b = node('desk_brush', pos=(0.43, 0.768, -1.18), rot=(0, -0.5, 0))
-cyl(0.005, 0.004, 0.26, M['dark'], b, rot=(0, 0, math.pi / 2), seg=12)
-cyl(0, 0.008, 0.05, M['dark'], b, (0.155, 0, 0), (0, 0, -math.pi / 2), seg=12)
+# ---------------- ペン立てとペン ----------------
+# 釉薬をかけた陶器のカップに、鉛筆 2 本・絵筆 2 本・万年筆を挿す。机には絵筆を 1 本置く。
+# 形はろくろのように断面を回して作り（lathe）、鉛筆は六角の断面で作る。どれも焼き込むので、質感はノードで細かく描く。
+def mat_nodes(name):
+    m, nt, p = newmat(name)
+    L = nt.links
+
+    def N(kind, **kw):
+        n = nt.nodes.new(kind)
+        for k, v in kw.items():
+            if k.startswith('i_'):
+                n.inputs[k[2:].replace('__', ' ')].default_value = v
+            else:
+                setattr(n, k, v)
+        return n
+    return m, nt, p, L, N
+
+
+def glaze_mat():
+    """陶器の釉薬: くすんだセージ色に、鉄の粒（黒い点）、縁で釉薬が薄くなり下の土が透ける。高台は素焼きの土"""
+    m, nt, p, L, N = mat_nodes('pen_glaze')
+    tc = N('ShaderNodeTexCoord')
+    sep = N('ShaderNodeSeparateXYZ')
+    L.new(tc.outputs['Object'], sep.inputs[0])
+    # 色のむら
+    n1 = N('ShaderNodeTexNoise', i_Scale=18.0, i_Detail=6.0, i_Roughness=0.6)
+    L.new(tc.outputs['Object'], n1.inputs['Vector'])
+    ramp = N('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position = 0.3
+    ramp.color_ramp.elements[0].color = hexc(0x7f907a)
+    ramp.color_ramp.elements[1].position = 0.75
+    ramp.color_ramp.elements[1].color = hexc(0xa9b6a0)
+    L.new(n1.outputs['Fac'], ramp.inputs['Fac'])
+    # 鉄の粒
+    vor = N('ShaderNodeTexVoronoi', i_Scale=180.0)
+    L.new(tc.outputs['Object'], vor.inputs['Vector'])
+    spk = N('ShaderNodeMapRange', i_From__Min=0.0, i_From__Max=0.12, i_To__Min=1.0, i_To__Max=0.0)
+    L.new(vor.outputs['Distance'], spk.inputs['Value'])
+    n2 = N('ShaderNodeTexNoise', i_Scale=60.0, i_Detail=2.0)
+    L.new(tc.outputs['Object'], n2.inputs['Vector'])
+    gate = N('ShaderNodeMath', operation='GREATER_THAN')
+    gate.inputs[1].default_value = 0.45
+    L.new(n2.outputs['Fac'], gate.inputs[0])
+    spk2 = N('ShaderNodeMath', operation='MULTIPLY')
+    L.new(spk.outputs['Result'], spk2.inputs[0])
+    L.new(gate.outputs['Value'], spk2.inputs[1])
+    mix1 = N('ShaderNodeMix', data_type='RGBA')
+    L.new(spk2.outputs['Value'], mix1.inputs['Factor'])
+    L.new(ramp.outputs['Color'], mix1.inputs['A'])
+    mix1.inputs['B'].default_value = hexc(0x3b3326)
+    # 縁（上の端）は釉薬が薄く、茶色く透ける
+    rim = N('ShaderNodeMapRange', i_From__Min=0.096, i_From__Max=0.104, i_To__Min=0.0, i_To__Max=0.75)
+    L.new(sep.outputs['Z'], rim.inputs['Value'])
+    mix2 = N('ShaderNodeMix', data_type='RGBA')
+    L.new(rim.outputs['Result'], mix2.inputs['Factor'])
+    L.new(mix1.outputs['Result'], mix2.inputs['A'])
+    mix2.inputs['B'].default_value = hexc(0x9b7b5a)
+    # 下の釉薬の溜まり（濃い）と、釉薬のかかっていない高台（素焼きの土）
+    pool = N('ShaderNodeMapRange', i_From__Min=0.012, i_From__Max=0.02, i_To__Min=0.45, i_To__Max=0.0)
+    L.new(sep.outputs['Z'], pool.inputs['Value'])
+    mix3 = N('ShaderNodeMix', data_type='RGBA')
+    L.new(pool.outputs['Result'], mix3.inputs['Factor'])
+    L.new(mix2.outputs['Result'], mix3.inputs['A'])
+    mix3.inputs['B'].default_value = hexc(0x4d5a49)
+    # 釉薬の端は少し波打つ
+    wav = N('ShaderNodeTexNoise', i_Scale=40.0, i_Detail=3.0)
+    L.new(tc.outputs['Object'], wav.inputs['Vector'])
+    edge = N('ShaderNodeMath', operation='MULTIPLY_ADD')
+    L.new(wav.outputs['Fac'], edge.inputs[0])
+    edge.inputs[1].default_value = 0.004
+    edge.inputs[2].default_value = 0.008
+    bare = N('ShaderNodeMath', operation='LESS_THAN')
+    L.new(sep.outputs['Z'], bare.inputs[0])
+    L.new(edge.outputs['Value'], bare.inputs[1])
+    clay_n = N('ShaderNodeTexNoise', i_Scale=300.0, i_Detail=4.0)
+    L.new(tc.outputs['Object'], clay_n.inputs['Vector'])
+    clay = N('ShaderNodeMix', data_type='RGBA')
+    L.new(clay_n.outputs['Fac'], clay.inputs['Factor'])
+    clay.inputs['A'].default_value = hexc(0xb79a7a)
+    clay.inputs['B'].default_value = hexc(0xd2b996)
+    mix4 = N('ShaderNodeMix', data_type='RGBA')
+    L.new(bare.outputs['Value'], mix4.inputs['Factor'])
+    L.new(mix3.outputs['Result'], mix4.inputs['A'])
+    L.new(clay.outputs['Result'], mix4.inputs['B'])
+    L.new(mix4.outputs['Result'], p.inputs['Base Color'])
+    rough = N('ShaderNodeMix', data_type='FLOAT')
+    L.new(bare.outputs['Value'], rough.inputs['Factor'])
+    rough.inputs[2].default_value = 0.22
+    rough.inputs[3].default_value = 0.85
+    L.new(rough.outputs[0], p.inputs['Roughness'])
+    p.inputs['Coat Weight'].default_value = 0.0
+    # 表面のわずかなうねり（釉薬）と、土のざらつき
+    bmp_h = N('ShaderNodeMath', operation='ADD')
+    L.new(n1.outputs['Fac'], bmp_h.inputs[0])
+    cl = N('ShaderNodeMath', operation='MULTIPLY')
+    L.new(clay_n.outputs['Fac'], cl.inputs[0])
+    L.new(bare.outputs['Value'], cl.inputs[1])
+    L.new(cl.outputs['Value'], bmp_h.inputs[1])
+    bump = N('ShaderNodeBump', i_Strength=0.25, i_Distance=0.002)
+    L.new(bmp_h.outputs['Value'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def lacquer(name, color, rough=0.18, coat=0.6):
+    m, nt, p, L, N = mat_nodes(name)
+    p.inputs['Base Color'].default_value = hexc(color)
+    p.inputs['Roughness'].default_value = rough
+    p.inputs['Coat Weight'].default_value = coat
+    p.inputs['Coat Roughness'].default_value = 0.08
+    n = N('ShaderNodeTexNoise', i_Scale=90.0, i_Detail=4.0)
+    bump = N('ShaderNodeBump', i_Strength=0.05, i_Distance=0.001)
+    L.new(n.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def brushed_metal(name, color, rough=0.28):
+    """細い横筋（回して削った跡）の入った金属。筋は物の Z 軸（長さ方向）に直交"""
+    m, nt, p, L, N = mat_nodes(name)
+    tc = N('ShaderNodeTexCoord')
+    w = N('ShaderNodeTexWave', wave_type='BANDS', bands_direction='Z', i_Scale=600.0, i_Distortion=2.0, i_Detail=4.0)
+    L.new(tc.outputs['Object'], w.inputs['Vector'])
+    p.inputs['Base Color'].default_value = hexc(color)
+    p.inputs['Metallic'].default_value = 1.0
+    r = N('ShaderNodeMapRange', i_To__Min=rough - 0.06, i_To__Max=rough + 0.08)
+    L.new(w.outputs['Fac'], r.inputs['Value'])
+    L.new(r.outputs['Result'], p.inputs['Roughness'])
+    bump = N('ShaderNodeBump', i_Strength=0.06, i_Distance=0.0005)
+    L.new(w.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def hair_mat(name, base, tip):
+    """筆の毛: 長さ方向（Z）に流れる細い筋。根元は base、穂先は tip の色"""
+    m, nt, p, L, N = mat_nodes(name)
+    tc = N('ShaderNodeTexCoord')
+    mp = N('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (900.0, 900.0, 6.0)
+    L.new(tc.outputs['Object'], mp.inputs['Vector'])
+    n = N('ShaderNodeTexNoise', i_Scale=1.0, i_Detail=3.0)
+    L.new(mp.outputs['Vector'], n.inputs['Vector'])
+    sep = N('ShaderNodeSeparateXYZ')
+    L.new(tc.outputs['Generated'], sep.inputs[0])  # 毛の根元 0 → 穂先 1
+    g = N('ShaderNodeMapRange', i_From__Min=0.45, i_From__Max=1.0)
+    L.new(sep.outputs['Z'], g.inputs['Value'])
+    mix = N('ShaderNodeMix', data_type='RGBA')
+    L.new(g.outputs['Result'], mix.inputs['Factor'])
+    mix.inputs['A'].default_value = hexc(base)
+    mix.inputs['B'].default_value = hexc(tip)
+    shade = N('ShaderNodeMix', data_type='RGBA', blend_type='MULTIPLY')
+    L.new(n.outputs['Fac'], shade.inputs['Factor'])
+    L.new(mix.outputs['Result'], shade.inputs['A'])
+    shade.inputs['B'].default_value = (0.45, 0.42, 0.4, 1)
+    L.new(shade.outputs['Result'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.45
+    p.inputs['Specular IOR Level'].default_value = 0.6
+    bump = N('ShaderNodeBump', i_Strength=0.5, i_Distance=0.0006)
+    L.new(n.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def pencil_paint(name, color, foil=None):
+    """鉛筆の塗り: つやのある塗装。foil を渡すと、側面に金の文字の帯（細い線の集まり）を入れる"""
+    m, nt, p, L, N = mat_nodes(name)
+    p.inputs['Base Color'].default_value = hexc(color)
+    p.inputs['Roughness'].default_value = 0.22
+    p.inputs['Coat Weight'].default_value = 0.5
+    if foil:
+        tc = N('ShaderNodeTexCoord')
+        sep = N('ShaderNodeSeparateXYZ')
+        L.new(tc.outputs['Object'], sep.inputs[0])
+        # 1 つの面（+x 側）だけ、長さ方向の 0.08〜0.13m に文字のような短い線
+        face = N('ShaderNodeMath', operation='GREATER_THAN')
+        L.new(sep.outputs['X'], face.inputs[0])
+        face.inputs[1].default_value = 0.0030
+        band = N('ShaderNodeMapRange', i_From__Min=0.08, i_From__Max=0.0801, i_To__Min=0.0, i_To__Max=1.0)
+        L.new(sep.outputs['Z'], band.inputs['Value'])
+        band2 = N('ShaderNodeMapRange', i_From__Min=0.13, i_From__Max=0.1301, i_To__Min=1.0, i_To__Max=0.0)
+        L.new(sep.outputs['Z'], band2.inputs['Value'])
+        stripes = N('ShaderNodeTexWave', wave_type='BANDS', bands_direction='Z', i_Scale=420.0, i_Distortion=0.0)
+        L.new(tc.outputs['Object'], stripes.inputs['Vector'])
+        st = N('ShaderNodeMath', operation='GREATER_THAN')
+        L.new(stripes.outputs['Fac'], st.inputs[0])
+        st.inputs[1].default_value = 0.62
+        lane = N('ShaderNodeMath', operation='LESS_THAN')
+        ay = N('ShaderNodeMath', operation='ABSOLUTE')
+        L.new(sep.outputs['Y'], ay.inputs[0])
+        L.new(ay.outputs['Value'], lane.inputs[0])
+        lane.inputs[1].default_value = 0.0009
+        f = face.outputs['Value']
+        for other in (band.outputs['Result'], band2.outputs['Result'], st.outputs['Value'], lane.outputs['Value']):
+            mm = N('ShaderNodeMath', operation='MULTIPLY')
+            L.new(f, mm.inputs[0])
+            L.new(other, mm.inputs[1])
+            f = mm.outputs['Value']
+        mix = N('ShaderNodeMix', data_type='RGBA')
+        L.new(f, mix.inputs['Factor'])
+        mix.inputs['A'].default_value = hexc(color)
+        mix.inputs['B'].default_value = hexc(foil)
+        L.new(mix.outputs['Result'], p.inputs['Base Color'])
+        met = N('ShaderNodeMath', operation='MULTIPLY')
+        L.new(f, met.inputs[0])
+        met.inputs[1].default_value = 1.0
+        L.new(met.outputs['Value'], p.inputs['Metallic'])
+    return m
+
+
+def wood_end_mat():
+    """削った鉛筆の木（杉）: 明るい木に、削り跡の筋"""
+    m, nt, p, L, N = mat_nodes('pencil_wood')
+    tc = N('ShaderNodeTexCoord')
+    w = N('ShaderNodeTexWave', wave_type='RINGS', i_Scale=60.0, i_Distortion=4.0, i_Detail=3.0)
+    L.new(tc.outputs['Object'], w.inputs['Vector'])
+    mix = N('ShaderNodeMix', data_type='RGBA')
+    L.new(w.outputs['Fac'], mix.inputs['Factor'])
+    mix.inputs['A'].default_value = hexc(0xe2c39a)
+    mix.inputs['B'].default_value = hexc(0xc99e6e)
+    L.new(mix.outputs['Result'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.75
+    bump = N('ShaderNodeBump', i_Strength=0.3, i_Distance=0.0006)
+    L.new(w.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+PM = {
+    'glaze': glaze_mat(),
+    'graphite': flat('pen_graphite', 0x2b2b2e, 0.38, metal=0.6),
+    'pwood': wood_end_mat(),
+    'pgreen': pencil_paint('pencil_green', 0x2f4a3a, foil=0xc8a45a),
+    'pblack': pencil_paint('pencil_black', 0x1d1d1f, foil=0xd8d8d8),
+    'pend_white': lacquer('pencil_end', 0xf1eee6, 0.3),
+    'brass': brushed_metal('pen_brass', 0xc9a86a, 0.25),
+    'nickel': brushed_metal('pen_nickel', 0xcfcfcf, 0.2),
+    'gold': brushed_metal('pen_gold', 0xe0b866, 0.15),
+    'eraser': flat('pen_eraser', 0xd98b7d, 0.75),
+    'handle_red': lacquer('brush_red', 0x8e3b2a, 0.2),
+    'handle_wood': lacquer('brush_wood', 0xc29a6b, 0.28, 0.4),
+    'resin': lacquer('pen_resin', 0x101012, 0.12, 0.8),
+    'hair_dark': hair_mat('hair_sable', 0x2a1d14, 0x6b4a33),
+    'hair_light': hair_mat('hair_light', 0x8c6a45, 0x3a2a1d),
+    'paint_dab': flat('paint_dab', 0x6f8466, 0.35),
+}
+
+
+def loft(name, rings, mats, seg=48, cap0=True, cap1=True):
+    """長さ方向が Z の回転体。rings: (z, r(θ) または半径, 質感の番号)。端の半径 0 は 1 点に閉じる"""
+    bm = bmesh.new()
+    loops = []
+    for z, r, mi in rings:
+        f = r if callable(r) else (lambda th, r=r: r)
+        if (not callable(r)) and r <= 1e-6:
+            loops.append(([bm.verts.new((0, 0, z))], mi))
+        else:
+            loops.append(([bm.verts.new((f(t) * math.cos(t), f(t) * math.sin(t), z)) for t in (2 * math.pi * i / seg for i in range(seg))], mi))
+    for (a, _), (b, mi) in zip(loops, loops[1:]):
+        if len(a) == 1 and len(b) == 1:
+            continue
+        for i in range(seg):
+            j = (i + 1) % seg
+            if len(a) == 1:
+                f = bm.faces.new((a[0], b[i], b[j]))
+            elif len(b) == 1:
+                f = bm.faces.new((a[i], a[j], b[0]))
+            else:
+                f = bm.faces.new((a[i], a[j], b[j], b[i]))
+            f.material_index = mi
+            f.smooth = True
+    if cap0 and len(loops[0][0]) > 1:
+        f = bm.faces.new(loops[0][0][::-1])
+        f.material_index = loops[0][1]
+    if cap1 and len(loops[-1][0]) > 1:
+        f = bm.faces.new(loops[-1][0])
+        f.material_index = loops[-1][1]
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    o = from_bm(name, bm)
+    for mm in mats:
+        o.data.materials.append(PM[mm])
+    w = o.modifiers.new('wn', 'WEIGHTED_NORMAL')
+    w.keep_sharp = True
+    return o
+
+
+def hexr(R, chamfer=0.12):
+    """六角の断面（角を少し丸める）"""
+    def f(t):
+        a = (t % (math.pi / 3)) - math.pi / 6
+        r = R * math.cos(math.pi / 6) / math.cos(a)
+        return min(r, R * (1 - chamfer * 0.35))
+    return f
+
+
+def pencil(name, L_, mats_body, rot0=0.0, eraser=False):
+    """削った六角の鉛筆。原点が下端、+Z が先。mats_body: 塗りの質感"""
+    R = 0.0037
+    H = hexr(R)
+    Hr = lambda t: H(t + rot0)
+    sharp = 0.022
+    body = L_ - sharp
+    rings = []
+    if eraser:
+        rings += [(-0.016, 0.0, 4), (-0.0155, 0.0024, 4), (-0.015, 0.0031, 4), (-0.0105, 0.0032, 4),
+                  (-0.0105, 0.0036, 3), (-0.0095, 0.00375, 3), (-0.0085, 0.0036, 3), (-0.0075, 0.00375, 3), (-0.0065, 0.0036, 3), (-0.0005, 0.0036, 3), (0.0, 0.0034, 3)]
+    else:
+        rings += [(0.0, 0.0, 2), (0.0, lambda t: Hr(t) * 0.8, 2), (0.0006, Hr, 2), (0.0035, Hr, 2)]
+    rings += [(0.0 if eraser else 0.0035, Hr, 0), (body, Hr, 0)]
+    # 削った境目は、六角の角が先へ少し伸びる波形（円錐と六角柱の交わり）
+    def scallop(t):
+        return min(Hr(t), R * 0.88)
+    rings += [(body + 0.0015, scallop, 1), (body + 0.004, R * 0.74, 1), (body + 0.016, 0.00105, 1), (body + 0.0162, 0.00095, 5), (body + sharp - 0.0006, 0.0002, 5), (body + sharp, 0.0, 5)]
+    mats = [mats_body, 'pwood', 'pend_white', 'brass', 'eraser', 'graphite']
+    return loft(name, rings, mats, seg=60)
+
+
+def paintbrush(name, L_, handle, hair, kind='round', size=1.0):
+    """絵筆: 細い柄（先が細くなる）、金具（口金）、毛。原点が柄の端、+Z が穂先"""
+    s = size
+    hl = L_ - 0.035 * s
+    rings = [(0.0, 0.0, 0), (0.0, 0.0018 * s, 0), (0.002, 0.0022 * s, 0), (hl * 0.55, 0.0036 * s, 0), (hl * 0.78, 0.0037 * s, 0), (hl * 0.92, 0.0031 * s, 0), (hl, 0.003 * s, 0)]
+    fe = 0.026 * s
+    rings += [(hl, 0.0032 * s, 1), (hl + fe * 0.15, 0.0032 * s, 1), (hl + fe * 0.18, 0.0029 * s, 1), (hl + fe * 0.22, 0.0032 * s, 1),
+              (hl + fe * 0.85, 0.0034 * s, 1), (hl + fe, 0.0033 * s, 1)]
+    o = loft(name, rings, [handle, 'nickel'], seg=40, cap1=True)
+    # 毛（穂）
+    hz = hl + fe - 0.002 * s
+    if kind == 'round':
+        ln = 0.024 * s
+        prof = [(0.0, 0.0031 * s), (0.25, 0.0036 * s), (0.5, 0.0031 * s), (0.75, 0.002 * s), (0.92, 0.0008 * s), (1.0, 0.0)]
+        hr = [(hz + ln * u, r, 0) for u, r in prof]
+        tuft = loft(name + '_hair', hr, [hair], seg=40)
+    else:
+        ln = 0.018 * s
+        bm = bmesh.new()
+        prof = [(0.0, 0.0031, 0.0031), (0.3, 0.0045, 0.0019), (0.8, 0.0047, 0.0011), (1.0, 0.0046, 0.0004)]
+        loops = []
+        for u, wx, wy in prof:
+            loops.append([bm.verts.new((wx * s * math.cos(t), wy * s * math.sin(t), hz + ln * u)) for t in (2 * math.pi * i / 40 for i in range(40))])
+        for a, b in zip(loops, loops[1:]):
+            for i in range(40):
+                j = (i + 1) % 40
+                f = bm.faces.new((a[i], a[j], b[j], b[i]))
+                f.smooth = True
+        bm.faces.new(loops[-1])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        tuft = from_bm(name + '_hair', bm)
+        tuft.data.materials.append(PM[hair])
+    # 毛の流れ（細かい凹凸）を形にも少し: 縦の細い波
+    tex = bpy.data.textures.get('hair_wave') or bpy.data.textures.new('hair_wave', 'STUCCI')
+    tex.noise_scale = 0.0008
+    d = tuft.modifiers.new('d', 'DISPLACE')
+    d.texture = tex
+    d.strength = 0.00025
+    sub = tuft.modifiers.new('sub', 'SUBSURF')
+    sub.levels = sub.render_levels = 1
+    tuft.modifiers.move(1, 0)
+    return o, tuft
+
+
+def fountain_pen(name):
+    """キャップをした万年筆（黒い樹脂、金のクリップと帯）。原点が尻、+Z がキャップの先"""
+    L_ = 0.14
+    rings = [(0.0, 0.0, 0), (0.0, 0.0035, 0), (0.0012, 0.0045, 0), (0.004, 0.0052, 0), (0.07, 0.0058, 0), (0.072, 0.0059, 1), (0.0745, 0.0059, 1),
+             (0.0745, 0.006, 0), (0.125, 0.0062, 0), (0.1265, 0.0063, 1), (0.1285, 0.0063, 1), (0.1285, 0.006, 0), (0.135, 0.0058, 0),
+             (0.1385, 0.0047, 0), (L_, 0.0032, 0), (L_, 0.0, 0)]
+    o = loft(name, rings, ['resin', 'gold'], seg=48)
+    # クリップ（キャップの先から下へ）
+    bm = bmesh.new()
+    pts = [(0.0062, 0.133), (0.0074, 0.128), (0.0078, 0.11), (0.0076, 0.092), (0.0068, 0.088)]
+    w = 0.0014
+    rows = []
+    for x, z in pts:
+        rows.append([bm.verts.new((x, -w, z)), bm.verts.new((x, w, z)), bm.verts.new((x + 0.0009, w, z)), bm.verts.new((x + 0.0009, -w, z))])
+    for a, b in zip(rows, rows[1:]):
+        for i in range(4):
+            j = (i + 1) % 4
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(rows[0][::-1])
+    bm.faces.new(rows[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    clip = from_bm(name + '_clip', bm)
+    clip.data.materials.append(PM['gold'])
+    return o, [clip]
+
+
+def place_in(o, parent, base, direction, spin=0.0):
+    """部品（+Z が長さ方向）を、Blender の座標の base から direction へ向けて置く（親の中の座標）"""
+    d = Vector(direction).normalized()
+    q = Vector((0, 0, 1)).rotation_difference(d)
+    o.parent = parent
+    o.matrix_parent_inverse = Matrix.Identity(4)
+    o.matrix_basis = Matrix.Translation(Vector(base)) @ q.to_matrix().to_4x4() @ Matrix.Rotation(spin, 4, 'Z')
+    IN.objects.link(o)
+    return o
+
+
+# カップ（陶器）。高さ 10.4cm、口の直径 8.6cm。手作りらしく、少しだけゆがませる
+CUP_H = 0.104
+cup = node('pen_cup', pos=(0.52, 0.76, -1.7), rot=(0, 0.6, 0))
+rnd = random.Random(11)
+ph = [rnd.uniform(0, math.tau) for _ in range(3)]
+wob = lambda r: (lambda t: r * (1 + 0.012 * math.sin(2 * t + ph[0]) + 0.006 * math.sin(3 * t + ph[1])))
+rings = [(0.0005, 0.0, 0), (0.0005, wob(0.034), 0), (0.0, wob(0.0355), 0), (0.002, wob(0.0372), 0), (0.006, wob(0.0378), 0), (0.008, wob(0.0383), 0),
+         (0.03, wob(0.0398), 0), (0.06, wob(0.0414), 0), (0.09, wob(0.0428), 0), (0.1015, wob(0.0434), 0), (0.103, wob(0.0432), 0), (CUP_H, wob(0.0425), 0),
+         (CUP_H, wob(0.0405), 0), (0.1025, wob(0.0396), 0), (0.09, wob(0.0392), 0), (0.03, wob(0.0372), 0), (0.012, wob(0.0352), 0),
+         (0.009, wob(0.034), 0), (0.0085, wob(0.02), 0), (0.0085, 0.0, 0)]
+o = loft('pen_cup_body', rings, ['glaze'], seg=96, cap0=False, cap1=False)
+sub = o.modifiers.new('sub', 'SUBSURF')
+sub.levels = sub.render_levels = 1
+o.modifiers.move(1, 0)
+o.parent = cup
+o.matrix_parent_inverse = Matrix.Identity(4)
+IN.objects.link(o)
+
+# 挿すもの: (種類, 底での位置の角度, 底の中心からの距離, 長さ方向の傾きの先（縁のどこへもたれるか）, 長さなど)
+IN_Z = 0.0095  # カップの内側の底
+items = [
+    ('pencil', 0.4, 0.018, dict(L=0.176, mat='pgreen', eraser=True, spin=0.3)),
+    ('pencil', 2.5, 0.02, dict(L=0.158, mat='pblack', eraser=False, spin=1.1)),
+    ('brush', 4.3, 0.016, dict(L=0.235, handle='handle_red', hair='hair_dark', kind='round', size=1.0, spin=0.0)),
+    ('brush', 1.5, 0.022, dict(L=0.205, handle='handle_wood', hair='hair_light', kind='flat', size=1.15, spin=0.9)),
+    ('pen', 5.5, 0.02, dict(spin=2.0)),
+]
+for k, (kind, a, r0, o_) in enumerate(items):
+    base = Vector((r0 * math.cos(a), r0 * math.sin(a), IN_Z))
+    # 反対側の縁の内側へもたれる
+    rim = Vector((0.0375 * math.cos(a + math.pi + rnd.uniform(-0.35, 0.35)), 0.0375 * math.sin(a + math.pi + rnd.uniform(-0.35, 0.35)), CUP_H - 0.002))
+    d = rim - base
+    if kind == 'pencil':
+        p_ = pencil(f'pen_pencil{k}', o_['L'], o_['mat'], eraser=o_['eraser'])
+        place_in(p_, cup, base + d.normalized() * (0.016 if o_['eraser'] else 0.0), d, o_['spin'])
+    elif kind == 'brush':
+        h, t = paintbrush(f'pen_brush{k}', o_['L'], o_['handle'], o_['hair'], o_['kind'], o_['size'])
+        # 筆は穂先を上にして挿す
+        place_in(h, cup, base, d, o_['spin'])
+        place_in(t, cup, base, d, o_['spin'])
+    else:
+        b_, extra = fountain_pen(f'pen_fountain{k}')
+        place_in(b_, cup, base, d, o_['spin'])
+        for e in extra:
+            place_in(e, cup, base, d, o_['spin'])
+
+# インク瓶: 角の丸い四角いガラス瓶（中は黒いインク）、紙のラベル、細かい刻みのある黒いキャップ
+def squircle(R, n=5.0):
+    return lambda t: R / ((abs(math.cos(t)) ** n + abs(math.sin(t)) ** n) ** (1 / n))
+
+
+ink = node('ink', pos=(0.38, 0.76, -1.58), rot=(0, 0.35, 0))
+rings = [(0.0, 0.0, 0), (0.0, squircle(0.031), 0), (0.0015, squircle(0.0335), 0), (0.004, squircle(0.0345), 0), (0.046, squircle(0.0345), 0),
+         (0.051, squircle(0.031, 3.2), 0), (0.0545, squircle(0.022, 2.4), 0), (0.0565, 0.0135, 0), (0.06, 0.0125, 0), (0.06, 0.0, 0)]
+bottle = loft('ink_bottle', rings, [], seg=96)
+bottle.data.materials.append(M['ink'])
+bottle.parent = ink
+bottle.matrix_parent_inverse = Matrix.Identity(4)
+IN.objects.link(bottle)
+knurl = lambda t: 0.0158 + 0.00045 * (0.5 + 0.5 * math.cos(48 * t))
+cap = loft('ink_cap', [(0.0585, 0.0, 0), (0.0585, knurl, 0), (0.078, knurl, 0), (0.0795, 0.0152, 0), (0.0805, 0.0, 0)], ['resin'], seg=192)
+cap.parent = ink
+cap.matrix_parent_inverse = Matrix.Identity(4)
+IN.objects.link(cap)
+lab_m, nt_, p_, L_, N_ = mat_nodes('ink_label')
+tc_ = N_('ShaderNodeTexCoord')
+sp_ = N_('ShaderNodeSeparateXYZ')
+L_.new(tc_.outputs['Generated'], sp_.inputs[0])
+band_ = N_('ShaderNodeMapRange', i_From__Min=0.62, i_From__Max=0.63, i_To__Min=0.0, i_To__Max=1.0)
+L_.new(sp_.outputs['Z'], band_.inputs['Value'])
+band2_ = N_('ShaderNodeMapRange', i_From__Min=0.7, i_From__Max=0.71, i_To__Min=1.0, i_To__Max=0.0)
+L_.new(sp_.outputs['Z'], band2_.inputs['Value'])
+bm_ = N_('ShaderNodeMath', operation='MULTIPLY')
+L_.new(band_.outputs['Result'], bm_.inputs[0])
+L_.new(band2_.outputs['Result'], bm_.inputs[1])
+mx_ = N_('ShaderNodeMix', data_type='RGBA')
+L_.new(bm_.outputs['Value'], mx_.inputs['Factor'])
+mx_.inputs['A'].default_value = hexc(0xf3ede0)
+mx_.inputs['B'].default_value = hexc(P['terracotta'])
+L_.new(mx_.outputs['Result'], p_.inputs['Base Color'])
+p_.inputs['Roughness'].default_value = 0.8
+lab = box(0.044, 0.03, 0.0006, lab_m, ink, (0, 0.025, 0.0348), bevel=0, name='ink_label')
+
+# 机に置いた絵筆（穂先に少し絵の具）
+desk_brush = node('desk_brush', pos=(0.55, 0.7605, -1.18), rot=(0, -0.45, 0))
+h, t = paintbrush('desk_brush_body', 0.22, 'handle_wood', 'hair_dark', 'round', 0.95)
+# 横に寝かせる（長さ方向を x へ）。柄は円いので、机に接する高さは柄のいちばん太いところ
+place_in(h, desk_brush, (-0.11, 0.0, 0.0037), (1, 0, 0.0))
+place_in(t, desk_brush, (-0.11, 0.0, 0.0037), (1, 0, 0.0))
+
 
 # ---------------- 壁に貼った作品 ----------------
 SHEET_W, SHEET_H = 0.36, 0.5

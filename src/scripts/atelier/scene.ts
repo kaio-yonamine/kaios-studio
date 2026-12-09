@@ -7,8 +7,6 @@ import { buildExterior, preloadExterior } from './exterior';
 import {
   CanvasTexture,
   Color,
-  CylinderGeometry,
-  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
@@ -198,15 +196,6 @@ export function buildAtelier(opts: {
     easel.add(face);
     easel.rotation.y = -0.55;
     place(easel, 1.75, 0, -0.55, interior);
-  }
-
-  // ---- 筆立てのガラス（筆は焼き込み済み） ----
-  {
-    const glass = new Mesh(
-      track(new CylinderGeometry(0.055, 0.05, 0.13, 32, 1, true)),
-      track(new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, side: DoubleSide, depthWrite: false, fog: false })),
-    );
-    place(glass, 0.52, 0.825, -1.7, interior);
   }
 
   // ---- 窓の外 ----
