@@ -205,6 +205,13 @@ const recent = [...works].reverse().slice(0, 3);
   :global(html.is-atelier-ready) .atelier {
     background: #fff;
   }
+  /* 3D で見せている間は、スクロールバーを出さない（スクロールはそのままできる） */
+  :global(html.is-atelier) {
+    scrollbar-width: none;
+  }
+  :global(html.is-atelier::-webkit-scrollbar) {
+    display: none;
+  }
   :global(html.is-atelier) .atelier__canvas {
     position: fixed;
     inset: 0;

@@ -392,6 +392,16 @@ elif STEP == 'export':
         quad(f'Tree{k:02d}', ((a0.x, a0.y, z0), (a1.x, a1.y, z0), (a1.x, a1.y, z1), (a0.x, a0.y, z1)), UV4, tmats[o.instance_collection.name])
         k += 1
     print('TREES', k)
+    # 扉は、蝶番の位置に置いた空の親「Door」の下に入れる。glTF を軽くするとき（量子化）、形を持つ節の原点は
+    # 形の中心へ移されるので、そのままでは扉が真ん中を軸に回ってしまう
+    d = bpy.data.objects['Door']
+    d.name = 'DoorMesh'
+    hinge = bpy.data.objects.new('Door', None)
+    scene.collection.objects.link(hinge)
+    hinge.matrix_world = d.matrix_world.copy()
+    d.parent = hinge
+    d.matrix_parent_inverse = hinge.matrix_world.inverted()
+    keep.append(hinge)
     for o in bpy.context.view_layer.objects:
         o.select_set(o in keep)
     bpy.ops.export_scene.gltf(
