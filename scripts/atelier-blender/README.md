@@ -1,7 +1,9 @@
 # アトリエ外観（Blender）
 
-トップページの外観 `public/atelier/exterior.glb`（PC）と `exterior-sm.glb`（スマホ）を作るスクリプトです。
+トップページのアトリエ（外観と室内）を作るスクリプトです。
 光と影は Cycles で画像に焼き込み、サイト側は照明の計算をせずに画像を貼るだけにしています。
+いまの外観・室内は下の「写真風の外観と室内」の手順で作ります。すぐ下の手順は、その土台になる形（`model.py`）と、
+以前の絵のような外観（`bake.py`・`export.py`）の作り方です。
 
 ## 必要なもの
 
@@ -29,13 +31,16 @@ npx gltf-transform optimize out/sm.glb exterior-sm.glb --compress meshopt --text
 ## 約束ごと
 
 - 座標は three.js の (x, y, z) = Blender の (x, z, -y)。部屋の寸法は `src/scripts/atelier/exterior.ts` の `ROOM` と合わせる。
-- 書き出すまとまりは `Front`（正面）、`Rest`（側面・屋根・植栽）、`Door`（扉。原点は蝶番）、`Ground`（地面）の4つ。サイト側は名前で扱う。
+- 外観で書き出すまとまりは `Front`（正面）、`Rest`（側面・屋根）、`Door`（扉。原点は蝶番）、`Ground`（地面）。
+  写真風の外観ではさらに `Plants`（鉢植えと花）、`Backdrop`（背景）、`Tree00`…（木の板）。サイト側は名前で扱う。
 - 土台は室内の床にかからないよう、内側をくり抜いている（床と重なると黒くちらつく）。
 
 ## 写真風の外観と室内（Mac の Blender で描く）
 
-外観は扉をくぐるところまでを写真の連番（`public/atelier/seq/`）で見せ、部屋の中は光を焼き込んだ
-`public/atelier/interior.glb`（PC）と `interior-sm.glb`（スマホ）を 3D で見せます。
+外観も部屋の中も、光を焼き込んだ glTF をサイトの 3D でその場に描きます（外 `public/atelier/exterior*.glb`、
+中 `public/atelier/interior*.glb`。どちらも PC 用とスマホ用 `-sm`）。外から扉をくぐって部屋まで、同じ 3D の中を歩きます。
+外観は `exterior_web.py` が写真風の外観から作ります。建物・扉・鉢植えと花は形のまま焼き込み、地面は真上から描いた画像、
+遠くの空と森は最初の場所から見た背景の1枚、建物の近くの木は正面から描いた立て板にします（木や草をそのまま入れると重いため）。
 質感・空・家具などは [Poly Haven](https://polyhaven.com/)（CC0）の素材で、`~/開発/atelier-assets/ph` に置きます
 （`hdri/`・`tex/<名前>/`・`models/<名前>/`。場所は環境変数 `ASSETS` で変えられます）。
 
@@ -47,10 +52,12 @@ cp scripts/atelier-blender/*.py /tmp/blend/ && cd /tmp/blend
 $B -b --python model.py                # 形 → exterior.blend（上の手順と同じ）
 $B -b --python photo.py                # 外観を写真風に → photo.blend
 $B -b --python interior.py             # 室内 → atelier.blend
-# 連番（外観 → 扉 → 室内、サイトの道順と同じ。72 枚で 30〜70 分）
-MODE=path SRC=atelier.blend FRAMES=72 END=2.4 SAMPLES=96 OUT=seq $B -b --python render.py
-# 縦長の画面（スマホ）用。道順と画角がちがう → public/atelier/seq-portrait/
-ORIENT=portrait MODE=path SRC=atelier.blend FRAMES=72 END=2.4 SAMPLES=96 W=720 H=1440 FOV=52 OUT=seqp $B -b --python render.py
+# 外観（地面・背景・木の板を描き → 建物と草花を焼き込み → 書き出す。約 30 分。QUICK=1 で試し）
+STEP=renders $B -b --python exterior_web.py
+STEP=bake $B -b --python exterior_web.py
+STEP=export OUT=out/exterior-web.glb $B -b --python exterior_web.py
+STEP=export OUT=out/exterior-web-sm.glb TEXSCALE=0.5 $B -b --python exterior_web.py
+# （確認用）サイトの道順どおりの連番。MODE=path SRC=atelier.blend FRAMES=72 END=2.4 OUT=seq、縦長は ORIENT=portrait W=720 H=1440 FOV=52
 # 左の窓から見える外（サイトでは窓の外の板に貼る）
 MODE=window SRC=atelier.blend W=1600 H=1000 OUT=out $B -b --python render.py
 # 室内の止まる場所の静止画（確認用）
@@ -59,12 +66,10 @@ MODE=stops SRC=atelier.blend OUT=stops $B -b --python render.py
 $B -b --python bake_interior.py
 OUT=out/interior.glb $B -b --python export_interior.py
 OUT=out/interior-sm.glb TEXSCALE=0.5 $B -b --python export_interior.py
+# glTF は meshopt と WebP で軽くして public/atelier/ へ（exterior・interior とそれぞれの -sm）
 npx gltf-transform optimize out/interior.glb ../../public/atelier/interior.glb --compress meshopt --texture-compress webp \
   --simplify false --join false --instance false --flatten false
 ```
-
-連番の PNG は WebP（品質 80 前後）にして `public/atelier/seq/f000.webp`… に置き、枚数と終わりの位置（`END`）を
-`src/components/Atelier.astro` の `SEQ` に合わせます。
 
 - 室内の配置は `src/scripts/atelier/scene.ts` と同じ座標で書いています。壁の作品の紙・イーゼルの肖像・筆立てのガラスは
   焼き込まず、サイト側で描きます（作品が増えると紙も増えるため）。

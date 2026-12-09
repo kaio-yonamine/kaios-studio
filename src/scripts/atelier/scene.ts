@@ -42,16 +42,11 @@ export interface AtelierScene {
   pinned: Object3D[];
   /** 外観と室内の読み込みが済んだら解決する */
   ready: Promise<void>;
-  /**
-   * 外観の描かれ具合（線 0→1、色 0→1）。
-   * photo が true のとき、外観の色は写真（連番）が受け持つので、3D の外観には色を入れない。
-   */
-  setIntro: (draw: number, fill: number, photo?: boolean) => void;
+  /** 外観の描かれ具合（線 0→1、色 0→1） */
+  setIntro: (draw: number, fill: number) => void;
   /** 扉の開き具合（0→1） */
   setDoor: (open: number) => void;
-  /** 写真の外観から 3D へ切り替える具合（0: 写真が前、1: 3D だけ）。写真を使わないときは呼ばない */
-  setHandoff: (t: number) => void;
-  /** 外観（3D）を見せるか。部屋に入ったら隠し、窓の外は写真の板で見せる */
+  /** 外観を見せるか。部屋に入ったら隠し、窓の外は写真の板で見せる */
   setOutside: (visible: boolean) => void;
   /** 動かすもの。毎コマ t 秒で呼ぶ */
   update: (t: number) => void;
@@ -236,41 +231,17 @@ export function buildAtelier(opts: {
   root.add(exterior.group);
   disposables.push(exterior);
 
-  let fillNow = 0;
-  let photoNow = false;
-  let handoff = 0;
-  const applyExterior = (draw: number) => {
-    // 写真で見せている間は 3D の外観に色を入れず、線だけを描く。
-    // 写真から 3D へ切り替わりはじめたら、外観は色の面だけにする（扉の枠などが線画で見えないように）
-    if (photoNow) {
-      exterior.setIntro(draw, handoff > 0 ? 1 : 0);
-      exterior.setLines(handoff <= 0);
-    } else {
-      exterior.setIntro(draw, fillNow);
-      exterior.setLines(true);
-    }
-  };
-  let drawNow = 0;
 
   return {
     root,
     pinned,
     ready: Promise.all([exterior.ready, interiorReady]).then(() => undefined),
-    setIntro(draw: number, fill: number, photo = false) {
-      drawNow = draw;
-      fillNow = fill;
-      photoNow = photo;
-      applyExterior(draw);
+    setIntro(draw: number, fill: number) {
+      exterior.setIntro(draw, fill);
       // 外観の色が入りきるまでは、透けて中が見えないよう部屋を隠す
       interior.visible = fill >= 1;
     },
     setDoor: exterior.setDoor,
-    setHandoff(t: number) {
-      if (t === handoff) return;
-      const crossed = (t > 0) !== (handoff > 0);
-      handoff = t;
-      if (crossed) applyExterior(drawNow);
-    },
     setOutside(visible: boolean) {
       exterior.group.visible = visible;
     },

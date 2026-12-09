@@ -1,4 +1,5 @@
-// アトリエの外観。Blender で作り込み、光と質感を画像に焼き込んだ glTF（public/atelier/exterior*.glb）を読み込む。
+// アトリエの外観。Blender の写真風の外観から、光と質感を画像に焼き込んだ glTF（public/atelier/exterior*.glb）を読み込む。
+// 建物・扉・鉢植えと花は焼き込んだ形、地面は真上から描いた画像、遠くの空と森は背景の1枚、近くの木は立てた板。
 // 作り方は scripts/atelier-blender/ を参照。
 //
 // オープニングの白い紙の上に、まず輪郭線がささっと描かれ（setIntro の draw）、続いて色が入る（fill）。
@@ -10,20 +11,20 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  DoubleSide,
   EdgesGeometry,
+  FrontSide,
   Group,
   LineSegments,
   Mesh,
   MeshBasicMaterial,
   Object3D,
-  PlaneGeometry,
   ShaderMaterial,
   Texture,
   Vector3,
 } from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { PALETTE } from './palette';
 
 export const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
 export const DOOR = { w: 1.0, h: 2.15 };
@@ -52,8 +53,6 @@ export interface Exterior {
   setIntro: (draw: number, fill: number) => void;
   /** 扉の開き具合（0→1） */
   setDoor: (open: number) => void;
-  /** 輪郭線を見せるか（写真の外観に切り替えたあとは消す） */
-  setLines: (visible: boolean) => void;
   dispose: () => void;
 }
 
@@ -103,19 +102,10 @@ export function buildExterior(opts: { src: string }): Exterior {
   );
 
   const fills: MeshBasicMaterial[] = [];
+  /** 色が入りきったあとも、透けたまま重ねる面（縁を透かした地面） */
+  const alwaysBlend = new Set<MeshBasicMaterial>();
   const occluders: { mesh: Mesh; start: number }[] = [];
   let door: Object3D | null = null;
-
-  // 焼き込んだ地面の外側に広がる、平らな地面
-  const farMat = track(
-    new MeshBasicMaterial({ color: new Color(PALETTE.groundFar), transparent: true, opacity: 0, depthWrite: false }),
-  );
-  fills.push(farMat);
-  const far = new Mesh(track(new PlaneGeometry(80, 80)), farMat);
-  far.rotation.x = -Math.PI / 2;
-  far.position.y = -0.02;
-  far.renderOrder = -3;
-  group.add(far);
 
   let drawn = -1;
   let filled = -1;
@@ -131,9 +121,13 @@ export function buildExterior(opts: { src: string }): Exterior {
       if (fill === filled) return;
       filled = fill;
       for (const m of fills) m.opacity = fill;
+      // 色が入るにつれて輪郭線は消え、写真のような外観だけが残る
+      lineMat.uniforms.uOpacity.value = 0.75 * (1 - fill);
+      lineMat.visible = fill < 1;
       // 色が入りきったら、ふつうの不透明な面に戻す
       const done = fill >= 1;
       for (const m of fills) {
+        if (alwaysBlend.has(m)) continue;
         if (m.transparent === done) {
           m.transparent = !done;
           m.needsUpdate = true;
@@ -143,9 +137,6 @@ export function buildExterior(opts: { src: string }): Exterior {
     setDoor(open: number) {
       // 内側へ開く（蝶番は左）
       if (door) door.rotation.y = open * 1.75;
-    },
-    setLines(visible: boolean) {
-      lineMat.visible = visible;
     },
     dispose() {
       for (const d of disposables) d.dispose();
@@ -161,14 +152,19 @@ export function buildExterior(opts: { src: string }): Exterior {
         if ((o as Mesh).isMesh) meshes.push(o as Mesh);
       });
 
-      // 焼き込んだ画像をそのまま見せる（光は画像に入っているので、照明の計算はしない）
+      // 焼き込んだ画像をそのまま見せる（光は画像に入っているので、照明の計算はしない）。
+      // 木の板と鉢植え・花は、画像の透けたところを切り抜く
       for (const m of meshes) {
         const src = m.material as MeshBasicMaterial & { map: Texture | null };
+        const cutout = /^(Tree|Plants)/.test(m.name) || /^(Tree|Plants)/.test(m.parent?.name ?? '');
         const mat = track(
           new MeshBasicMaterial({
             map: src.map,
             transparent: true,
             opacity: 0,
+            alphaTest: cutout ? 0.5 : 0,
+            side: cutout ? DoubleSide : FrontSide,
+            fog: false,
             polygonOffset: true,
             polygonOffsetFactor: 1,
             polygonOffsetUnits: 1,
@@ -182,8 +178,10 @@ export function buildExterior(opts: { src: string }): Exterior {
       }
 
       // 輪郭線: 長い線（建物の骨格）から先に、上から下へ描いていく
-      const isGround = (m: Object3D) => m.name === 'Ground' || m.parent?.name === 'Ground';
-      const lineTargets = meshes.filter((m) => !isGround(m));
+      const named = (m: Object3D, re: RegExp) => re.test(m.name) || re.test(m.parent?.name ?? '');
+      const isGround = (m: Object3D) => named(m, /^(Ground|Backdrop)/);
+      // 線を描くのは建物と扉だけ（地面・背景・木・草花は色が入ってから見せる）
+      const lineTargets = meshes.filter((m) => named(m, /^(Front|Rest|Door)/));
       type Seg = { mesh: Mesh; geo: BufferGeometry; i: number; len: number; y: number };
       const all: Seg[] = [];
       const a = new Vector3();
@@ -228,12 +226,15 @@ export function buildExterior(opts: { src: string }): Exterior {
         occluders.push({ mesh: occ, start: firstStart.get(m) ?? 0 });
       }
 
-      // 地面は室内の床と同じ高さにあり、建物の下は影で黒く焼けている。
-      // 奥行きを書かずに最初に描くことで、床や建物が必ず上に重なるようにする
+      // 背景（空と遠くの森）と地面は、奥行きを書かずに最初に描く。地面は室内の床と同じ高さにあり、
+      // 建物の下は影で黒く焼けているので、床や建物が必ず上に重なるようにする。地面の縁は透けて背景になじむ
       root.traverse((o) => {
         if (!(o as Mesh).isMesh || !isGround(o)) return;
-        o.renderOrder = -2;
-        ((o as Mesh).material as MeshBasicMaterial).depthWrite = false;
+        const back = named(o, /^Backdrop/);
+        o.renderOrder = back ? -3 : -2;
+        const mat = (o as Mesh).material as MeshBasicMaterial;
+        mat.depthWrite = false;
+        if (!back) alwaysBlend.add(mat);
       });
       door = root.getObjectByName('Door') ?? null;
       group.add(root);

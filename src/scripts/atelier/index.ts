@@ -148,78 +148,6 @@ export function pathParam(p: number, n: number) {
   return i + smooth(t);
 }
 
-/**
- * 外観から扉をくぐるまでを、Blender で描いた写真の連番で見せる。横長と縦長で道順と画角が違うので、別の連番を使う。
- * 連番は道順の点の番号 kp = 0 → kpEnd を等間隔に count 枚。kpEnd の手前で 3D の部屋へ切り替える。
- */
-export interface PhotoSequence {
-  canvas: HTMLCanvasElement;
-  count: number;
-  kpEnd: number;
-  src: (i: number, portrait: boolean) => string;
-}
-
-/** 連番の画像を読み込みながら、2D キャンバスに今のコマを描く */
-function sequencePlayer(seq: PhotoSequence, portrait: boolean, onLoad: () => void) {
-  const imgs: (HTMLImageElement | null)[] = new Array(seq.count).fill(null);
-  const ctx = seq.canvas.getContext('2d');
-  let drawn = -1;
-  let next = 0;
-  const loadNext = () => {
-    if (next >= seq.count) return;
-    const i = next++;
-    const im = new Image();
-    im.decoding = 'async';
-    im.src = seq.src(i, portrait);
-    im.decode()
-      .then(() => {
-        imgs[i] = im;
-        drawn = -1; // 近いコマで代えていたかもしれないので描き直す
-        onLoad();
-      })
-      .catch(() => undefined)
-      .finally(loadNext);
-  };
-  // 先頭から順に、6 本ずつ並べて読み込む
-  for (let k = 0; k < 6; k++) loadNext();
-  const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    seq.canvas.width = Math.round(window.innerWidth * dpr);
-    seq.canvas.height = Math.round(window.innerHeight * dpr);
-    drawn = -1;
-  };
-  resize();
-  return {
-    resize,
-    /** kp のコマを描く。まだ読めていなければ、読めている近くのコマで代える */
-    draw(kp: number) {
-      if (!ctx) return;
-      const want = Math.round(clamp01(kp / seq.kpEnd) * (seq.count - 1));
-      let i = -1;
-      for (let d = 0; d < seq.count; d++) {
-        if (want - d >= 0 && imgs[want - d]) {
-          i = want - d;
-          break;
-        }
-        if (want + d < seq.count && imgs[want + d]) {
-          i = want + d;
-          break;
-        }
-      }
-      const im = imgs[i];
-      if (!im || drawn === i) return;
-      drawn = i;
-      // 画面いっぱいに（はみ出す側を切る）
-      const cw = seq.canvas.width;
-      const ch = seq.canvas.height;
-      const s = Math.max(cw / im.naturalWidth, ch / im.naturalHeight);
-      const w = im.naturalWidth * s;
-      const h = im.naturalHeight * s;
-      ctx.drawImage(im, (cw - w) / 2, (ch - h) / 2, w, h);
-    },
-  };
-}
-
 export interface AtelierOptions {
   canvas: HTMLCanvasElement;
   getProgress: () => number;
@@ -232,8 +160,6 @@ export interface AtelierOptions {
   onReady?: () => void;
   /** 動きを抑える設定: カメラは移動させず、いちばん近い場所へ切り替えるだけにする */
   reduceMotion?: boolean;
-  /** 外観を写真の連番で見せる（横長と縦長で別の連番） */
-  sequence?: PhotoSequence;
 }
 
 export function webglAvailable() {
@@ -267,15 +193,6 @@ export function startAtelier(opts: AtelierOptions) {
     exteriorSrc: light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full,
     interiorSrc: light ? INTERIOR_SRC.light : INTERIOR_SRC.full,
   });
-  let portraitNow = window.innerWidth / window.innerHeight < 0.9;
-  // 写真の連番は、いまの向き（横長・縦長）のものを必要になってから読み込む
-  const players: Partial<Record<'land' | 'port', ReturnType<typeof sequencePlayer>>> = {};
-  const playerNow = () => {
-    if (!opts.sequence) return null;
-    const k = portraitNow ? 'port' : 'land';
-    return (players[k] ??= sequencePlayer(opts.sequence, portraitNow, () => (dirty = true)));
-  };
-  const usePhoto = () => !!opts.sequence;
   // 外観が読み込めるまでは白い紙のまま待ち、そろってから描きはじめる
   let exteriorReady = false;
   atelier.ready.then(() => {
@@ -295,9 +212,6 @@ export function startAtelier(opts: AtelierOptions) {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const portrait = w / h < 0.9;
-    portraitNow = portrait;
-    players.land?.resize();
-    players.port?.resize();
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.fov = portrait ? 52 : 38;
@@ -366,7 +280,6 @@ export function startAtelier(opts: AtelierOptions) {
   let introDone = false;
   let fillNow = 0;
   let drawNow = 0;
-  let photoAlpha = -1;
   let ready = false;
   if (opts.reduceMotion) cur = Math.round(cur);
 
@@ -394,7 +307,7 @@ export function startAtelier(opts: AtelierOptions) {
       const fill = clamp01((introT - 1.25) / 0.7);
       drawNow = draw < 1 ? draw * (2 - draw) : 1;
       fillNow = smooth(fill);
-      atelier.setIntro(drawNow, fillNow, usePhoto());
+      atelier.setIntro(drawNow, fillNow);
       if (introT >= 2 && !introDone) {
         introDone = true;
         opts.onIntroDone?.();
@@ -410,34 +323,17 @@ export function startAtelier(opts: AtelierOptions) {
       lookCurve.getPoint(u, look);
       // 扉へ近づいていく途中から扉が内側へ開きはじめ、くぐる手前で開ききる
       atelier.setDoor(smooth(clamp01((kp - doorKey + 0.45) / 0.95)));
-      // 写真の連番: 塗りの段で浮かび上がり、扉をくぐったところで 3D の部屋へ溶けて切り替わる
-      let handoff = 1;
-      const player = playerNow();
-      if (player && opts.sequence) {
-        const end = opts.sequence.kpEnd;
-        handoff = smooth(clamp01((kp - (end - 0.3)) / 0.3));
-        atelier.setIntro(drawNow, fillNow, true);
-        atelier.setHandoff(handoff);
-        player.draw(kp);
-      }
-      const alpha = usePhoto() ? fillNow * (1 - handoff) : 0;
-      if (alpha !== photoAlpha) {
-        photoAlpha = alpha;
-        if (opts.sequence) opts.sequence.canvas.style.opacity = String(alpha);
-      }
-      // 部屋に入ったら外観（3D）は隠す（窓の外は写真の板が見せる）
+      // 部屋に入ったら外観は隠す（窓の外は写真の板が見せる）
       atelier.setOutside(kp < doorKey + 1.5);
       camera.position.copy(pos);
       camera.lookAt(look);
-      // 写真の間は見回さない（写真は動かせないので、切り替わってから少しずつ効かせる）
-      const swayAmt = opts.reduceMotion ? 0 : 0.06 * (usePhoto() ? handoff : 1);
+      const swayAmt = opts.reduceMotion ? 0 : 0.06;
       right.setFromMatrixColumn(camera.matrixWorld, 0);
       up.setFromMatrixColumn(camera.matrixWorld, 1);
       camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
       camera.lookAt(look);
       atelier.update(now / 1000);
-      // 写真で画面が覆われている間は、3D を描かない
-      if (photoAlpha < 1 || !ready) renderer.render(scene, camera);
+      renderer.render(scene, camera);
       dirty = false;
       if (!ready) {
         ready = true;
