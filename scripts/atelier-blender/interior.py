@@ -527,7 +527,9 @@ def lamp_stand():
 
 lamp_stand()
 # 椅子
-model('painted_wooden_chair_02', (-0.15, 0, -0.75), rot_y=0.25 + float(os.environ.get('CHAIR_ROT', '0')), height=0.9)
+# 座面を机に向け（モデルの正面は +z なので半回転）、少しだけ引いて斜めにする（座ろうとして引いたところ）。
+# 質感は Poly Haven の 4K の画像を使う（atelier-assets の glTF を 4K に差し替えてある）
+model('painted_wooden_chair_02', (-0.05, 0, -0.78), rot_y=math.pi + float(os.environ.get('CHAIR_ROT', '0.12')), height=0.9)
 # 窓辺の角の観葉植物
 model('potted_plant_01', (-2.2, 0, -1.6), rot_y=0.4, height=1.05)
 

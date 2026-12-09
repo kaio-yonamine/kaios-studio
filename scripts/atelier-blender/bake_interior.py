@@ -48,9 +48,11 @@ GROUPS = {
     'Furniture': {'desk', 'paper', 'paper_stack', 'easel', 'rug', 'rug_line', 'shelf'},
     # デスクライトは目に入りやすいので、ひとつだけで 1 枚の画像を使い、細かく焼く
     'Lamp': {'desk_lamp_arm_01_holder', 'lamp_stand'},
+    # 椅子も手前に大きく映るので、ひとつで 1 枚の画像を使う
+    'Chair': {'painted_wooden_chair_02_holder'},
 }
-SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048}
-SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256}
+SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096}
+SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256}
 if QUICK:
     SIZES = {k: v // 4 for k, v in SIZES.items()}
     SAMPLES = {k: 24 for k in SAMPLES}
