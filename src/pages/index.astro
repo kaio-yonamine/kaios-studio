@@ -1,72 +1,35 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import PaintIntro from '../components/PaintIntro.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 import ContactPanel from '../components/ContactPanel.astro';
 import Atelier from '../components/Atelier.astro';
 ---
 
-<BaseLayout>
+<BaseLayout painted>
   <SiteHeader />
   <main>
-    <!-- ヒーローを画面に留めたまま、この区間をスクロールした分だけ絵の具が塗られる -->
-    <div class="opening" data-opening>
-      <section class="hero">
-        <h1>Kaio's studio</h1>
-      </section>
-    </div>
-
-    <!-- 塗り切った白い紙が、そのまま机の上の紙になる -->
+    <!-- 見出しは読み上げ・検索用。画面では、オープニングで看板の文字として筆で書かれる -->
+    <h1 class="visually-hidden">Kaio's studio</h1>
     <Atelier />
   </main>
   <ContactPanel />
-  <PaintIntro />
 </BaseLayout>
 
 <style>
-  /* 塗るためのスクロール区間。ヒーローは区間の間ずっと画面に留まる */
-  .opening {
-    height: 320vh;
-    height: 320svh;
-  }
-
-  .hero {
-    position: sticky;
-    top: 0;
-    height: 100vh;
-    height: 100svh;
-    display: grid;
-    place-items: center;
-    padding: 2rem;
-    text-align: center;
-  }
-
-  h1 {
-    margin: 0;
-    font-family: var(--font-paint);
-    font-weight: 400;
-    font-synthesis: none;
-    font-size: clamp(3rem, 10vw, 7.5rem);
-    letter-spacing: 0;
-    line-height: 1.2;
-  }
-
-  /* 塗り終わったら白い画面だけを残す */
-  :global(html.is-painted),
-  :global(html.is-painted body) {
+  :global(html),
+  :global(body) {
     background: #fff;
     color: #111;
   }
-  /* 塗り終わったら、ヒーローと塗るためのスクロール区間ごと畳み、Works をページの先頭に置く。
-     （リロード時は BaseLayout が描画前に is-painted を付けるので、最初から畳んだ状態で表示される） */
-  :global(html.is-painted) .opening {
-    display: none;
-  }
-
-  /* 塗り終えた直後、アトリエの先頭で一度止める間はスクロールさせない */
-  :global(html.is-scroll-held),
-  :global(html.is-scroll-held body) {
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
     overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
   }
-
 </style>

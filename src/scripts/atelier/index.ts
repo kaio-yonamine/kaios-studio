@@ -1,4 +1,6 @@
-// アトリエの空間を描き、スクロール量に合わせてカメラを部屋の中で動かす。
+// アトリエの空間を描き、スクロール量に合わせてカメラを動かす。
+// 最初は扉の右の看板の文字に寄った場所（sign）。オープニングで白い画面に筆で書いた文字が、実はこの看板の文字で、
+// カメラが引くと小屋が現れ、扉をくぐって部屋の中へ入っていく。
 // カメラは「止まる場所（stop）」を順にめぐる。stop の前後はスクロールしても少しの間とどまり、
 // その間に説明の文字を読めるようにする。表示は目標へなめらかに追いつかせ、急に動かさない。
 import {
@@ -15,7 +17,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { buildAtelier, INTERIOR_SRC, layoutWorks, preloadInterior, type PinnedWork } from './scene';
-import { EXTERIOR_SRC, ROOM, preloadExterior } from './exterior';
+import { EXTERIOR_SRC, ROOM, SIGN, preloadExterior } from './exterior';
 
 /** スマホなど、影と解像度を抑える端末か */
 function isLight() {
@@ -61,17 +63,29 @@ function worksStop(count: number, fov: number, aspect: number, portrait: boolean
 }
 
 /**
+ * 看板の文字が画面に大きく収まる場所。文字の枠が横は画面の 62%、縦は 55% に収まる近さ
+ */
+function signStop(fov: number, aspect: number): Stop {
+  const tanV = Math.tan(((fov / 2) * Math.PI) / 180);
+  const tanH = tanV * aspect;
+  const d = Math.max(SIGN.w / (2 * 0.62 * tanH), SIGN.h / (2 * 0.55 * tanV));
+  return { id: 'sign', pos: [SIGN.x, SIGN.y, SIGN.z + d], look: [SIGN.x, SIGN.y, SIGN.z] };
+}
+
+/**
  * カメラの道順。stop: true の点で止まり（文字を出す）、その間の点は通り過ぎるだけ。
- * 外観 → 扉へ近づく → 扉をくぐる → 部屋全体 → 壁の作品 → イーゼル → 棚の封筒。
+ * 看板の文字 → 引いて小屋の全体（左手前から） → 扉へ近づく → 扉をくぐる → 部屋全体 → 壁の作品 → イーゼル → 棚の封筒。
  */
 interface Key extends Stop {
   stop?: boolean;
 }
-function keysFor(portrait: boolean, works: Stop): Key[] {
+function keysFor(portrait: boolean, works: Stop, sign: Stop): Key[] {
   const door = ROOM.z1;
   if (!portrait) {
     return [
-      { id: 'outside', stop: true, pos: [0.05, 2.05, door + 7.6], look: [0.05, 1.95, door] },
+      { ...sign, stop: true },
+      { id: 'pull', pos: [1.1, 1.75, door + 4.2], look: [0.9, 1.9, door] },
+      { id: 'outside', stop: true, pos: [-8.6, 1.6, 13.0], look: [0.4, 2.85, 0.6] },
       { id: 'approach', pos: [0.05, 1.6, door + 3.0], look: [0.05, 1.3, door] },
       { id: 'threshold', pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
       { id: 'inside', pos: [0.4, 1.58, door - 0.7], look: [0, 1.05, -1.35] },
@@ -82,7 +96,9 @@ function keysFor(portrait: boolean, works: Stop): Key[] {
     ];
   }
   return [
-    { id: 'outside', stop: true, pos: [0.05, 2.0, door + 10], look: [0.05, 1.75, door] },
+    { ...sign, stop: true },
+    { id: 'pull', pos: [1.0, 1.8, door + 5.2], look: [0.8, 2.0, door] },
+    { id: 'outside', stop: true, pos: [-9.6, 1.6, 16.0], look: [0.3, 3.0, 0.4] },
     { id: 'approach', pos: [0.05, 1.6, door + 3.4], look: [0.05, 1.35, door] },
     { id: 'threshold', pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
     { id: 'inside', pos: [0.35, 1.6, door - 0.4], look: [0, 1.05, -1.35] },
@@ -152,9 +168,14 @@ export interface AtelierOptions {
   canvas: HTMLCanvasElement;
   getProgress: () => number;
   title: string;
+  /**
+   * 毎コマ、看板の文字の枠が画面のどこに見えるか（CSS の px）と、道順の位置（0 が看板の前）を知らせる。
+   * オープニングの筆の文字を、この枠にぴったり重ねて描くのに使う
+   */
+  onSign?: (rect: { x: number; y: number; w: number; h: number }, param: number, ready: boolean) => void;
   works: PinnedWork[];
   onStop?: (index: number, nearness: number[]) => void;
-  /** 外観が描き終わったとき（スクロールの案内を出す） */
+  /** 外観と室内が読み込めたとき */
   onIntroDone?: () => void;
   /** 最初のコマを描いたとき（キャンバスを見せてよい） */
   onReady?: () => void;
@@ -179,8 +200,8 @@ export function startAtelier(opts: AtelierOptions) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.5 : 2));
 
   const scene = new Scene();
-  // 外は白い紙の上に描いた絵として見せる（オープニングの白からそのまま続く）
-  const bg = new Color(0xffffff);
+  // 背景の写真の上の端より上（真上の空）は、空の色で埋める
+  const bg = new Color(0xb9d3ef);
   scene.background = bg;
   const fog = new Fog(bg, 40, 90);
   scene.fog = fog;
@@ -193,11 +214,12 @@ export function startAtelier(opts: AtelierOptions) {
     exteriorSrc: light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full,
     interiorSrc: light ? INTERIOR_SRC.light : INTERIOR_SRC.full,
   });
-  // 外観が読み込めるまでは白い紙のまま待ち、そろってから描きはじめる
+  // 外観が読み込めるまでは、オープニングの白い画面を外さない
   let exteriorReady = false;
   atelier.ready.then(() => {
     exteriorReady = true;
     dirty = true;
+    opts.onIntroDone?.();
   });
   scene.add(atelier.root);
 
@@ -224,7 +246,7 @@ export function startAtelier(opts: AtelierOptions) {
     camera.aspect = w / h;
     camera.fov = portrait ? 52 : 38;
     camera.updateProjectionMatrix();
-    keys = keysFor(portrait, worksStop(opts.works.length, camera.fov, camera.aspect, portrait));
+    keys = keysFor(portrait, worksStop(opts.works.length, camera.fov, camera.aspect, portrait), signStop(camera.fov, camera.aspect));
     stops = keys.filter((k) => k.stop);
     toKey = keyParamTable(keys);
     doorKey = keys.findIndex((k) => k.id === 'approach');
@@ -254,7 +276,7 @@ export function startAtelier(opts: AtelierOptions) {
   const ray = new Raycaster();
   const ndc = new Vector2();
   const hitWork = (e: PointerEvent | MouseEvent): string | null => {
-    if (Math.abs(cur - 2) > 0.3) return null;
+    if (Math.abs(cur - stops.findIndex((s) => s.id === 'works')) > 0.3) return null;
     const r = opts.canvas.getBoundingClientRect();
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
@@ -285,11 +307,10 @@ export function startAtelier(opts: AtelierOptions) {
   let last = performance.now();
   let raf = 0;
   let quiet = 0;
-  let introT = 0;
-  let introDone = false;
-  let fillNow = 0;
-  let drawNow = 0;
   let ready = false;
+  let wasReady = false;
+  const corner = new Vector3();
+  const signRect = { x: 0, y: 0, w: 0, h: 0 };
   if (opts.reduceMotion) cur = Math.round(cur);
 
   function frame() {
@@ -308,21 +329,8 @@ export function startAtelier(opts: AtelierOptions) {
     sway.x += (pointer.x - sway.x) * (1 - Math.exp(-dt * 2.5));
     sway.y += (pointer.y - sway.y) * (1 - Math.exp(-dt * 2.5));
 
-    // 外観は、白い紙の上に輪郭線がささっと描かれ（1.3秒）、続いて色が入る（0.7秒）
-    const tPrev = introT;
-    if (exteriorReady) introT = opts.reduceMotion ? 3 : Math.min(3, introT + dt);
-    if (introT !== tPrev) {
-      const draw = clamp01((introT - 0.15) / 1.3);
-      const fill = clamp01((introT - 1.25) / 0.7);
-      drawNow = draw < 1 ? draw * (2 - draw) : 1;
-      fillNow = smooth(fill);
-      atelier.setIntro(drawNow, fillNow);
-      if (introT >= 2 && !introDone) {
-        introDone = true;
-        opts.onIntroDone?.();
-      }
-    }
-    const moving = introT !== tPrev || cur !== prev || Math.abs(sway.x - sx) > 1e-4 || Math.abs(sway.y - sy) > 1e-4 || dirty;
+    const readyNow = exteriorReady && ready;
+    const moving = readyNow !== wasReady || cur !== prev || Math.abs(sway.x - sx) > 1e-4 || Math.abs(sway.y - sy) > 1e-4 || dirty;
     quiet = moving ? 0 : quiet + dt;
     // 止まって 0.5 秒たったら描き直さない（電池と処理を節約）
     if (quiet < 0.5) {
@@ -337,7 +345,8 @@ export function startAtelier(opts: AtelierOptions) {
       atelier.setOutside(kp < doorKey + 2.9);
       camera.position.copy(pos);
       camera.lookAt(look);
-      const swayAmt = opts.reduceMotion ? 0 : 0.06;
+      // 看板の前（筆で文字を書いている間）は揺らさない。文字を画面の文字にぴったり重ねるため
+      const swayAmt = opts.reduceMotion ? 0 : 0.06 * smooth(clamp01((cur - 0.15) / 0.5));
       right.setFromMatrixColumn(camera.matrixWorld, 0);
       up.setFromMatrixColumn(camera.matrixWorld, 1);
       camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
@@ -345,6 +354,18 @@ export function startAtelier(opts: AtelierOptions) {
       atelier.update(now / 1000);
       renderer.render(scene, camera);
       dirty = false;
+      // 看板の文字の枠（左上と右下）を画面の座標へ
+      camera.updateMatrixWorld();
+      corner.set(SIGN.x - SIGN.w / 2, SIGN.y + SIGN.h / 2, SIGN.z).project(camera);
+      const x0 = ((corner.x + 1) / 2) * sizeW;
+      const y0 = ((1 - corner.y) / 2) * sizeH;
+      corner.set(SIGN.x + SIGN.w / 2, SIGN.y - SIGN.h / 2, SIGN.z).project(camera);
+      signRect.x = x0;
+      signRect.y = y0;
+      signRect.w = ((corner.x + 1) / 2) * sizeW - x0;
+      signRect.h = ((1 - corner.y) / 2) * sizeH - y0;
+      wasReady = readyNow;
+      opts.onSign?.(signRect, cur, readyNow);
       if (!ready) {
         ready = true;
         opts.onReady?.();

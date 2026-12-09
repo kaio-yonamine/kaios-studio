@@ -40,7 +40,7 @@ npx gltf-transform optimize out/sm.glb exterior-sm.glb --compress meshopt --text
 外観も部屋の中も、光を焼き込んだ glTF をサイトの 3D でその場に描きます（外 `public/atelier/exterior*.glb`、
 中 `public/atelier/interior*.glb`。どちらも PC 用とスマホ用 `-sm`）。外から扉をくぐって部屋まで、同じ 3D の中を歩きます。
 外観は `exterior_web.py` が写真風の外観から作ります。建物・扉・鉢植えと花は形のまま焼き込み、地面は真上から描いた画像、
-遠くの空と森は最初の場所から見た背景の1枚、建物の近くの木は正面から描いた立て板にします（木や草をそのまま入れると重いため）。
+遠くの空と森は家の手前からぐるりと撮った背景（円筒と地面に貼る）、建物の近くの木は正面から描いた立て板にします（木や草をそのまま入れると重いため）。
 質感・空・家具などは [Poly Haven](https://polyhaven.com/)（CC0）の素材で、`~/開発/atelier-assets/ph` に置きます
 （`hdri/`・`tex/<名前>/`・`models/<名前>/`。場所は環境変数 `ASSETS` で変えられます）。
 
@@ -49,8 +49,8 @@ Mac では Metal（GPU）で描きます。
 
 ```sh
 cp scripts/atelier-blender/*.py /tmp/blend/ && cd /tmp/blend
-$B -b --python model.py                # 形 → exterior.blend（上の手順と同じ）
-$B -b --python photo.py                # 外観を写真風に → photo.blend
+$B -b --python cottage.py              # 外観（杉板の小屋・塔・看板・植え込み・柵・木）→ photo.blend
+# （確認用の静止画: CAMS=q34,front,sign $B -b --python cot_prev.py は /tmp/blend に置いた試し用）
 $B -b --python interior.py             # 室内 → atelier.blend
 # 外観（地面・背景・木の板を描き → 建物と草花を焼き込み → 書き出す。約 30 分。QUICK=1 で試し）
 STEP=renders $B -b --python exterior_web.py
@@ -71,6 +71,8 @@ npx gltf-transform optimize out/interior.glb ../../public/atelier/interior.glb -
   --simplify false --join false --instance false --flatten false
 ```
 
+- 看板の文字は焼き込まず、`scripts/sign/strokes.py` が Kaushan Script から作る `src/scripts/atelier/sign-text.ts`
+  （字の形と筆の書き順）をサイトで描きます。オープニングでは同じ形を白い画面に一画ずつ書き、カメラが引くと看板の文字に重なります。
 - 室内の配置は `src/scripts/atelier/scene.ts` と同じ座標で書いています。壁の作品の紙・イーゼルの肖像・筆立てのガラスは
   焼き込まず、サイト側で描きます（作品が増えると紙も増えるため）。
 - 焼き込みは写真と同じ見え方（AgX、露出 +0.4）で画像にするので、サイト側は画像を貼るだけです。

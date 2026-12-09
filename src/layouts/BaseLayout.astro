@@ -4,7 +4,7 @@ import '../styles/global.css';
 interface Props {
   title?: string;
   description?: string;
-  /** オープニング演出のないページ。最初から塗り終わった白い画面として表示する */
+  /** 最初から白い画面として表示する（ヘッダーもすぐに出す） */
   painted?: boolean;
 }
 
@@ -26,13 +26,6 @@ const {
     <title>{title}</title>
     <script is:inline>
       document.documentElement.classList.add('js');
-      // このタブで一度オープニングを塗り切っていたら、リロードしても演出を繰り返さず、
-      // 最初から塗り終わった白い画面として表示する（描画前に決めて、ちらつきを出さない）
-      try {
-        if (sessionStorage.getItem('kaios:painted') === '1') {
-          document.documentElement.classList.add('is-paint-settled', 'is-painted', 'is-painting');
-        }
-      } catch (e) {}
     </script>
   </head>
   <body>

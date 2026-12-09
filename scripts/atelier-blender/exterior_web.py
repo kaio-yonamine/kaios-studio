@@ -1,6 +1,6 @@
 # 写真風の外観を、サイトでその場で描ける形にする（atelier.blend → out/exterior.glb）
-# 建物は光と質感を画像に焼き込み、地面は真上から撮った写真を貼り、遠くの空と森は 1 枚の背景、
-# 近くの木は立てた板（ビルボード）、鉢植えと花は形のまま焼き込む。
+# 建物は光と質感を画像に焼き込み、地面は真上から撮った写真を貼り、遠くの空と森はぐるりと撮った 1 枚の背景、
+# 近くの木は立てた板（ビルボード）、植え込み・花・柵・看板は形のまま焼き込む。
 #   STEP=renders  地面・背景・木の板の画像を描く
 #   STEP=bake     建物と鉢植え・花を焼き込む（→ web/ext_baked.blend）
 #   STEP=export   glTF に書き出す（OUT・TEXSCALE）
@@ -15,14 +15,17 @@ W = '/tmp/blend/web'
 os.makedirs(W, exist_ok=True)
 Q = 4 if QUICK else 1
 
-# サイトの道順の最初の場所（横長の画面の outside）。背景はここから見た景色
-P = Vector((0.05, -12.6, 2.0))  # three の (0.05, 2.0, 12.6)
+# サイトの道順の、外から家を眺める場所（左手前）。近くの木の板はここへ向ける
+P = Vector((-6.4, -9.6, 1.3))  # three の (-6.4, 1.3, 9.6)
 HOUSE = Vector((0.05, -0.3))
 NEAR = 14.0  # 建物からこの距離より近い木は板にし、遠い木は背景に入れる
-GROUND = (-8.0, 8.0, -8.0, 8.0)  # 地面（草）の範囲 x0, x1, y0, y1（Blender）
-BACK_D = 30.0  # 背景の板までの距離
-BACK_HFOV = 100.0
-BACK_RES = (3200 // Q, 2400 // Q)
+GROUND = (-12.0, 12.0, -12.0, 10.0)  # 地面（草）の範囲 x0, x1, y0, y1（Blender）
+# 背景: C からぐるりと撮った景色（正距円筒）。サイトでは、空と森は半径 BACK_R の円筒、地面は地面の高さの面に貼る
+C = Vector((-2.5, -8.0, 1.6))
+BACK_R = 40.0
+LAT = (-24.0, 66.0)  # 撮る上下の範囲（度）
+BACK_RES = (8192 // Q, int(8192 * (LAT[1] - LAT[0]) / 360) // Q)
+GLEVEL = -0.42  # 地面の高さ（cottage.py の G）
 
 
 def open_scene(path):
@@ -49,7 +52,7 @@ def classify(scene):
     trees = [o for o in insts if 'tree' in o.instance_collection.name]
     near = [o for o in trees if (Vector((o.location.x, o.location.y)) - HOUSE).length < NEAR]
     plants = [o for o in insts if o.users_collection[0].name == 'Front']
-    building = [o for c in ('Front', 'Rest', 'Door') for o in bpy.data.collections[c].objects if o.type == 'MESH']
+    building = [o for c in ('Front', 'Rest', 'Door', 'Sign', 'Yard', 'Plants') for o in bpy.data.collections[c].objects if o.type == 'MESH']
     ground = [o for o in bpy.data.collections['Ground'].objects]
     return insts, trees, near, plants, building, ground
 
@@ -122,7 +125,13 @@ if STEP == 'renders':
     cam_vis(insts, True)
     cam_vis(building + near + plants, False)
     cam_vis(ground, True)
-    camera(scene, 'cam_back', P, look=P + Vector((0, 1, 0)), hfov=BACK_HFOV)
+    cb = camera(scene, 'cam_back', C, rot=(math.pi / 2, 0, 0))
+    cb.data.type = 'PANO'
+    cb.data.panorama_type = 'EQUIRECTANGULAR'
+    cb.data.latitude_min = math.radians(LAT[0])
+    cb.data.latitude_max = math.radians(LAT[1])
+    cb.data.longitude_min = -math.pi
+    cb.data.longitude_max = math.pi
     render(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 64)
 
     # ---- 近くの木: 形違いごとに、正面から撮った板の画像 ----
@@ -167,7 +176,8 @@ elif STEP == 'bake':
     for o in trees:
         if o not in near:
             o.hide_render = True
-    bpy.data.objects['grass_scatter'].hide_render = True
+    if 'grass_scatter' in bpy.data.objects:
+        bpy.data.objects['grass_scatter'].hide_render = True
 
     def select_only(objs, active=None):
         for o in bpy.context.view_layer.objects:
@@ -187,6 +197,14 @@ elif STEP == 'bake':
     bpy.ops.object.make_single_user(object=True, obdata=True, material=False)
     bpy.ops.object.convert(target='MESH')
     real_names = {o.name for o in bpy.context.selected_objects if o.type == 'MESH'}
+    # Poly Haven の植え込みは細かすぎるので、面の数を減らす（焼き込むので見た目はほぼ変わらない）
+    for n in real_names:
+        o = bpy.data.objects[n]
+        select_only([o])
+        dec = o.modifiers.new('dec', 'DECIMATE')
+        dec.ratio = 0.25
+        bpy.ops.object.modifier_apply(modifier='dec')
+    real_names |= {o.name for o in bpy.data.collections['Plants'].objects if o.type == 'MESH'}
     bpy.context.view_layer.update()
 
     def members(col):
@@ -207,19 +225,17 @@ elif STEP == 'bake':
         'Front': join(members('Front'), 'Front'),
         'Rest': join(members('Rest'), 'Rest'),
         'Door': 'Door',
+        'Sign': join(members('Sign'), 'Sign'),
+        'Yard': join(members('Yard'), 'Yard'),
     }
     print('GROUPS', groups, flush=True)
     groups = {g: bpy.data.objects[n] for g, n in groups.items()}
     # 鉢植えと花は細かすぎるので、面の数を減らす（焼き込むので見た目はほぼ変わらない）
     pl = groups['Plants']
-    select_only([pl])
-    dec = pl.modifiers.new('dec', 'DECIMATE')
-    dec.ratio = 0.25
-    bpy.ops.object.modifier_apply(modifier='dec')
     for a in list(pl.data.color_attributes):
         pl.data.color_attributes.remove(a)
-    SIZES = {'Front': 4096, 'Rest': 2048, 'Door': 1024, 'Plants': 2048}
-    SAMPLES = {'Front': 96, 'Rest': 96, 'Door': 128, 'Plants': 64}
+    SIZES = {'Front': 4096, 'Rest': 4096, 'Door': 1024, 'Plants': 2048, 'Sign': 1024, 'Yard': 2048}
+    SAMPLES = {'Front': 96, 'Rest': 96, 'Door': 128, 'Plants': 64, 'Sign': 128, 'Yard': 64}
     if QUICK:
         SIZES = {k: v // 4 for k, v in SIZES.items()}
         SAMPLES = {k: 16 for k in SAMPLES}
@@ -330,7 +346,7 @@ elif STEP == 'export':
             nt.links.new(t.outputs['Alpha'], p.inputs['Alpha'])
         return m
 
-    for g in ('Front', 'Rest', 'Door', 'Plants'):
+    for g in ('Front', 'Rest', 'Door', 'Plants', 'Sign', 'Yard'):
         o = bpy.data.objects[g]
         img = load(f'{W}/ext_Plants_rgba.png' if g == 'Plants' else f'{W}/ext_{g}.png')
         for uv in [u for u in o.data.uv_layers if u.name != 'bake']:
@@ -361,14 +377,40 @@ elif STEP == 'export':
     UV4 = ((0, 0), (1, 0), (1, 1), (0, 1))
     # 地面
     x0, x1, y0, y1 = GROUND
-    quad('Ground', ((x0, y0, 0.002), (x1, y0, 0.002), (x1, y1, 0.002), (x0, y1, 0.002)), UV4,
+    gz = GLEVEL + 0.002
+    quad('Ground', ((x0, y0, gz), (x1, y0, gz), (x1, y1, gz), (x0, y1, gz)), UV4,
          mat('web_Ground', load(f'{W}/ground_a.png'), alpha=True))
-    # 背景（最初の場所から奥へ BACK_D の板。描いたときの画角と同じ大きさ）
-    bw = 2 * BACK_D * math.tan(math.radians(BACK_HFOV / 2))
-    bh = bw * BACK_RES[1] / BACK_RES[0]
-    by = P.y + BACK_D
-    quad('Backdrop', ((P.x - bw / 2, by, P.z - bh / 2), (P.x + bw / 2, by, P.z - bh / 2), (P.x + bw / 2, by, P.z + bh / 2), (P.x - bw / 2, by, P.z + bh / 2)), UV4,
-         mat('web_Backdrop', load(f'{W}/backdrop.png')))
+    # 背景: 正距円筒の画像の格子を、空と森は円筒（半径 BACK_R）、地面は地面の高さへ置く（C から見ると撮ったとおりに見える）
+    NU, NV = 128, 48
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new('UVMap')
+    grid = []
+    for j in range(NV + 1):
+        lat = math.radians(LAT[0] + (LAT[1] - LAT[0]) * j / NV)
+        row = []
+        for i in range(NU + 1):
+            # Blender のパノラマ: 経度 0 がカメラの正面（ここでは +y）、経度が増えると右（+x）へ回る
+            lon = -math.pi + 2 * math.pi * i / NU
+            d = Vector((math.sin(lon) * math.cos(lat), math.cos(lon) * math.cos(lat), math.sin(lat)))
+            hz = math.hypot(d.x, d.y)
+            t = BACK_R / hz
+            if d.z < 0:
+                t = min(t, (C.z - (GLEVEL - 0.01)) / -d.z)
+            row.append((bm.verts.new(C + d * t), (i / NU, j / NV)))
+        grid.append(row)
+    for j in range(NV):
+        for i in range(NU):
+            q = [grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]]
+            f = bm.faces.new([v for v, _ in q])
+            for lp, (_, uv) in zip(f.loops, q):
+                lp[uvl].uv = uv
+    me = bpy.data.meshes.new('Backdrop')
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(mat('web_Backdrop', load(f'{W}/backdrop.png')))
+    bo = bpy.data.objects.new('Backdrop', me)
+    scene.collection.objects.link(bo)
+    keep.append(bo)
     # 近くの木（最初の場所の方を向けて立てる）
     bb = json.load(open(f'{W}/bb.json'))
     tmats = {v: mat(f'web_{v}', load(f'{W}/bb_{v}.png'), alpha=True) for v in bb}

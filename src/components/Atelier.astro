@@ -1,6 +1,7 @@
 ---
-// ホームのアトリエ。オープニングで塗った白い紙が、そのまま机の上の紙になり、
-// スクロールに合わせてカメラが引いて部屋を見せ、壁の作品（Works）→イーゼル（About）→棚の封筒（Contact）とめぐる。
+// ホームのアトリエ。何もない白い画面でスクロールすると「Kaio's studio」が筆で一画ずつ書かれ（オープニング）、
+// さらにスクロールするとカメラが引いて、その文字が小屋の扉の横の看板の文字だったとわかる。
+// そのまま扉をくぐって部屋に入り、壁の作品（Works）→イーゼル（About）→棚の封筒（Contact）とめぐる。
 //
 // 3D は飾りで、文字とリンクはすべてこの HTML にある（読み上げ・検索・WebGL が使えない環境でも読める）。
 // WebGL で表示できるときだけ html.is-atelier を付け、文字を画面に重ねて、カメラの位置に合わせて出し入れする。
@@ -8,8 +9,13 @@
 import { works } from '../data/works';
 import { about } from '../data/about';
 
-// カメラが止まる場所の数（src/scripts/atelier/index.ts の stopsFor と揃える）
-const STOPS = 5;
+import { SIGN_TEXT } from '../scripts/atelier/sign-text';
+
+// カメラが止まる場所の数（src/scripts/atelier/index.ts の keysFor と揃える）:
+// 看板(0)・小屋の全体(1)・部屋(2)・Works(3)・About(4)・Contact(5)
+const STOPS = 6;
+// 筆で文字を書くためのスクロール区間（画面の高さの何倍か）
+const WRITE = 1.6;
 // 文字の枠に載せるのは新しい順に3件まで（すべての作品は壁に並び、一覧は Works ページで見られる）
 const recent = [...works].reverse().slice(0, 3);
 ---
@@ -17,12 +23,41 @@ const recent = [...works].reverse().slice(0, 3);
 <div class="atelier" data-atelier>
   <canvas class="atelier__canvas" aria-hidden="true"></canvas>
 
-  <div class="atelier__track" data-atelier-track style={`--stops: ${STOPS}`}>
+  <!-- オープニング: 白い画面と、筆で書く文字。文字は 3D の看板の文字の位置にぴったり重ねる -->
+  <div class="atelier__write" data-write aria-hidden="true">
+    <div class="atelier__white" data-white></div>
+    <svg class="atelier__ink" data-ink viewBox={`0 0 ${SIGN_TEXT.w} ${SIGN_TEXT.h}`} preserveAspectRatio="none">
+      <defs>
+        {
+          SIGN_TEXT.glyphs.map((g, i) => (
+            <mask id={`atelier-ink-${i}`} maskUnits="userSpaceOnUse" x="0" y="0" width={SIGN_TEXT.w} height={SIGN_TEXT.h}>
+              {g.strokes.map((st) => (
+                <path
+                  d={st.d}
+                  fill="none"
+                  stroke="#fff"
+                  stroke-width={st.w}
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-dasharray={`${st.len} ${st.len + 10}`}
+                  stroke-dashoffset={st.len}
+                  data-len={st.len}
+                />
+              ))}
+            </mask>
+          ))
+        }
+      </defs>
+      {SIGN_TEXT.glyphs.map((g, i) => <path d={g.d} fill="#2a211b" mask={`url(#atelier-ink-${i})`} />)}
+    </svg>
+  </div>
+
+  <div class="atelier__track" data-atelier-track style={`--stops: ${STOPS}; --write: ${WRITE}`}>
     <!-- ヘッダーの /#about などで、その場所までスクロールして移るための目印 -->
-    <span class="atelier__anchor" id="atelier" style="--i: 1"></span>
-    <span class="atelier__anchor" id="works" style="--i: 2"></span>
-    <span class="atelier__anchor" id="about" style="--i: 3"></span>
-    <span class="atelier__anchor" id="atelier-contact" style="--i: 4"></span>
+    <span class="atelier__anchor" id="atelier" style="--i: 2"></span>
+    <span class="atelier__anchor" id="works" style="--i: 3"></span>
+    <span class="atelier__anchor" id="about" style="--i: 4"></span>
+    <span class="atelier__anchor" id="atelier-contact" style="--i: 5"></span>
   </div>
 
   <div class="atelier__panels">
@@ -34,13 +69,13 @@ const recent = [...works].reverse().slice(0, 3);
       </span>
     </div>
 
-    <section class="atelier__panel" data-panel="1" aria-labelledby="atelier-title">
+    <section class="atelier__panel" data-panel="2" aria-labelledby="atelier-title">
       <h2 id="atelier-title" class="atelier__title">Atelier</h2>
       <span class="atelier__rule" aria-hidden="true"></span>
       <p class="atelier__text">{about.lead}</p>
     </section>
 
-    <section class="atelier__panel" data-panel="2" aria-labelledby="atelier-works-title">
+    <section class="atelier__panel" data-panel="3" aria-labelledby="atelier-works-title">
       <h2 id="atelier-works-title" class="atelier__title">Works</h2>
       <span class="atelier__rule" aria-hidden="true"></span>
       <ul class="atelier__works">
@@ -61,13 +96,13 @@ const recent = [...works].reverse().slice(0, 3);
       <a class="atelier__link" href="/works/">All works ({works.length})<span aria-hidden="true"> →</span></a>
     </section>
 
-    <section class="atelier__panel" data-panel="3" aria-labelledby="atelier-about-title">
+    <section class="atelier__panel" data-panel="4" aria-labelledby="atelier-about-title">
       <h2 id="atelier-about-title" class="atelier__title">About</h2>
       <span class="atelier__rule" aria-hidden="true"></span>
       {about.body.map((p) => <p class="atelier__text">{p}</p>)}
     </section>
 
-    <section class="atelier__panel atelier__panel--right" data-panel="4" aria-labelledby="atelier-contact-title">
+    <section class="atelier__panel atelier__panel--right" data-panel="5" aria-labelledby="atelier-contact-title">
       <h2 id="atelier-contact-title" class="atelier__title">Contact</h2>
       <span class="atelier__rule" aria-hidden="true"></span>
       <p class="atelier__text">お仕事のご依頼やご相談は、こちらからお送りください。</p>
@@ -84,42 +119,99 @@ const recent = [...works].reverse().slice(0, 3);
   const canvas = wrap?.querySelector<HTMLCanvasElement>('.atelier__canvas');
   const track = wrap?.querySelector<HTMLElement>('[data-atelier-track]');
   const panels = [...(wrap?.querySelectorAll<HTMLElement>('[data-panel]') ?? [])];
+  const white = wrap?.querySelector<HTMLElement>('[data-white]');
+  const ink = wrap?.querySelector<SVGSVGElement>('[data-ink]');
+  const strokes = [...(ink?.querySelectorAll<SVGPathElement>('mask path') ?? [])].map((el) => ({ el, len: Number(el.dataset.len) }));
+  const inkTotal = strokes.reduce((a, s) => a + s.len, 0);
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const WRITE = Number(track?.style.getPropertyValue('--write')) || 1.6;
 
+  // 画面の高さは、ブラウザの下のバーが出ているときの高さ（svh と同じ）で数える。
+  // window.innerHeight はバーの出入りで変わり、そのたびにカメラの位置が少し跳ぶため
+  const viewH = () => document.documentElement.clientHeight || window.innerHeight;
+  const trackTop = () => (track ? track.getBoundingClientRect().top + window.scrollY : 0);
+  /** 筆で書く区間の進み具合（0→1） */
+  const writeProgress = () => {
+    if (!track) return 1;
+    return Math.min(1, Math.max(0, (window.scrollY - trackTop()) / (WRITE * viewH())));
+  };
+  /** 書き終えたあと、カメラの道順の進み具合（0→1） */
   const progress = () => {
     if (!track) return 0;
-    const top = track.getBoundingClientRect().top + window.scrollY;
-    // 画面の高さは、ブラウザの下のバーが出ているときの高さ（svh と同じ）で数える。
-    // window.innerHeight はバーの出入りで変わり、そのたびにカメラの位置が少し跳ぶため
-    const vh = document.documentElement.clientHeight || window.innerHeight;
-    return (window.scrollY - top) / Math.max(1, track.offsetHeight - vh);
+    const vh = viewH();
+    const w = WRITE * vh;
+    return (window.scrollY - trackTop() - w) / Math.max(1, track.offsetHeight - vh - w);
+  };
+
+  // 筆で書く: 線の長さの合計のうち w の割合まで、書き順どおりに線を伸ばす
+  let inkShown = -1;
+  const drawInk = (w: number) => {
+    const v = Math.round(w * 1000) / 1000;
+    if (v === inkShown) return;
+    inkShown = v;
+    let rest = v * inkTotal;
+    for (const s of strokes) {
+      const shown = Math.max(0, Math.min(s.len, rest));
+      rest -= s.len;
+      s.el.style.strokeDashoffset = String(s.len - shown);
+    }
+  };
+  // 書いている間はカメラが動かず 3D も描き直さないので、スクロールのたびに筆を進める
+  window.addEventListener('scroll', () => drawInk(reduceMotion ? 1 : writeProgress()), { passive: true });
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+  let lastRect = '';
+  const placeInk = (r: { x: number; y: number; w: number; h: number }, param: number, ready: boolean) => {
+    if (!white || !ink) return;
+    const write = reduceMotion ? 1 : writeProgress();
+    drawInk(write);
+    // 引きはじめ（param 0→0.2）で白い画面が消えて看板が現れ、そのあと筆の文字は 3D の看板の文字と入れ替わる
+    const whiteA = ready ? 1 - smooth(clamp01((param - 0.02) / 0.18)) : 1;
+    const inkA = 1 - smooth(clamp01((param - 0.16) / 0.14));
+    white.style.opacity = whiteA.toFixed(3);
+    ink.style.opacity = inkA.toFixed(3);
+    white.style.visibility = whiteA > 0 ? 'visible' : 'hidden';
+    ink.style.visibility = inkA > 0 ? 'visible' : 'hidden';
+    const key = `${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}`;
+    if (key !== lastRect) {
+      lastRect = key;
+      ink.style.transform = `translate(${r.x}px, ${r.y}px)`;
+      ink.style.width = `${r.w}px`;
+      ink.style.height = `${r.h}px`;
+    }
+    // 筆で書いている間（白い画面の間）はヘッダーを隠す
+    root.classList.toggle('is-atelier-writing', whiteA > 0.5);
   };
 
   // 前のコマと同じ値なら DOM を触らない
   const shown: number[] = [];
   const showPanels = (near: number[]) => {
-    panels.forEach((p, i) => {
-      const v = Math.round((near[i] ?? 0) * 100) / 100;
-      if (shown[i] === v) return;
-      shown[i] = v;
+    // スクロールの案内（看板の前）は、書きはじめたら消す
+    const hint = 1 - clamp01(writeProgress() * 6);
+    panels.forEach((p, idx) => {
+      const i = Number(p.dataset.panel);
+      const v = Math.round((near[i] ?? 0) * (i === 0 ? hint : 1) * 100) / 100;
+      if (shown[idx] === v) return;
+      shown[idx] = v;
       p.style.opacity = String(v);
-      p.style.transform = reduceMotion ? '' : `translate3d(0, ${((1 - v) * 18).toFixed(1)}px, 0)`;
+      p.style.transform = reduceMotion || i === 0 ? '' : `translate3d(0, ${((1 - v) * 18).toFixed(1)}px, 0)`;
       p.style.visibility = v > 0 ? 'visible' : 'hidden';
       p.classList.toggle('is-active', v > 0.6);
     });
   };
 
+  // オープニングの前（ページの先頭）は、ヘッダーを出さずに待つ
+  if (window.scrollY < 10 && !location.hash) root.classList.add('is-atelier-writing');
+
   // 3D を出せないと決まったときだけ、文字を普通のページとして並べる
   const showPlain = () => {
-    root.classList.remove('is-atelier', 'is-atelier-ready');
+    root.classList.remove('is-atelier', 'is-atelier-ready', 'is-atelier-writing');
     root.classList.add('is-atelier-plain');
     panels.forEach((p) => p.removeAttribute('style'));
   };
 
-  // 3D の部品はオープニングの間に先に読み込んでおき、塗り終えた瞬間に待たせない
-  // （読み込むだけで、WebGL はまだ作らない）
+  // 3D の部品と外観・室内のデータは、すぐに読み込みはじめる（筆で書いている間に読み終える）
   const modReady = import('../scripts/atelier');
-  // 外観の 3D データも、オープニングの間に読み込んでおく
   modReady.then((m) => m.preloadAtelier()).catch(() => undefined);
 
   async function start() {
@@ -148,6 +240,7 @@ const recent = [...works].reverse().slice(0, 3);
         onReady: () => root.classList.add('is-atelier-ready'),
         onIntroDone: () => root.classList.add('is-atelier-drawn'),
         onStop: (_i, near) => showPanels(near),
+        onSign: placeInk,
       });
     } catch (err) {
       console.warn('[atelier] WebGL failed, showing plain content', err);
@@ -158,9 +251,7 @@ const recent = [...works].reverse().slice(0, 3);
     if (id && id !== 'contact') document.getElementById(id)?.scrollIntoView();
   }
 
-  // オープニングの絵の具（WebGL）が外れてから始める（WebGL はページで1つ）
-  if (root.classList.contains('is-painted')) start();
-  else root.addEventListener('paint-intro:done', () => requestAnimationFrame(() => requestAnimationFrame(start)), { once: true });
+  start();
 </script>
 
 <style>
@@ -172,11 +263,6 @@ const recent = [...works].reverse().slice(0, 3);
     color: #111;
   }
 
-  /* 塗り終わるまでは置かない（勢いよくスクロールしても塗り切る前に流れていかない） */
-  :global(html.js:not(.is-painted)) .atelier {
-    display: none;
-  }
-
   /* WebGL キャンバスに完全に不透明な要素を重ねると、キャンバスの下端がその高さぶん欠ける環境がある
      （ヘッドレス Chrome で確認）。見た目が変わらない程度にヘッダーの背景をわずかに透かして避ける */
   :global(html.is-atelier) :global(.site-header__inner) {
@@ -186,6 +272,7 @@ const recent = [...works].reverse().slice(0, 3);
   /* ---- WebGL が使えない・スクリプトが無いとき: 普通のページとして縦に並べる ---- */
   .atelier__canvas,
   .atelier__track,
+  .atelier__write,
   .atelier__panel--hint {
     display: none;
   }
@@ -231,18 +318,42 @@ const recent = [...works].reverse().slice(0, 3);
   :global(html.is-atelier-ready) .atelier__canvas {
     opacity: 1;
   }
-  /* スクロールしてカメラを動かすための区間。止まる場所ごとに 125svh */
+  /* スクロールの区間。はじめに筆で書く区間（--write 画面ぶん）、そのあとカメラが止まる場所ごとに 125svh */
   :global(html.is-atelier) .atelier__track {
     position: relative;
     display: block;
-    height: calc(100vh + (var(--stops) - 1) * 125vh);
-    height: calc(100svh + (var(--stops) - 1) * 125svh);
+    height: calc(100vh + var(--write) * 100vh + (var(--stops) - 1) * 125vh);
+    height: calc(100svh + var(--write) * 100svh + (var(--stops) - 1) * 125svh);
   }
   .atelier__anchor {
     position: absolute;
     left: 0;
-    top: calc(var(--i) * 125vh);
-    top: calc(var(--i) * 125svh);
+    top: calc(var(--write) * 100vh + var(--i) * 125vh);
+    top: calc(var(--write) * 100svh + var(--i) * 125svh);
+  }
+
+  /* オープニングの白い画面と筆の文字（キャンバスの上、文字の枠の下） */
+  :global(html.is-atelier) .atelier__write {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    display: block;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .atelier__white {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+  }
+  .atelier__ink {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    overflow: visible;
+    transform-origin: 0 0;
   }
   :global(html.is-atelier) .atelier__panels {
     display: contents;
@@ -292,12 +403,12 @@ const recent = [...works].reverse().slice(0, 3);
     box-shadow: none;
     translate: -50% 0;
   }
-  /* 外観が描き終わってから、スクロールの案内を出す */
+  /* 3D が描けてから、スクロールの案内を出す */
   .atelier__panel--hint > * {
     opacity: 0;
     transition: opacity 0.8s ease;
   }
-  :global(html.is-atelier-drawn) .atelier__panel--hint > * {
+  :global(html.is-atelier-ready) .atelier__panel--hint > * {
     opacity: 1;
   }
   .atelier__hint-label {

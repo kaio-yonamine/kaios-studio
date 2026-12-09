@@ -42,8 +42,6 @@ export interface AtelierScene {
   pinned: Object3D[];
   /** 外観と室内の読み込みが済んだら解決する */
   ready: Promise<void>;
-  /** 外観の描かれ具合（線 0→1、色 0→1） */
-  setIntro: (draw: number, fill: number) => void;
   /** 扉の開き具合（0→1） */
   setDoor: (open: number) => void;
   /** 外観を見せるか。部屋に入ったら隠し、窓の外は写真の板で見せる */
@@ -110,7 +108,7 @@ export function buildAtelier(opts: {
     return o;
   };
   const interior = new Group();
-  interior.visible = false;
+  // 部屋は外観の箱の中にあり、外からは扉と左の窓ごしに見える
   root.add(interior);
 
   // ---- 部屋（焼き込んだ glTF） ----
@@ -236,11 +234,6 @@ export function buildAtelier(opts: {
     root,
     pinned,
     ready: Promise.all([exterior.ready, interiorReady]).then(() => undefined),
-    setIntro(draw: number, fill: number) {
-      exterior.setIntro(draw, fill);
-      // 外観の色が入りきるまでは、透けて中が見えないよう部屋を隠す
-      interior.visible = fill >= 1;
-    },
     setDoor: exterior.setDoor,
     setOutside(visible: boolean) {
       exterior.group.visible = visible;

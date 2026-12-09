@@ -292,7 +292,9 @@ box(0.01, H, RD, M['wall'], pos=(x1 - E, H / 2, RCZ), bevel=0, name='wall_right_
 left = box(0.01, H, RD, M['sageWall'], pos=(x0 + E, H / 2, RCZ), bevel=0, name='wall_left_in')
 
 # 窓（左の壁）。scene.ts の窓と同じ位置に、外の壁ごと穴をあける
-WZ, WY, WWd, WHt = -0.6, 1.65, 1.0, 1.2
+# 外観（cottage.py）の窓と同じ: 上に欄間、下に縦長の窓 3 枚
+WZ, WY, WWd, WHt = -0.6, 1.62, 1.2, 1.55
+TRANS = 0.36  # 欄間の高さ
 wy0, wy1 = -(WZ + WWd / 2), -(WZ - WWd / 2)
 cut(left, x0 - 0.5, x0 + 0.5, wy0, wy1, WY - WHt / 2, WY + WHt / 2)
 cut(bpy.data.objects['wall_left'], x0 - 0.5, x0 + 0.5, wy0, wy1, WY - WHt / 2, WY + WHt / 2)
@@ -307,8 +309,19 @@ for (dx, dy, dz, w, h, d) in (
     box(w, h, d, M['white'], win, (dx, dy, dz), bevel=0.004)
 box(0.2, 0.03, WWd + 0.2, M['white'], win, (0.07, -WHt / 2 - 0.045, 0), bevel=0.004, name='sill')  # 窓台
 gx = -T * 0.55
-for (dy, dz, w, h, d) in ((0, 0, 0.05, WHt, 0.035), (0.15, 0, 0.05, 0.035, WWd)):
-    box(w, h, d, M['white'], win, (gx, dy, dz), bevel=0.003)
+mid_y = WHt / 2 - TRANS - 0.025  # 欄間と下の窓の間の横木
+low_h = WHt - TRANS - 0.05
+box(0.05, 0.05, WWd, M['white'], win, (gx, mid_y, 0), bevel=0.003)
+for dz in (-WWd / 6, WWd / 6):
+    box(0.05, low_h, 0.035, M['white'], win, (gx, -WHt / 2 + low_h / 2, dz), bevel=0.003)
+# 細い桟: 欄間は 6 枚、下の 3 枚の窓はそれぞれ 2×3 枚
+for k in range(1, 6):
+    box(0.03, TRANS, 0.02, M['white'], win, (gx, WHt / 2 - TRANS / 2, -WWd / 2 + WWd * k / 6), bevel=0.002)
+for i in range(3):
+    zc_ = -WWd / 2 + WWd * (i + 0.5) / 3
+    box(0.03, low_h, 0.02, M['white'], win, (gx, -WHt / 2 + low_h / 2, zc_), bevel=0.002)
+    for j in (1, 2):
+        box(0.03, 0.02, WWd / 3, M['white'], win, (gx, -WHt / 2 + low_h * j / 3, zc_), bevel=0.002)
 for (dy, h) in ((-WHt / 2 + 0.03, 0.06), (WHt / 2 - 0.03, 0.06)):
     box(0.05, h, WWd, M['white'], win, (gx, dy, 0), bevel=0.003)
 for dz in (-WWd / 2 + 0.03, WWd / 2 - 0.03):
