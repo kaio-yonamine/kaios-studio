@@ -226,15 +226,19 @@ export function buildExterior(opts: { src: string }): Exterior {
         occluders.push({ mesh: occ, start: firstStart.get(m) ?? 0 });
       }
 
-      // 背景（空と遠くの森）と地面は、奥行きを書かずに最初に描く。地面は室内の床と同じ高さにあり、
-      // 建物の下は影で黒く焼けているので、床や建物が必ず上に重なるようにする。地面の縁は透けて背景になじむ
+      // 背景（空と遠くの森）と地面は、奥行きを書かない。地面の縁は透けて背景になじむ
       root.traverse((o) => {
         if (!(o as Mesh).isMesh || !isGround(o)) return;
         const back = named(o, /^Backdrop/);
         o.renderOrder = back ? -3 : -2;
         const mat = (o as Mesh).material as MeshBasicMaterial;
         mat.depthWrite = false;
-        if (!back) alwaysBlend.add(mat);
+        if (!back) {
+          alwaysBlend.add(mat);
+          // 縁を透かすため地面は透ける面として最後に描かれる。室内の床（高さ 0）より上にあると、
+          // 床の上に建物の下の暗い影が重なって黒く見えるので、床の厚みより下へ少し下げる
+          o.position.y -= 0.03;
+        }
       });
       door = root.getObjectByName('Door') ?? null;
       group.add(root);

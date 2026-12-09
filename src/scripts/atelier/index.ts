@@ -323,8 +323,9 @@ export function startAtelier(opts: AtelierOptions) {
       lookCurve.getPoint(u, look);
       // 扉へ近づいていく途中から扉が内側へ開きはじめ、くぐる手前で開ききる
       atelier.setDoor(smooth(clamp01((kp - doorKey + 0.45) / 0.95)));
-      // 部屋に入ったら外観は隠す（窓の外は写真の板が見せる）
-      atelier.setOutside(kp < doorKey + 1.5);
+      // 部屋の全体が見える場所（room）まで来たら外観は隠す（窓の外は写真の板が見せる）。
+      // それより手前では、足もとに扉の敷居や外の床が見えるので残しておく
+      atelier.setOutside(kp < doorKey + 2.9);
       camera.position.copy(pos);
       camera.lookAt(look);
       const swayAmt = opts.reduceMotion ? 0 : 0.06;

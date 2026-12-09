@@ -256,8 +256,8 @@ elif STEP == 'bake':
 
     for g, o in groups.items():
         t = time.time()
-        # 扉の内側は部屋の明かりで照らす（扉をくぐるときに内側が見える）
-        bpy.data.collections['Interior'].hide_render = g != 'Door'
+        # 扉の内側や敷居は部屋の明かりで照らす（扉をくぐるときに見える）
+        bpy.data.collections['Interior'].hide_render = g == 'Plants'
         img = bpy.data.images.new(f'ext_{g}', SIZES[g], SIZES[g], alpha=False, float_buffer=True)
         target(o, img)
         scene.cycles.samples = SAMPLES[g]
