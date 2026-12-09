@@ -464,8 +464,68 @@ def model(name, pos, rot_y=0.0, height=None, pick=None):
     return holder
 
 
-# デスクライト（机の奥の縁に挟む）
-model('desk_lamp_arm_01', (-0.62, float(os.environ.get('LAMP_Y', '0.62')), -1.88), rot_y=float(os.environ.get('LAMP_ROT', '3.74')), height=None)
+# デスクライト。アームの後ろが壁（z=-2）にめり込まないよう、机の縁から少し手前に置く。
+# もとのモデルは机の縁に挟む金具付きなので、金具を外して、重い丸い台座（スタンド）の上に立てる
+LAMP_DZ = 0.15
+LAMP_UP = -0.01
+LAMP_X = -0.72
+DESK_TOP = 0.76
+model('desk_lamp_arm_01', (LAMP_X, float(os.environ.get('LAMP_Y', '0.62')) + LAMP_UP, -1.88 + LAMP_DZ), rot_y=float(os.environ.get('LAMP_ROT', '3.74')), height=None)
+
+
+def lamp_stand():
+    arm = bpy.data.objects['desk_lamp_arm_01']
+    bpy.context.view_layer.update()
+    mw = arm.matrix_world
+    z0 = min((mw @ v.co).z for v in arm.data.vertices)
+    cut = z0 + 0.20  # 金具（挟む部分とねじ）の上端
+    bm = bmesh.new()
+    bm.from_mesh(arm.data)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if (mw @ v.co).z < cut], context='VERTS')
+    bm.to_mesh(arm.data)
+    bm.free()
+    # 切り口のすぐ上の、アームの付け根の位置
+    foot = [mw @ v.co for v in arm.data.vertices if cut <= (mw @ v.co).z < cut + 0.02]
+    fx = sum(p.x for p in foot) / len(foot)
+    fy = sum(p.y for p in foot) / len(foot)
+    paint = flat('lamp_paint', '#d9583a', rough=0.32, metal=0.0, coat=0.6)
+    steel = flat('lamp_steel', '#8e8e8e', rough=0.28, metal=1.0)
+    rubber = flat('lamp_rubber', '#1b1b1b', rough=0.7)
+    # three の座標（x, 高さ, z）。z は Blender の -y
+    cx, cz = fx, -fy
+    stand = node('lamp_stand', pos=(cx, 0, cz))
+    BASE_H = 0.026
+    cyl(0.085, 0.09, BASE_H, paint, stand, (0, DESK_TOP + BASE_H / 2, 0), seg=64, name='lamp_base')
+    cyl(0.088, 0.088, 0.004, rubber, stand, (0, DESK_TOP + 0.002, 0), seg=64, name='lamp_foot')  # 底のゴム
+    cyl(0.03, 0.036, 0.014, paint, stand, (0, DESK_TOP + BASE_H + 0.007, 0), seg=48, name='lamp_boss')  # 台座の盛り上がり
+    top = DESK_TOP + BASE_H + 0.014
+    cyl(0.011, 0.011, cut + 0.025 - top, steel, stand, (0, (top + cut + 0.025) / 2, 0), seg=32, name='lamp_post')  # 支柱
+    cyl(0.016, 0.016, 0.018, steel, stand, (0, cut + 0.006, 0), seg=32, name='lamp_collar')  # 付け根の金具
+    # スイッチ（台座の手前）
+    box(0.024, 0.008, 0.016, rubber, stand, (0.045, DESK_TOP + BASE_H + 0.004, 0.035), rot=(0, 0.6, 0), bevel=0.002, name='lamp_switch')
+    # 電源コード（台座の後ろから机の奥の縁へ垂れる）
+    cd = bpy.data.curves.new('lamp_cord', 'CURVE')
+    cd.dimensions = '3D'
+    cd.bevel_depth = 0.0028
+    cd.bevel_resolution = 3
+    sp = cd.splines.new('BEZIER')
+    pts = [(0.0, DESK_TOP + 0.006, -0.08), (-0.03, DESK_TOP + 0.004, -0.16), (-0.02, DESK_TOP - 0.03, -1.96 - cz + 0.003), (0.0, DESK_TOP - 0.4, -1.97 - cz)]
+    sp.bezier_points.add(len(pts) - 1)
+    for bp, p in zip(sp.bezier_points, pts):
+        bp.co = tb(p)
+        bp.handle_left_type = bp.handle_right_type = 'AUTO'
+    cd.materials.append(rubber)
+    tmp = bpy.data.objects.new('lamp_cord_curve', cd)
+    IN.objects.link(tmp)
+    bpy.context.view_layer.update()
+    me = bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bpy.data.objects.remove(tmp, do_unlink=True)
+    for poly in me.polygons:
+        poly.use_smooth = True
+    put(bpy.data.objects.new('lamp_cord', me), stand, (0, 0, 0), (0, 0, 0))
+
+
+lamp_stand()
 # 椅子
 model('painted_wooden_chair_02', (-0.15, 0, -0.75), rot_y=0.25 + float(os.environ.get('CHAIR_ROT', '0')), height=0.9)
 # 窓辺の角の観葉植物
@@ -508,7 +568,7 @@ lamp.color = (1.0, 0.82, 0.62)
 lamp.shadow_soft_size = 0.03
 lo_ = bpy.data.objects.new('desk_bulb', lamp)
 IN.objects.link(lo_)
-lo_.location = tb((-0.45, 1.2, -1.55))
+lo_.location = tb((LAMP_X + 0.17, 1.2 + LAMP_UP, -1.55 + LAMP_DZ))
 # 天井からのやわらかい明かり（曇りの日の室内の回り込みを補う）
 fill = bpy.data.lights.new('ceiling_fill', 'AREA')
 fill.shape = 'RECTANGLE'
