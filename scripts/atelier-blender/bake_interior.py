@@ -1,0 +1,159 @@
+# 室内の光と質感を画像に焼き込み、glTF に書き出す（atelier.blend → out/interior.glb）
+# 画像は写真と同じ見え方（AgX・露出）で保存するので、サイト側は画像を貼るだけでよい。
+#   Blender -b --python bake_interior.py
+#   QUICK=1 で試し焼き（画像 1/4・少ないサンプル）
+import bpy, os, sys, time
+
+QUICK = bool(os.environ.get('QUICK'))
+OUT = '/tmp/blend/out'
+os.makedirs(OUT, exist_ok=True)
+EXPOSURE = float(os.environ.get('EXPOSURE', '0.4'))
+
+bpy.ops.wm.open_mainfile(filepath='/tmp/blend/atelier.blend')
+scene = bpy.context.scene
+prefs = bpy.context.preferences.addons['cycles'].preferences
+try:
+    prefs.compute_device_type = 'METAL'
+    prefs.get_devices()
+    for d in prefs.devices:
+        d.use = d.type == 'METAL'
+    scene.cycles.device = 'GPU'
+except TypeError:
+    scene.cycles.device = 'CPU'
+scene.view_settings.exposure = EXPOSURE
+
+# 扉は開けた状態で焼く（中に入るときには開いている）
+door = bpy.data.objects['Door']
+door.rotation_euler.z += 1.75
+
+IN = bpy.data.collections['Interior']
+
+# 外の草と木（大量の複製）は焼き込みを何倍も遅くするだけで、室内の光にはほとんど効かないので外す
+for o in list(scene.objects):
+    if o.instance_type == 'COLLECTION' or any(m.type == 'NODES' for m in getattr(o, 'modifiers', [])):
+        o.hide_render = True
+
+# サイト側で別に描くもの（画像そのもの・ガラス）は焼かない
+SKIP = ('window_glass', 'jar', 'cover', 'sketch', 'portrait')
+# 壁の作品（紙・テープ）と肖像はサイト側で描く（作品が増えると紙も増えるため）。影も落とさないよう隠す
+for o in list(IN.all_objects):
+    root = o
+    while root.parent:
+        root = root.parent
+    if root.name.startswith('works') or o.name.startswith(('portrait', 'window_glass')):
+        o.hide_render = True
+# いちばん上の親の名前で分ける（それ以外は小物）
+GROUPS = {
+    'Shell': {'floor', 'ceiling', 'wall_back_in', 'wall_right_in', 'wall_left_in', 'window', 'skirting'},
+    'Furniture': {'desk', 'paper', 'paper_stack', 'easel', 'rug', 'rug_line', 'shelf'},
+}
+SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048}
+SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128}
+if QUICK:
+    SIZES = {k: v // 4 for k, v in SIZES.items()}
+    SAMPLES = {k: 24 for k in SAMPLES}
+
+
+def top_parent(o):
+    while o.parent:
+        o = o.parent
+    return o
+
+
+def group_of(o):
+    if o.name.startswith(SKIP):
+        return None
+    root = top_parent(o).name.split('.')[0]
+    for g, names in GROUPS.items():
+        if root in names:
+            return g
+    return 'Props'
+
+
+def select_only(objs, active=None):
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = active or (objs[0] if objs else None)
+
+
+# 形を確定させる（面取り・くり抜き・骨組みを形に焼く）。親子関係はそのまま
+meshes = [o for o in IN.all_objects if o.type == 'MESH']
+select_only(meshes)
+bpy.ops.object.make_single_user(object=True, obdata=True, material=False)
+for o in meshes:
+    select_only([o])
+    for m in list(o.modifiers):
+        try:
+            bpy.ops.object.modifier_apply(modifier=m.name)
+        except RuntimeError as e:
+            print('modifier', o.name, m.name, e)
+            o.modifiers.remove(m)
+# 骨組みは要らない
+for o in list(IN.all_objects):
+    if o.type == 'ARMATURE':
+        for c in o.children:
+            mw = c.matrix_world.copy()
+            c.parent = o.parent
+            c.matrix_world = mw
+        bpy.data.objects.remove(o, do_unlink=True)
+
+groups = {}
+for o in [o for o in IN.all_objects if o.type == 'MESH']:
+    g = group_of(o)
+    if g and not o.hide_render:
+        groups.setdefault(g, []).append(o)
+        o['bake_group'] = g  # 書き出しで、どの画像に焼いたかを知るため
+for g, objs in groups.items():
+    print('GROUP', g, len(objs), flush=True)
+
+# 焼き込み用の UV（グループごとに 1 枚の画像へ詰める）
+for g, objs in groups.items():
+    for o in objs:
+        uv = o.data.uv_layers.get('bake') or o.data.uv_layers.new(name='bake')
+        o.data.uv_layers.active = uv
+    select_only(objs)
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.002, scale_to_bounds=False)
+    bpy.ops.uv.pack_islands(margin=0.003, rotate=True)
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+scene.render.bake.margin = 8
+scene.render.bake.use_pass_direct = True
+scene.render.bake.use_pass_indirect = True
+scene.render.bake.use_pass_diffuse = True
+scene.render.bake.use_pass_glossy = True
+scene.render.bake.use_pass_transmission = True
+scene.render.bake.use_pass_emit = True
+scene.cycles.max_bounces = 6
+scene.cycles.diffuse_bounces = 4
+scene.cycles.use_denoising = False
+
+images = {}
+for g, objs in groups.items():
+    t0 = time.time()
+    img = bpy.data.images.new(f'bake_{g}', SIZES[g], SIZES[g], alpha=False, float_buffer=True)
+    images[g] = img
+    mats = {s.material for o in objs for s in o.material_slots if s.material}
+    for m in mats:
+        nt = m.node_tree
+        n = nt.nodes.get('bake_target') or nt.nodes.new('ShaderNodeTexImage')
+        n.name = 'bake_target'
+        n.image = img
+        uvn = nt.nodes.get('bake_uv') or nt.nodes.new('ShaderNodeUVMap')
+        uvn.name = 'bake_uv'
+        uvn.uv_map = 'bake'
+        nt.links.new(uvn.outputs['UV'], n.inputs['Vector'])
+        nt.nodes.active = n
+    scene.cycles.samples = SAMPLES[g]
+    select_only(objs)
+    bpy.ops.object.bake(type='COMBINED', use_clear=True, margin=8)
+    img.filepath_raw = f'{OUT}/in_{g}.exr'
+    img.file_format = 'OPEN_EXR'
+    img.save()
+    print('BAKED', g, round(time.time() - t0, 1), 's', flush=True)
+
+bpy.ops.wm.save_as_mainfile(filepath='/tmp/blend/atelier-baked.blend')
+print('BAKE OK')

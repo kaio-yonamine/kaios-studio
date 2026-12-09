@@ -52,6 +52,8 @@ export interface Exterior {
   setIntro: (draw: number, fill: number) => void;
   /** 扉の開き具合（0→1） */
   setDoor: (open: number) => void;
+  /** 輪郭線を見せるか（写真の外観に切り替えたあとは消す） */
+  setLines: (visible: boolean) => void;
   dispose: () => void;
 }
 
@@ -141,6 +143,9 @@ export function buildExterior(opts: { src: string }): Exterior {
     setDoor(open: number) {
       // 内側へ開く（蝶番は左）
       if (door) door.rotation.y = open * 1.75;
+    },
+    setLines(visible: boolean) {
+      lineMat.visible = visible;
     },
     dispose() {
       for (const d of disposables) d.dispose();

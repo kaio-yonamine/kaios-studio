@@ -16,6 +16,7 @@ const recent = [...works].reverse().slice(0, 3);
 
 <div class="atelier" data-atelier>
   <canvas class="atelier__canvas" aria-hidden="true"></canvas>
+  <canvas class="atelier__photo" aria-hidden="true"></canvas>
 
   <div class="atelier__track" data-atelier-track style={`--stops: ${STOPS}`}>
     <!-- ヘッダーの /#about などで、その場所までスクロールして移るための目印 -->
@@ -79,9 +80,13 @@ const recent = [...works].reverse().slice(0, 3);
 <script>
   import { works } from '../data/works';
 
+  // 外観から扉をくぐるまでの写真の連番（public/atelier/seq/、scripts/atelier-blender/render.py の MODE=path で描く）
+  const SEQ = { count: 72, kpEnd: 2.4 };
+
   const root = document.documentElement;
   const wrap = document.querySelector<HTMLElement>('[data-atelier]');
   const canvas = wrap?.querySelector<HTMLCanvasElement>('.atelier__canvas');
+  const photo = wrap?.querySelector<HTMLCanvasElement>('.atelier__photo');
   const track = wrap?.querySelector<HTMLElement>('[data-atelier-track]');
   const panels = [...(wrap?.querySelectorAll<HTMLElement>('[data-panel]') ?? [])];
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -142,6 +147,9 @@ const recent = [...works].reverse().slice(0, 3);
         title: "Kaio's studio",
         works: works.map((w) => ({ cover: w.cover.src, href: `/works/${w.slug}/` })),
         reduceMotion,
+        sequence: photo
+          ? { canvas: photo, ...SEQ, src: (i: number) => `/atelier/seq/f${String(i).padStart(3, '0')}.webp` }
+          : undefined,
         onReady: () => root.classList.add('is-atelier-ready'),
         onIntroDone: () => root.classList.add('is-atelier-drawn'),
         onStop: (_i, near) => showPanels(near),
@@ -182,6 +190,7 @@ const recent = [...works].reverse().slice(0, 3);
 
   /* ---- WebGL が使えない・スクリプトが無いとき: 普通のページとして縦に並べる ---- */
   .atelier__canvas,
+  .atelier__photo,
   .atelier__track,
   .atelier__panel--hint {
     display: none;
@@ -212,6 +221,16 @@ const recent = [...works].reverse().slice(0, 3);
     width: 100vw;
     height: 100vh;
     opacity: 0;
+  }
+  /* 外観の写真（連番）。3D の上に重ね、見せ具合はスクリプトが opacity で決める */
+  :global(html.is-atelier) .atelier__photo {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    opacity: 0;
+    pointer-events: none;
   }
   /* 最初のコマ（白い紙を真上から見た画面）が描けたら見せる。白い画面と同じ見た目なので切り替えは見えない */
   :global(html.is-atelier-ready) .atelier__canvas {

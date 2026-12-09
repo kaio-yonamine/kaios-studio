@@ -1,49 +1,59 @@
-// アトリエの空間（手続き生成）。白い紙・白い家具に、黒いインクの輪郭線を引いた「線画の部屋」。
-// 単位はメートル。床 y=0、奥の壁 z=-2、左の壁 x=-2.6。机は奥の壁に付けて置く。
+// アトリエの空間。部屋の中は Blender で作り込み、光と質感を画像に焼き込んだ glTF（public/atelier/interior*.glb）を読み込む。
+// 作り方は scripts/atelier-blender/ を参照。単位はメートル。床 y=0、奥の壁 z=-2、左の壁 x=-2.6。机は奥の壁に付けて置く。
+//
+// 壁に貼る作品の紙・イーゼルの肖像・筆立てのガラスだけは、ここで描く（作品が増えると壁の紙も増えるため）。
 import { PALETTE } from './palette';
-import { buildExterior, ROOM } from './exterior';
+import { buildExterior, preloadExterior } from './exterior';
 import {
-  BoxGeometry,
-  BufferGeometry,
   CanvasTexture,
   Color,
-  ConeGeometry,
   CylinderGeometry,
-  EdgesGeometry,
-  IcosahedronGeometry,
+  DoubleSide,
   Group,
-  LineBasicMaterial,
-  LineSegments,
-  Material,
   Mesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
   Object3D,
   PlaneGeometry,
   SRGBColorSpace,
+  Texture,
   TextureLoader,
 } from 'three';
 
+/** PC 用と、スマホ用（画像を半分の大きさにしたもの） */
+export const INTERIOR_SRC = { full: '/atelier/interior.glb', light: '/atelier/interior-sm.glb' };
+/** 読み込みを先に始めておく（オープニングの間に呼ぶ） */
+export const preloadInterior = (src: string) => preloadExterior(src);
+
 /** イーゼルに掛けた肖像デッサン */
 const PORTRAIT_SRC = '/atelier/portrait.webp';
+/** 左の窓から見える外（Blender で窓の位置から描いた写真。水平の画角 110°、縦横 1600×1000） */
+const WINDOW_VIEW = { src: '/atelier/window-view.webp', hfov: 110, aspect: 1000 / 1600, eye: [-2.75, 1.65, -0.6] as const };
 
 export { PALETTE };
 
-export const PAPER = { x: 0, y: 0.782, z: -1.25, w: 0.62, d: 0.44 };
-
-const INK = 0x161616;
+/** 焼き込んだ部屋の中で、壁の紙やイーゼルの絵に当たっている光の色（画像にかけて部屋になじませる） */
+const LIT = new Color(0xe9e6e0);
+/** 何も貼っていない紙の色（LIT と同じ光の下の白い紙） */
+const SHEET_COLOR = new Color(0xe4e1db);
 
 export interface AtelierScene {
   root: Group;
   /** 壁に貼った作品（userData.href に詳細ページ） */
   pinned: Object3D[];
-  /** 外観の読み込みが済んだら解決する */
+  /** 外観と室内の読み込みが済んだら解決する */
   ready: Promise<void>;
-  /** 外観の描かれ具合（線 0→1、色 0→1） */
-  setIntro: (draw: number, fill: number) => void;
+  /**
+   * 外観の描かれ具合（線 0→1、色 0→1）。
+   * photo が true のとき、外観の色は写真（連番）が受け持つので、3D の外観には色を入れない。
+   */
+  setIntro: (draw: number, fill: number, photo?: boolean) => void;
   /** 扉の開き具合（0→1） */
   setDoor: (open: number) => void;
-  /** 動かすもの（紙のめくれ等）。毎コマ t 秒で呼ぶ */
+  /** 写真の外観から 3D へ切り替える具合（0: 写真が前、1: 3D だけ）。写真を使わないときは呼ばない */
+  setHandoff: (t: number) => void;
+  /** 外観（3D）を見せるか。部屋に入ったら隠し、窓の外は写真の板で見せる */
+  setOutside: (visible: boolean) => void;
+  /** 動かすもの。毎コマ t 秒で呼ぶ */
   update: (t: number) => void;
   dispose: () => void;
 }
@@ -88,11 +98,10 @@ export function layoutWorks(count: number) {
 }
 
 export function buildAtelier(opts: {
-  shadows: boolean;
   title: string;
   works: PinnedWork[];
-  portrait: boolean;
   exteriorSrc: string;
+  interiorSrc: string;
 }): AtelierScene {
   const root = new Group();
   const disposables: { dispose: () => void }[] = [];
@@ -100,215 +109,36 @@ export function buildAtelier(opts: {
     disposables.push(o);
     return o;
   };
-
-  const lineMat = track(new LineBasicMaterial({ color: INK, transparent: true, opacity: 0.85 }));
-  const lineSoft = track(new LineBasicMaterial({ color: INK, transparent: true, opacity: 0.35 }));
-  // 輪郭線が面に埋もれて点線にならないよう、面を少し奥へずらして描く
-  const mat = (hex: number) =>
-    track(new MeshLambertMaterial({ color: new Color(hex), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-  // 北欧風の配色: 明るい木と白を基調に、くすんだグリーンとテラコッタを家具や小物に少しだけ
-  const white = mat(PALETTE.white);
-  const paperMat = mat(0xffffff);
-  const wood = mat(PALETTE.wood);
-  const wall = mat(PALETTE.wall);
-  const accentWall = mat(PALETTE.sageWall);
-  const floor = mat(PALETTE.floor);
-  const dark = mat(0x1f1f1f);
-  const grey = mat(0xbdbab4);
-  const sage = mat(PALETTE.sage);
-  const sageDeep = mat(PALETTE.sageDeep);
-  const terracotta = mat(PALETTE.terracotta);
-  const rugMat = mat(PALETTE.rug);
-  const tapeSage = mat(PALETTE.tapeSage);
-  const tapeTerra = mat(PALETTE.tapeTerra);
-
-  /** 面と輪郭線をひとまとめに置く */
-  function solid(geo: BufferGeometry, m: Material, opts2: { edges?: 'ink' | 'soft' | false; angle?: number } = {}) {
-    track(geo);
-    const g = new Group();
-    const mesh = new Mesh(geo, m);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    g.add(mesh);
-    const e = opts2.edges ?? 'ink';
-    if (e) {
-      const eg = track(new EdgesGeometry(geo, opts2.angle ?? 25));
-      g.add(new LineSegments(eg, e === 'ink' ? lineMat : lineSoft));
-    }
-    return g;
-  }
   const place = (o: Object3D, x: number, y: number, z: number, parent: Object3D = root) => {
     o.position.set(x, y, z);
     parent.add(o);
     return o;
   };
+  const interior = new Group();
+  interior.visible = false;
+  root.add(interior);
 
-  // ---- 部屋（建物の内側。外側の壁と屋根は exterior.ts） ----
-  const RW = ROOM.x1 - ROOM.x0;
-  const RD = ROOM.z1 - ROOM.z0;
-  const RCX = (ROOM.x0 + ROOM.x1) / 2;
-  const RCZ = (ROOM.z0 + ROOM.z1) / 2;
-  const floorMesh = new Mesh(track(new PlaneGeometry(RW, RD)), floor);
-  floorMesh.rotation.x = -Math.PI / 2;
-  floorMesh.position.set(RCX, 0, RCZ);
-  floorMesh.receiveShadow = true;
-  root.add(floorMesh);
-  const back = new Mesh(track(new PlaneGeometry(RW, ROOM.h)), wall);
-  back.position.set(RCX, ROOM.h / 2, ROOM.z0);
-  back.receiveShadow = true;
-  root.add(back);
-  const left = new Mesh(track(new PlaneGeometry(RD, ROOM.h)), accentWall);
-  left.rotation.y = Math.PI / 2;
-  left.position.set(ROOM.x0, ROOM.h / 2, RCZ);
-  left.receiveShadow = true;
-  root.add(left);
-  const right = new Mesh(track(new PlaneGeometry(RD, ROOM.h)), wall);
-  right.rotation.y = -Math.PI / 2;
-  right.position.set(ROOM.x1 - 0.001, ROOM.h / 2, RCZ);
-  right.receiveShadow = true;
-  root.add(right);
-  const ceiling = new Mesh(track(new PlaneGeometry(RW, RD)), wall);
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(RCX, ROOM.h - 0.001, RCZ);
-  root.add(ceiling);
-  // 幅木
-  place(solid(new BoxGeometry(RW, 0.08, 0.015), white), RCX, 0.04, ROOM.z0 + 0.01);
-  place(solid(new BoxGeometry(0.015, 0.08, RD), white), ROOM.x0 + 0.01, 0.04, RCZ);
+  // ---- 部屋（焼き込んだ glTF） ----
+  const interiorReady = preloadInterior(opts.interiorSrc)
+    .then((gltf) => {
+      gltf.scene.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh) return;
+        const src = m.material as MeshBasicMaterial & { map: Texture | null };
+        // 光は画像に入っているので、照明の計算はしない
+        m.material = track(new MeshBasicMaterial({ map: src.map, fog: false }));
+        if (src.map) track(src.map);
+        src.dispose();
+        track(m.geometry);
+      });
+      interior.add(gltf.scene);
+    })
+    .catch((err) => {
+      console.warn('[atelier] interior failed to load', err);
+    });
 
-  // 窓（左の壁）
-  {
-    const win = new Group();
-    const frame = solid(new BoxGeometry(0.04, 1.3, 1.1), white);
-    win.add(frame);
-    const glass = new Mesh(track(new PlaneGeometry(1.02, 1.22)), track(new MeshBasicMaterial({ color: 0xffffff })));
-    glass.rotation.y = Math.PI / 2;
-    glass.position.x = 0.025;
-    win.add(glass);
-    const bar1 = solid(new BoxGeometry(0.05, 1.22, 0.025), white);
-    bar1.position.x = 0.02;
-    win.add(bar1);
-    const bar2 = solid(new BoxGeometry(0.05, 0.025, 1.02), white);
-    bar2.position.x = 0.02;
-    win.add(bar2);
-    place(win, -2.58, 1.65, -0.6);
-  }
-
-  // ---- 机 ----
-  const desk = new Group();
-  desk.add(place(solid(new BoxGeometry(1.7, 0.045, 0.82), wood), 0, 0.7375, 0, desk));
-  for (const [x, z] of [
-    [-0.8, -0.36],
-    [0.8, -0.36],
-    [-0.8, 0.36],
-    [0.8, 0.36],
-  ])
-    place(solid(new BoxGeometry(0.045, 0.715, 0.045), wood), x, 0.3575, z, desk);
-  place(solid(new BoxGeometry(1.6, 0.06, 0.02), wood), 0, 0.68, 0.36, desk);
-  place(desk, 0, 0, -1.55);
-
-  // ---- 机の上 ----
-  // 大きな紙（最初の画面はこの紙を真上から見る。オープニングの白い紙がそのまま机の上の紙になる）
-  // 紙の表は光の当たり方に依らず真っ白にする（オープニングの白い画面と色の段差を出さない）
-  const paperTop = track(new MeshBasicMaterial({ color: 0xffffff }));
-  const paper = new Mesh(track(new BoxGeometry(PAPER.w, 0.002, PAPER.d)), [
-    paperMat,
-    paperMat,
-    paperTop,
-    paperMat,
-    paperMat,
-    paperMat,
-  ]);
-  paper.receiveShadow = true;
-  paper.position.set(PAPER.x, PAPER.y - 0.001, PAPER.z);
-  root.add(paper);
-  {
-    const eg = track(new EdgesGeometry(paper.geometry));
-    const l = new LineSegments(eg, lineSoft);
-    l.position.copy(paper.position);
-    root.add(l);
-  }
-  // 紙の束
-  for (let i = 0; i < 5; i++) {
-    const s = solid(new BoxGeometry(0.3, 0.004, 0.42), paperMat, { edges: i === 4 ? 'ink' : 'soft' });
-    s.rotation.y = 0.18 + i * 0.05;
-    place(s, -0.56, 0.762 + i * 0.004, -1.48);
-  }
-
-  // 筆立て（ガラスの瓶）と筆
-  const jar = new Group();
-  jar.add(solid(new CylinderGeometry(0.055, 0.05, 0.13, 20, 1, true), white, { angle: 60 }));
-  const jarBottom = solid(new CylinderGeometry(0.05, 0.05, 0.006, 20), white, { edges: false });
-  jarBottom.position.y = -0.062;
-  jar.add(jarBottom);
-  const brushes: Group[] = [];
-  const brushSpec = [
-    { len: 0.3, r: 0.006, tilt: [0.12, 0.05], tip: 'flat' },
-    { len: 0.26, r: 0.005, tilt: [-0.1, 0.12], tip: 'round' },
-    { len: 0.32, r: 0.0045, tilt: [0.02, -0.14], tip: 'round' },
-    { len: 0.22, r: 0.004, tilt: [-0.16, -0.06], tip: 'pencil' },
-  ] as const;
-  for (const b of brushSpec) {
-    const g = new Group();
-    const handle = solid(new CylinderGeometry(b.r, b.r * 0.8, b.len, 10), b.tip === 'pencil' ? white : dark, { edges: b.tip === 'pencil' ? 'ink' : false, angle: 70 });
-    handle.position.y = b.len / 2;
-    g.add(handle);
-    const ferrule = solid(new CylinderGeometry(b.r * 1.15, b.r * 1.2, 0.035, 10), grey, { angle: 70 });
-    ferrule.position.y = b.len + 0.017;
-    g.add(ferrule);
-    const tipGeo =
-      b.tip === 'flat'
-        ? new BoxGeometry(b.r * 3.2, 0.04, b.r * 1.2)
-        : new ConeGeometry(b.r * (b.tip === 'pencil' ? 1 : 1.5), b.tip === 'pencil' ? 0.025 : 0.045, 10);
-    const tip = solid(tipGeo, b.tip === 'pencil' ? wood : dark, { angle: 70 });
-    tip.position.y = b.len + 0.035 + 0.02;
-    g.add(tip);
-    g.rotation.set(b.tilt[0], 0, b.tilt[1]);
-    g.position.y = -0.055;
-    jar.add(g);
-    brushes.push(g);
-  }
-  place(jar, 0.52, 0.825, -1.7);
-
-  // インク瓶
-  {
-    const g = new Group();
-    g.add(solid(new BoxGeometry(0.07, 0.06, 0.07), dark, { edges: false }));
-    const neck = solid(new CylinderGeometry(0.018, 0.018, 0.025, 14), grey, { angle: 70 });
-    neck.position.y = 0.043;
-    g.add(neck);
-    place(g, 0.38, 0.79, -1.58);
-  }
-  // 机に置いた筆（紙の右）
-  {
-    const g = new Group();
-    const h = solid(new CylinderGeometry(0.005, 0.004, 0.26, 10), dark, { edges: false });
-    h.rotation.z = Math.PI / 2;
-    g.add(h);
-    const tip = solid(new ConeGeometry(0.008, 0.05, 10), dark, { edges: false });
-    tip.rotation.z = Math.PI / 2;
-    tip.position.x = 0.155;
-    g.add(tip);
-    g.rotation.y = -0.5;
-    place(g, 0.43, 0.768, -1.18);
-  }
-  // デスクライト
-  {
-    const g = new Group();
-    g.add(solid(new CylinderGeometry(0.07, 0.08, 0.02, 24), terracotta, { angle: 60 }));
-    const arm1 = solid(new CylinderGeometry(0.008, 0.008, 0.42, 8), white, { angle: 80 });
-    arm1.position.set(0.06, 0.2, 0);
-    arm1.rotation.z = -0.3;
-    g.add(arm1);
-    const arm2 = solid(new CylinderGeometry(0.008, 0.008, 0.36, 8), white, { angle: 80 });
-    arm2.position.set(0.0, 0.48, 0.0);
-    arm2.rotation.z = 1.1;
-    g.add(arm2);
-    const shade = solid(new ConeGeometry(0.075, 0.12, 24, 1, true), terracotta, { angle: 60 });
-    shade.position.set(-0.17, 0.52, 0);
-    shade.rotation.z = 0.5;
-    g.add(shade);
-    place(g, -0.66, 0.76, -1.8);
-  }
+  const img = (map: Texture, transparent = false) =>
+    track(new MeshBasicMaterial({ map, color: LIT, transparent, fog: false }));
 
   // ---- 壁に貼った作品（Works） ----
   // src/data/works.ts の作品が1件ずつ、紙に貼った画面写真として壁に並ぶ（作品が増えると壁の紙も増える）。
@@ -316,191 +146,135 @@ export function buildAtelier(opts: {
   const loader = new TextureLoader();
   const works = new Group();
   const pinned: Object3D[] = [];
-  const slots = layoutWorks(opts.works.length);
-  slots.forEach((slot, i) => {
+  const sheetMat = track(new MeshBasicMaterial({ color: SHEET_COLOR, fog: false }));
+  const sheetGeo = track(new PlaneGeometry(SHEET.w, SHEET.h));
+  const tapeGeo = track(new PlaneGeometry(0.09, 0.028));
+  const tapeMats = [PALETTE.tapeSage, PALETTE.tapeTerra].map((c) =>
+    track(new MeshBasicMaterial({ color: new Color(c).multiply(LIT), transparent: true, opacity: 0.92, fog: false })),
+  );
+  // 紙の下にうっすら落ちる影（壁から少し浮いて貼られて見えるように）
+  const shadowTex = track(makeShadowTexture());
+  const shadowMat = track(new MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, fog: false }));
+  const shadowGeo = track(new PlaneGeometry(SHEET.w * 1.18, SHEET.h * 1.14));
+  layoutWorks(opts.works.length).forEach((slot, i) => {
     const work = opts.works[i];
     const g = new Group();
-    const sheet = solid(new BoxGeometry(SHEET.w, SHEET.h, 0.002), paperMat, { edges: 'soft' });
-    g.add(sheet);
+    const sh = new Mesh(shadowGeo, shadowMat);
+    sh.position.set(0.006, -0.012, -0.0008);
+    g.add(sh);
+    g.add(new Mesh(sheetGeo, sheetMat));
     if (work) {
       const tex = loader.load(work.cover);
       tex.colorSpace = SRGBColorSpace;
-      tex.anisotropy = 4;
+      tex.anisotropy = 8;
       disposables.push(tex);
       // 画面写真は紙に余白を残して貼る（縦横比 390:664）
       const ih = SHEET.h * 0.84;
       const iw = (ih * 390) / 664;
-      const img = new Mesh(track(new PlaneGeometry(iw, ih)), track(new MeshBasicMaterial({ map: tex })));
-      img.position.set(0, SHEET.h * 0.02, 0.0015);
-      g.add(img);
+      const im = new Mesh(track(new PlaneGeometry(iw, ih)), img(tex));
+      im.position.set(0, SHEET.h * 0.02, 0.0005);
+      g.add(im);
       g.userData.href = work.href;
       pinned.push(g);
     } else {
-      const sk = makeSketchTexture();
-      disposables.push(sk);
-      const img = new Mesh(
-        track(new PlaneGeometry(SHEET.w * 0.86, SHEET.h * 0.86)),
-        track(new MeshBasicMaterial({ map: sk, transparent: true })),
-      );
-      img.position.z = 0.0015;
-      g.add(img);
+      const sk = track(makeSketchTexture());
+      const im = new Mesh(track(new PlaneGeometry(SHEET.w * 0.86, SHEET.h * 0.86)), img(sk, true));
+      im.position.z = 0.0005;
+      g.add(im);
     }
     // マスキングテープ
-    const tape = solid(new BoxGeometry(0.09, 0.028, 0.002), i % 2 ? tapeTerra : tapeSage, { edges: false });
-    tape.position.set(0, SHEET.h / 2 - 0.005, 0.002);
+    const tape = new Mesh(tapeGeo, tapeMats[i % 2]);
+    tape.position.set(0, SHEET.h / 2 - 0.005, 0.001);
     tape.rotation.z = 0.08;
     g.add(tape);
     g.rotation.z = slot.rot;
-    place(g, slot.x, slot.y, -1.985, works);
+    place(g, slot.x, slot.y, -1.99, works);
   });
-  root.add(works);
+  interior.add(works);
 
-  // ---- イーゼル（About） ----
-  const easel = new Group();
+  // ---- イーゼルの肖像（About）。イーゼルとキャンバスは焼き込み済み ----
   {
-    const legGeo = () => new BoxGeometry(0.035, 1.85, 0.025);
-    const l1 = solid(legGeo(), wood);
-    l1.position.set(-0.28, 0.9, 0);
-    l1.rotation.z = -0.1;
-    easel.add(l1);
-    const l2 = solid(legGeo(), wood);
-    l2.position.set(0.28, 0.9, 0);
-    l2.rotation.z = 0.1;
-    easel.add(l2);
-    const l3 = solid(new BoxGeometry(0.03, 1.7, 0.025), wood);
-    l3.position.set(0, 0.85, -0.32);
-    l3.rotation.x = -0.2;
-    easel.add(l3);
-    const ledge = solid(new BoxGeometry(0.7, 0.025, 0.06), wood);
-    ledge.position.set(0, 0.78, 0.04);
-    easel.add(ledge);
-    // キャンバスは肖像デッサン（縦横比 4:5）に合わせた大きさで、受け台の上に載せる
-    const canvasBoard = solid(new BoxGeometry(0.74, 0.92, 0.025), white);
-    canvasBoard.position.set(0, 1.252, 0.05);
-    canvasBoard.rotation.x = -0.06;
-    easel.add(canvasBoard);
-    const port = new TextureLoader().load(PORTRAIT_SRC);
+    const easel = new Group();
+    const port = loader.load(PORTRAIT_SRC);
     port.colorSpace = SRGBColorSpace;
-    port.anisotropy = 4;
+    port.anisotropy = 8;
     disposables.push(port);
-    const face = new Mesh(track(new PlaneGeometry(0.72, 0.9)), track(new MeshBasicMaterial({ map: port })));
-    face.position.set(0, 1.252, 0.064);
+    const face = new Mesh(track(new PlaneGeometry(0.72, 0.9)), img(port));
+    face.position.set(0, 1.252, 0.0635);
     face.rotation.x = -0.06;
     easel.add(face);
+    easel.rotation.y = -0.55;
+    place(easel, 1.75, 0, -0.55, interior);
   }
-  easel.rotation.y = -0.55;
-  place(easel, 1.75, 0, -0.55);
 
-  // ---- ラグ（机と椅子の下） ----
+  // ---- 筆立てのガラス（筆は焼き込み済み） ----
   {
-    const rug = solid(new BoxGeometry(1.9, 0.008, 1.35), rugMat, { edges: 'soft' });
-    place(rug, 0.05, 0.004, -0.95);
-    // テラコッタの細い縁取り
-    for (const z of [-0.5, 0.5]) place(solid(new BoxGeometry(1.7, 0.009, 0.035), terracotta, { edges: false }), 0.05, 0.005, -0.95 + z * 1.15);
+    const glass = new Mesh(
+      track(new CylinderGeometry(0.055, 0.05, 0.13, 32, 1, true)),
+      track(new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, side: DoubleSide, depthWrite: false, fog: false })),
+    );
+    place(glass, 0.52, 0.825, -1.7, interior);
   }
 
-  // ---- 観葉植物（窓辺の角） ----
+  // ---- 窓の外 ----
+  // 窓の位置から外を写した写真を、窓の外 D m に立てた板に貼る（写真の画角と同じ大きさにすると、窓からの見え方が合う）
   {
-    const g = new Group();
-    const pot = solid(new CylinderGeometry(0.15, 0.115, 0.3, 20), terracotta, { angle: 60 });
-    pot.position.y = 0.15;
-    g.add(pot);
-    const soil = solid(new CylinderGeometry(0.14, 0.14, 0.01, 20), dark, { edges: false });
-    soil.position.y = 0.29;
-    g.add(soil);
-    const leaf = new IcosahedronGeometry(0.11, 1);
-    track(leaf);
-    const leaves: [number, number, number, number, number][] = [
-      [0, 0.55, 0, 1.1, 0],
-      [0.1, 0.72, 0.05, 0.9, 1],
-      [-0.12, 0.68, -0.04, 0.95, 0],
-      [0.04, 0.9, -0.06, 0.8, 1],
-      [-0.06, 0.48, 0.1, 0.8, 1],
-      [0.14, 0.5, -0.08, 0.75, 0],
-    ];
-    for (const [x, y, z, sc, m] of leaves) {
-      const l = solid(leaf.clone(), m ? sageDeep : sage, { angle: 40 });
-      l.scale.set(sc, sc * 1.35, sc);
-      l.position.set(x, y, z);
-      l.rotation.set(x * 3, y * 4, z * 5);
-      g.add(l);
-    }
-    const stem = solid(new CylinderGeometry(0.008, 0.01, 0.45, 6), sageDeep, { edges: false });
-    stem.position.y = 0.5;
-    g.add(stem);
-    place(g, -2.25, 0, -1.65);
+    const D = 6;
+    const w = 2 * D * Math.tan(((WINDOW_VIEW.hfov / 2) * Math.PI) / 180);
+    const h = w * WINDOW_VIEW.aspect;
+    const tex = loader.load(WINDOW_VIEW.src);
+    tex.colorSpace = SRGBColorSpace;
+    disposables.push(tex);
+    const view = new Mesh(track(new PlaneGeometry(w, h)), track(new MeshBasicMaterial({ map: tex, fog: false })));
+    // 板は +x（部屋の側）を向ける
+    view.rotation.y = Math.PI / 2;
+    place(view, WINDOW_VIEW.eye[0] - D, WINDOW_VIEW.eye[1], WINDOW_VIEW.eye[2], interior);
   }
 
-  // ---- 椅子 ----
-  {
-    const g = new Group();
-    g.add(place(solid(new BoxGeometry(0.42, 0.035, 0.4), sage), 0, 0.46, 0, g));
-    for (const [x, z] of [
-      [-0.18, -0.17],
-      [0.18, -0.17],
-      [-0.18, 0.17],
-      [0.18, 0.17],
-    ])
-      place(solid(new BoxGeometry(0.03, 0.46, 0.03), sage), x, 0.23, z, g);
-    place(solid(new BoxGeometry(0.42, 0.34, 0.025), sage), 0, 0.8, 0.19, g);
-    place(solid(new BoxGeometry(0.03, 0.36, 0.03), sage), -0.18, 0.63, 0.19, g);
-    place(solid(new BoxGeometry(0.03, 0.36, 0.03), sage), 0.18, 0.63, 0.19, g);
-    g.rotation.y = 0.25;
-    place(g, -0.15, 0, -0.75);
-  }
-
-  // ---- 棚と封筒（Contact） ----
-  const shelf = new Group();
-  {
-    place(solid(new BoxGeometry(0.42, 0.9, 0.32), wood), 0, 0.45, 0, shelf);
-    for (const y of [0.3, 0.6]) place(solid(new BoxGeometry(0.4, 0.015, 0.3), wood), 0, y, 0.005, shelf);
-    // 封筒
-    const env = solid(new BoxGeometry(0.24, 0.004, 0.16), paperMat);
-    env.rotation.y = 0.2;
-    place(env, 0, 0.905, 0.02, shelf);
-    const flap = makeEnvelopeTexture();
-    disposables.push(flap);
-    const f = new Mesh(track(new PlaneGeometry(0.24, 0.16)), track(new MeshBasicMaterial({ map: flap, transparent: true })));
-    f.rotation.set(-Math.PI / 2, 0, 0.2);
-    f.position.set(0, 0.9075, 0.02);
-    shelf.add(f);
-    // 本
-    for (let i = 0; i < 6; i++) {
-      const b = solid(new BoxGeometry(0.03 + (i % 3) * 0.006, 0.2 + (i % 2) * 0.04, 0.2), [white, terracotta, sage, dark, white, sageDeep][i], { edges: i === 3 ? false : 'ink' });
-      place(b, -0.15 + i * 0.045, 0.42 + (0.2 + (i % 2) * 0.04) / 2 - 0.1, 0, shelf);
-    }
-  }
-  shelf.rotation.y = Math.PI / 2;
-  place(shelf, -2.38, 0, 0.55);
-
-  // ここまでが部屋の中。外観をかぶせる
-  const interior = new Group();
-  interior.add(...root.children);
-  root.add(interior);
+  // ---- 外観 ----
   const exterior = buildExterior({ src: opts.exteriorSrc });
   root.add(exterior.group);
   disposables.push(exterior);
 
-  let lastT = 0;
+  let fillNow = 0;
+  let photoNow = false;
+  let handoff = 0;
+  const applyExterior = (draw: number) => {
+    // 写真で見せている間は 3D の外観に色を入れず、線だけを描く。
+    // 写真から 3D へ切り替わりはじめたら、外観は色の面だけにする（扉の枠などが線画で見えないように）
+    if (photoNow) {
+      exterior.setIntro(draw, handoff > 0 ? 1 : 0);
+      exterior.setLines(handoff <= 0);
+    } else {
+      exterior.setIntro(draw, fillNow);
+      exterior.setLines(true);
+    }
+  };
+  let drawNow = 0;
+
   return {
     root,
     pinned,
-    ready: exterior.ready,
-    setIntro(draw: number, fill: number) {
-      exterior.setIntro(draw, fill);
+    ready: Promise.all([exterior.ready, interiorReady]).then(() => undefined),
+    setIntro(draw: number, fill: number, photo = false) {
+      drawNow = draw;
+      fillNow = fill;
+      photoNow = photo;
+      applyExterior(draw);
       // 外観の色が入りきるまでは、透けて中が見えないよう部屋を隠す
       interior.visible = fill >= 1;
     },
     setDoor: exterior.setDoor,
-    update(t: number) {
-      // 筆立ての筆が、空気でごくわずかに揺れる
-      const dt = t - lastT;
-      lastT = t;
-      void dt;
-      brushes.forEach((b, i) => {
-        b.rotation.x = brushSpec[i].tilt[0] + Math.sin(t * 0.9 + i * 1.7) * 0.004;
-      });
+    setHandoff(t: number) {
+      if (t === handoff) return;
+      const crossed = (t > 0) !== (handoff > 0);
+      handoff = t;
+      if (crossed) applyExterior(drawNow);
     },
+    setOutside(visible: boolean) {
+      exterior.group.visible = visible;
+    },
+    update() {},
     dispose() {
       for (const d of disposables) d.dispose();
     },
@@ -538,14 +312,11 @@ function makeSketchTexture() {
   });
 }
 
-function makeEnvelopeTexture() {
-  return canvasTex(480, 320, (ctx) => {
-    ctx.strokeStyle = 'rgba(20,20,20,0.7)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(4, 4);
-    ctx.lineTo(240, 170);
-    ctx.lineTo(476, 4);
-    ctx.stroke();
+/** 紙の下に落ちる、ぼかした影 */
+function makeShadowTexture() {
+  return canvasTex(128, 160, (ctx) => {
+    ctx.filter = 'blur(6px)';
+    ctx.fillStyle = 'rgba(60,50,40,0.22)';
+    ctx.fillRect(10, 10, 108, 140);
   });
 }

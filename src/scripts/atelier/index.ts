@@ -4,11 +4,8 @@
 import {
   CatmullRomCurve3,
   Color,
-  DirectionalLight,
   Fog,
-  HemisphereLight,
   Object3D,
-  PCFShadowMap,
   PerspectiveCamera,
   Raycaster,
   Scene,
@@ -17,7 +14,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { buildAtelier, layoutWorks, PALETTE, type PinnedWork } from './scene';
+import { buildAtelier, INTERIOR_SRC, layoutWorks, preloadInterior, type PinnedWork } from './scene';
 import { EXTERIOR_SRC, ROOM, preloadExterior } from './exterior';
 
 /** スマホなど、影と解像度を抑える端末か */
@@ -26,9 +23,13 @@ function isLight() {
   return coarse || Math.min(window.innerWidth, window.innerHeight) < 600;
 }
 
-/** 外観の glTF の読み込みを先に始める（オープニングの間に呼ぶ） */
+/** 外観と室内の glTF の読み込みを先に始める（オープニングの間に呼ぶ） */
 export function preloadAtelier() {
-  return preloadExterior(isLight() ? EXTERIOR_SRC.light : EXTERIOR_SRC.full).catch(() => undefined);
+  const light = isLight();
+  return Promise.all([
+    preloadExterior(light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full),
+    preloadInterior(light ? INTERIOR_SRC.light : INTERIOR_SRC.full),
+  ]).catch(() => undefined);
 }
 
 type V3 = [number, number, number];
@@ -147,6 +148,78 @@ export function pathParam(p: number, n: number) {
   return i + smooth(t);
 }
 
+/**
+ * 外観から扉をくぐるまでを、Blender で描いた写真の連番で見せる（横長の画面だけ）。
+ * 連番は道順の点の番号 kp = 0 → kpEnd を等間隔に count 枚。kpEnd の手前で 3D の部屋へ切り替える。
+ */
+export interface PhotoSequence {
+  canvas: HTMLCanvasElement;
+  count: number;
+  kpEnd: number;
+  src: (i: number) => string;
+}
+
+/** 連番の画像を読み込みながら、2D キャンバスに今のコマを描く */
+function sequencePlayer(seq: PhotoSequence, onLoad: () => void) {
+  const imgs: (HTMLImageElement | null)[] = new Array(seq.count).fill(null);
+  const ctx = seq.canvas.getContext('2d');
+  let drawn = -1;
+  let next = 0;
+  const loadNext = () => {
+    if (next >= seq.count) return;
+    const i = next++;
+    const im = new Image();
+    im.decoding = 'async';
+    im.src = seq.src(i);
+    im.decode()
+      .then(() => {
+        imgs[i] = im;
+        drawn = -1; // 近いコマで代えていたかもしれないので描き直す
+        onLoad();
+      })
+      .catch(() => undefined)
+      .finally(loadNext);
+  };
+  // 先頭から順に、6 本ずつ並べて読み込む
+  for (let k = 0; k < 6; k++) loadNext();
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    seq.canvas.width = Math.round(window.innerWidth * dpr);
+    seq.canvas.height = Math.round(window.innerHeight * dpr);
+    drawn = -1;
+  };
+  resize();
+  return {
+    resize,
+    /** kp のコマを描く。まだ読めていなければ、読めている近くのコマで代える */
+    draw(kp: number) {
+      if (!ctx) return;
+      const want = Math.round(clamp01(kp / seq.kpEnd) * (seq.count - 1));
+      let i = -1;
+      for (let d = 0; d < seq.count; d++) {
+        if (want - d >= 0 && imgs[want - d]) {
+          i = want - d;
+          break;
+        }
+        if (want + d < seq.count && imgs[want + d]) {
+          i = want + d;
+          break;
+        }
+      }
+      const im = imgs[i];
+      if (!im || drawn === i) return;
+      drawn = i;
+      // 画面いっぱいに（はみ出す側を切る）
+      const cw = seq.canvas.width;
+      const ch = seq.canvas.height;
+      const s = Math.max(cw / im.naturalWidth, ch / im.naturalHeight);
+      const w = im.naturalWidth * s;
+      const h = im.naturalHeight * s;
+      ctx.drawImage(im, (cw - w) / 2, (ch - h) / 2, w, h);
+    },
+  };
+}
+
 export interface AtelierOptions {
   canvas: HTMLCanvasElement;
   getProgress: () => number;
@@ -159,6 +232,8 @@ export interface AtelierOptions {
   onReady?: () => void;
   /** 動きを抑える設定: カメラは移動させず、いちばん近い場所へ切り替えるだけにする */
   reduceMotion?: boolean;
+  /** 外観を写真の連番で見せる（横長の画面のみ） */
+  sequence?: PhotoSequence;
 }
 
 export function webglAvailable() {
@@ -171,13 +246,11 @@ export function webglAvailable() {
 
 export function startAtelier(opts: AtelierOptions) {
   const coarse = window.matchMedia('(pointer: coarse)').matches;
-  const light = isLight(); // スマホなど: 影と解像度を抑える
+  const light = isLight(); // スマホなど: 画像と解像度を抑える
 
   const renderer = new WebGLRenderer({ canvas: opts.canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.5 : 2));
-  renderer.shadowMap.enabled = !light;
-  renderer.shadowMap.type = PCFShadowMap;
 
   const scene = new Scene();
   // 外は白い紙の上に描いた絵として見せる（オープニングの白からそのまま続く）
@@ -186,33 +259,18 @@ export function startAtelier(opts: AtelierOptions) {
   const fog = new Fog(bg, 40, 90);
   scene.fog = fog;
 
-  const hemi = new HemisphereLight(0xffffff, 0xeeeae4, 2.9);
-  scene.add(hemi);
-  const sun = new DirectionalLight(0xffffff, 1.3);
-  sun.position.set(-3.6, 3.4, 0.6);
-  sun.target.position.set(0, 0.6, -1.2);
-  scene.add(sun, sun.target);
-  if (!light) {
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -3;
-    sun.shadow.camera.right = 3;
-    sun.shadow.camera.top = 3;
-    sun.shadow.camera.bottom = -3;
-    sun.shadow.camera.near = 0.5;
-    sun.shadow.camera.far = 9;
-    sun.shadow.bias = -0.0006;
-    sun.shadow.normalBias = 0.01;
-    sun.shadow.radius = 4;
-  }
+  // 外観も室内も光と影を画像に焼き込んであるので、照明は置かない
 
   const atelier = buildAtelier({
-    shadows: !light,
     title: opts.title,
     works: opts.works,
-    portrait: window.innerWidth / window.innerHeight < 0.9,
     exteriorSrc: light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full,
+    interiorSrc: light ? INTERIOR_SRC.light : INTERIOR_SRC.full,
   });
+  const player = opts.sequence ? sequencePlayer(opts.sequence, () => (dirty = true)) : null;
+  let portraitNow = window.innerWidth / window.innerHeight < 0.9;
+  // 写真の連番を使うか（横長の画面のときだけ）
+  const usePhoto = () => !!player && !portraitNow;
   // 外観が読み込めるまでは白い紙のまま待ち、そろってから描きはじめる
   let exteriorReady = false;
   atelier.ready.then(() => {
@@ -232,6 +290,8 @@ export function startAtelier(opts: AtelierOptions) {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const portrait = w / h < 0.9;
+    portraitNow = portrait;
+    player?.resize();
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.fov = portrait ? 52 : 38;
@@ -298,6 +358,9 @@ export function startAtelier(opts: AtelierOptions) {
   let quiet = 0;
   let introT = 0;
   let introDone = false;
+  let fillNow = 0;
+  let drawNow = 0;
+  let photoAlpha = -1;
   let ready = false;
   if (opts.reduceMotion) cur = Math.round(cur);
 
@@ -323,7 +386,9 @@ export function startAtelier(opts: AtelierOptions) {
     if (introT !== tPrev) {
       const draw = clamp01((introT - 0.15) / 1.3);
       const fill = clamp01((introT - 1.25) / 0.7);
-      atelier.setIntro(draw < 1 ? draw * (2 - draw) : 1, smooth(fill));
+      drawNow = draw < 1 ? draw * (2 - draw) : 1;
+      fillNow = smooth(fill);
+      atelier.setIntro(drawNow, fillNow, usePhoto());
       if (introT >= 2 && !introDone) {
         introDone = true;
         opts.onIntroDone?.();
@@ -339,19 +404,33 @@ export function startAtelier(opts: AtelierOptions) {
       lookCurve.getPoint(u, look);
       // 扉へ近づいていく途中から扉が内側へ開きはじめ、くぐる手前で開ききる
       atelier.setDoor(smooth(clamp01((kp - doorKey + 0.45) / 0.95)));
-      // 外では霧を遠くへ、中に入ったら部屋の奥がやわらかく霞む程度に
-      const inside = smooth(clamp01(kp - doorKey - 0.6));
-      fog.near = 40 + (3.2 - 40) * inside;
-      fog.far = 90 + (9 - 90) * inside;
+      // 写真の連番: 塗りの段で浮かび上がり、扉をくぐったところで 3D の部屋へ溶けて切り替わる
+      let handoff = 1;
+      if (usePhoto() && player && opts.sequence) {
+        const end = opts.sequence.kpEnd;
+        handoff = smooth(clamp01((kp - (end - 0.3)) / 0.3));
+        atelier.setIntro(drawNow, fillNow, true);
+        atelier.setHandoff(handoff);
+        player.draw(kp);
+      }
+      const alpha = usePhoto() ? fillNow * (1 - handoff) : 0;
+      if (alpha !== photoAlpha) {
+        photoAlpha = alpha;
+        if (opts.sequence) opts.sequence.canvas.style.opacity = String(alpha);
+      }
+      // 部屋に入ったら外観（3D）は隠す（窓の外は写真の板が見せる）
+      atelier.setOutside(kp < doorKey + 1.5);
       camera.position.copy(pos);
       camera.lookAt(look);
-      const swayAmt = opts.reduceMotion ? 0 : 0.06;
+      // 写真の間は見回さない（写真は動かせないので、切り替わってから少しずつ効かせる）
+      const swayAmt = opts.reduceMotion ? 0 : 0.06 * (usePhoto() ? handoff : 1);
       right.setFromMatrixColumn(camera.matrixWorld, 0);
       up.setFromMatrixColumn(camera.matrixWorld, 1);
       camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
       camera.lookAt(look);
       atelier.update(now / 1000);
-      renderer.render(scene, camera);
+      // 写真で画面が覆われている間は、3D を描かない
+      if (photoAlpha < 1 || !ready) renderer.render(scene, camera);
       dirty = false;
       if (!ready) {
         ready = true;
