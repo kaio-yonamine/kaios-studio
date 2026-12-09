@@ -89,7 +89,10 @@ const recent = [...works].reverse().slice(0, 3);
   const progress = () => {
     if (!track) return 0;
     const top = track.getBoundingClientRect().top + window.scrollY;
-    return (window.scrollY - top) / Math.max(1, track.offsetHeight - window.innerHeight);
+    // 画面の高さは、ブラウザの下のバーが出ているときの高さ（svh と同じ）で数える。
+    // window.innerHeight はバーの出入りで変わり、そのたびにカメラの位置が少し跳ぶため
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    return (window.scrollY - top) / Math.max(1, track.offsetHeight - vh);
   };
 
   // 前のコマと同じ値なら DOM を触らない
@@ -212,12 +215,16 @@ const recent = [...works].reverse().slice(0, 3);
   :global(html.is-atelier::-webkit-scrollbar) {
     display: none;
   }
+  /* 高さは、ブラウザの下のバーが隠れたときの大きい画面（100lvh）に固定する。
+     バーの出入りで高さが変わると、3D の縦横比が変わって家や部屋が伸び縮みするため */
   :global(html.is-atelier) .atelier__canvas {
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
     display: block;
     width: 100vw;
     height: 100vh;
+    height: 100lvh;
     opacity: 0;
   }
   /* 最初のコマ（白い紙を真上から見た画面）が描けたら見せる。白い画面と同じ見た目なので切り替えは見えない */

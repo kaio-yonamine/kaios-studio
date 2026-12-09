@@ -208,9 +208,17 @@ export function startAtelier(opts: AtelierOptions) {
   let doorKey = 1;
   let posCurve: CatmullRomCurve3;
   let lookCurve: CatmullRomCurve3;
+  // 大きさはキャンバスの見た目の大きさ（CSS で画面のいちばん大きい高さ 100lvh に固定）から取る。
+  // スマホのブラウザは、スクロールで下のバーが出入りするたびに window の高さが変わるが、
+  // それに合わせると縦横比が変わって家や部屋が伸び縮みして見えるため
+  let sizeW = 0;
+  let sizeH = 0;
   const resize = () => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = opts.canvas.clientWidth || window.innerWidth;
+    const h = opts.canvas.clientHeight || window.innerHeight;
+    if (w === sizeW && h === sizeH) return;
+    sizeW = w;
+    sizeH = h;
     const portrait = w / h < 0.9;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
@@ -247,7 +255,8 @@ export function startAtelier(opts: AtelierOptions) {
   const ndc = new Vector2();
   const hitWork = (e: PointerEvent | MouseEvent): string | null => {
     if (Math.abs(cur - 2) > 0.3) return null;
-    ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    const r = opts.canvas.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
     const hit = ray.intersectObjects(atelier.pinned, true)[0];
     let o: Object3D | null = hit?.object ?? null;
