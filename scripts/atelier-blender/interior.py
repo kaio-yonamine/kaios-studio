@@ -334,13 +334,203 @@ box(RW, 0.08, 0.015, M['white'], pos=(RCX, 0.04, z0 + 0.012), name='skirting')
 box(0.015, 0.08, RD, M['white'], pos=(x0 + 0.012, 0.04, RCZ), name='skirting')
 box(0.015, 0.08, RD, M['white'], pos=(x1 - 0.012, 0.04, RCZ), name='skirting')
 
-# ---------------- 机 ----------------
-desk = node('desk', pos=(0, 0, -1.55))
-box(1.7, 0.045, 0.82, M['wood'], desk, (0, 0.7375, 0), bevel=0.006, name='desk_top')
-for x, z in ((-0.8, -0.36), (0.8, -0.36), (-0.8, 0.36), (0.8, 0.36)):
-    box(0.045, 0.715, 0.045, M['wood'], desk, (x, 0.3575, z), bevel=0.004, name='desk_leg')
-box(1.555, 0.06, 0.02, M['wood'], desk, (0, 0.68, 0.36), name='desk_apron')
-box(1.555, 0.06, 0.02, M['wood'], desk, (0, 0.68, -0.36), name='desk_apron')
+# ---------------- テーブル ----------------
+# 厚いオークの無垢板（3 枚をはぎ合わせた天板、厚さ 6.5cm）に、太い角脚（9cm 角）と幕板、低い位置の H 形の貫。
+# 木目はどの部材も長さの方向に流れ、切り口（天板の両端・脚の下）には年輪が出る。
+# 部材はすべて「長さの方向がローカルの X」になるように作り、質感はその向きを前提に木目を貼る。
+OAK = f'{ASSETS}/tex/oak_veneer_01'
+
+
+def oak_mat(name, tint=1.0, warm=0.0):
+    m, nt, p = newmat(name)
+    L = nt.links
+
+    def N(kind, **kw):
+        n = nt.nodes.new(kind)
+        for k, v in kw.items():
+            if k.startswith('i_'):
+                key = k[2:].replace('__', ' ')
+                n.inputs[int(key) if key.isdigit() else key].default_value = v
+            else:
+                setattr(n, k, v)
+        return n
+
+    tc = N('ShaderNodeTexCoord')
+    P = N('ShaderNodeSeparateXYZ')
+    L.new(tc.outputs['Object'], P.inputs[0])
+    Nn = N('ShaderNodeSeparateXYZ')
+    L.new(tc.outputs['Normal'], Nn.inputs[0])
+    ay = N('ShaderNodeMath', operation='ABSOLUTE')
+    L.new(Nn.outputs['Y'], ay.inputs[0])
+    az = N('ShaderNodeMath', operation='ABSOLUTE')
+    L.new(Nn.outputs['Z'], az.inputs[0])
+    ax = N('ShaderNodeMath', operation='ABSOLUTE')
+    L.new(Nn.outputs['X'], ax.inputs[0])
+    # 側面の横方向: 法線が Y 寄りなら Z、Z 寄りなら Y
+    side = N('ShaderNodeMath', operation='GREATER_THAN')
+    L.new(ay.outputs['Value'], side.inputs[0])
+    L.new(az.outputs['Value'], side.inputs[1])
+    u = N('ShaderNodeMix', data_type='FLOAT')
+    L.new(side.outputs['Value'], u.inputs['Factor'])
+    L.new(P.outputs['Y'], u.inputs[2])
+    L.new(P.outputs['Z'], u.inputs[3])
+    # 部材ごとに木目の場所をずらす
+    oi = N('ShaderNodeObjectInfo')
+    off = N('ShaderNodeMath', operation='MULTIPLY', i_1=7.3)
+    L.new(oi.outputs['Random'], off.inputs[0])
+    uu = N('ShaderNodeMath', operation='ADD')
+    L.new(u.outputs[0], uu.inputs[0])
+    L.new(off.outputs['Value'], uu.inputs[1])
+    vv = N('ShaderNodeMath', operation='ADD')
+    L.new(P.outputs['X'], vv.inputs[0])
+    off2 = N('ShaderNodeMath', operation='MULTIPLY', i_1=3.1)
+    L.new(oi.outputs['Random'], off2.inputs[0])
+    L.new(off2.outputs['Value'], vv.inputs[1])
+    vec = N('ShaderNodeCombineXYZ')
+    s1 = N('ShaderNodeMath', operation='DIVIDE', i_1=0.6)
+    L.new(uu.outputs['Value'], s1.inputs[0])
+    s2 = N('ShaderNodeMath', operation='DIVIDE', i_1=1.1)
+    L.new(vv.outputs['Value'], s2.inputs[0])
+    L.new(s1.outputs['Value'], vec.inputs[0])
+    L.new(s2.outputs['Value'], vec.inputs[1])
+
+    def tex(fn, cs):
+        t = N('ShaderNodeTexImage', interpolation='Cubic')
+        t.image = bpy.data.images.load(f'{OAK}/{fn}', check_existing=True)
+        t.image.colorspace_settings.name = cs
+        L.new(vec.outputs[0], t.inputs['Vector'])
+        return t
+
+    col = tex('Diffuse.jpg', 'sRGB').outputs['Color']
+    # 部材ごとの色のちがい（はぎ合わせの板が少しずつ違って見える）
+    hue = N('ShaderNodeHueSaturation', i_Hue=0.508, i_Saturation=1.0, i_Value=1.0)
+    hv = N('ShaderNodeMath', operation='MULTIPLY_ADD', i_1=0.1, i_2=1.0 * tint)
+    L.new(oi.outputs['Random'], hv.inputs[0])
+    L.new(hv.outputs['Value'], hue.inputs['Value'])
+    hs = N('ShaderNodeMath', operation='MULTIPLY_ADD', i_1=0.1, i_2=0.76 + warm)
+    L.new(oi.outputs['Random'], hs.inputs[0])
+    L.new(hs.outputs['Value'], hue.inputs['Saturation'])
+    L.new(col, hue.inputs['Color'])
+    side_col = hue.outputs['Color']
+    # 切り口（法線が X 向き）: 年輪
+    ry = N('ShaderNodeMath', operation='ADD')
+    L.new(P.outputs['Y'], ry.inputs[0])
+    off3 = N('ShaderNodeMath', operation='MULTIPLY_ADD', i_1=0.08, i_2=0.06)
+    L.new(oi.outputs['Random'], off3.inputs[0])
+    L.new(off3.outputs['Value'], ry.inputs[1])
+    rz = N('ShaderNodeMath', operation='ADD', i_1=-0.09)
+    L.new(P.outputs['Z'], rz.inputs[0])
+    rv = N('ShaderNodeCombineXYZ')
+    L.new(ry.outputs['Value'], rv.inputs[0])
+    L.new(rz.outputs['Value'], rv.inputs[1])
+    rl = N('ShaderNodeVectorMath', operation='LENGTH')
+    L.new(rv.outputs[0], rl.inputs[0])
+    wob = N('ShaderNodeTexNoise', i_Scale=40.0, i_Detail=4.0)
+    L.new(tc.outputs['Object'], wob.inputs['Vector'])
+    rr = N('ShaderNodeMath', operation='MULTIPLY_ADD', i_1=0.004)
+    L.new(wob.outputs['Fac'], rr.inputs[0])
+    L.new(rl.outputs['Value'], rr.inputs[2])
+    ring = N('ShaderNodeMath', operation='MULTIPLY', i_1=900.0)
+    L.new(rr.outputs['Value'], ring.inputs[0])
+    sn = N('ShaderNodeMath', operation='SINE')
+    L.new(ring.outputs['Value'], sn.inputs[0])
+    rmap = N('ShaderNodeMapRange', i_From__Min=0.5, i_From__Max=1.0, i_To__Min=0.0, i_To__Max=0.55)
+    L.new(sn.outputs['Value'], rmap.inputs['Value'])
+    pores = N('ShaderNodeTexNoise', i_Scale=900.0, i_Detail=2.0)
+    L.new(tc.outputs['Object'], pores.inputs['Vector'])
+    endc = N('ShaderNodeMix', data_type='RGBA')
+    L.new(rmap.outputs['Result'], endc.inputs['Factor'])
+    endc.inputs['A'].default_value = hexc(0xc2a283)
+    endc.inputs['B'].default_value = hexc(0xa0805f)
+    endc2 = N('ShaderNodeMix', data_type='RGBA', blend_type='MULTIPLY')
+    L.new(pores.outputs['Fac'], endc2.inputs['Factor'])
+    L.new(endc.outputs['Result'], endc2.inputs['A'])
+    endc2.inputs['B'].default_value = (0.75, 0.7, 0.65, 1)
+    isend = N('ShaderNodeMapRange', i_From__Min=0.7, i_From__Max=0.9, i_To__Min=0.0, i_To__Max=1.0)
+    L.new(ax.outputs['Value'], isend.inputs['Value'])
+    fin = N('ShaderNodeMix', data_type='RGBA')
+    L.new(isend.outputs['Result'], fin.inputs['Factor'])
+    L.new(side_col, fin.inputs['A'])
+    L.new(endc2.outputs['Result'], fin.inputs['B'])
+    L.new(fin.outputs['Result'], p.inputs['Base Color'])
+    # 油で仕上げた落ち着いたつや
+    rt = tex('Rough.jpg', 'Non-Color')
+    rm = N('ShaderNodeMapRange', i_To__Min=0.32, i_To__Max=0.62)
+    L.new(rt.outputs['Color'], rm.inputs['Value'])
+    L.new(rm.outputs['Result'], p.inputs['Roughness'])
+    p.inputs['Specular IOR Level'].default_value = 0.45
+    p.inputs['Coat Weight'].default_value = 0.12
+    p.inputs['Coat Roughness'].default_value = 0.25
+    nm = N('ShaderNodeNormalMap', i_Strength=0.6)
+    L.new(tex('nor_gl.jpg', 'Non-Color').outputs['Color'], nm.inputs['Color'])
+    bump = N('ShaderNodeBump', i_Strength=0.25, i_Distance=0.0008)
+    L.new(rmap.outputs['Result'], bump.inputs['Height'])
+    L.new(nm.outputs['Normal'], bump.inputs['Normal'])
+    nmix = N('ShaderNodeMix', data_type='VECTOR')
+    L.new(isend.outputs['Result'], nmix.inputs['Factor'])
+    L.new(nm.outputs['Normal'], nmix.inputs[4])
+    L.new(bump.outputs['Normal'], nmix.inputs[5])
+    L.new(nmix.outputs[1], p.inputs['Normal'])
+    return m
+
+
+M['oak'] = oak_mat('in_oak')
+
+
+def timber(name, length, w, h, parent, center, axis, bevel, segs=3):
+    """長さ方向をローカル X にした角材。axis: 長さの向き（Blender の座標で 'x'・'y'・'z'）。center は親の中の位置（Blender）"""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    bmesh.ops.scale(bm, vec=(length, w, h), verts=bm.verts)
+    o = from_bm(name, bm)
+    o.data.materials.append(M['oak'])
+    b = o.modifiers.new('bevel', 'BEVEL')
+    b.width = bevel
+    b.segments = segs
+    b.limit_method = 'ANGLE'
+    b.harden_normals = True
+    for poly in o.data.polygons:
+        poly.use_smooth = True
+    R = {'x': Matrix.Identity(4), 'y': Matrix.Rotation(math.pi / 2, 4, 'Z'), 'z': Matrix.Rotation(-math.pi / 2, 4, 'Y')}[axis]
+    o.parent = parent
+    o.matrix_parent_inverse = Matrix.Identity(4)
+    o.matrix_basis = Matrix.Translation(Vector(center)) @ R
+    IN.objects.link(o)
+    return o
+
+
+TW, TD, TT = 1.8, 0.84, 0.065  # 天板の幅・奥行き・厚さ
+TOP = 0.76  # 天板の上面（机の上の物はこの高さに置いてある）
+LEG = 0.092  # 脚の太さ
+desk = node('table', pos=(0, 0, -1.55))
+# 天板: 3 枚の板をはぎ合わせる（板の間にごく細い継ぎ目）
+nb = 3
+bw = TD / nb
+for i in range(nb):
+    y0 = -TD / 2 + i * bw
+    timber(f'table_top{i}', TW, bw - 0.0006, TT, desk, (0, y0 + bw / 2, TOP - TT / 2), 'x', 0.0045, 4)
+# 脚（下へ少しだけ細くはしない: 角材のままの力強さ）
+ix, iy = TW / 2 - 0.11, TD / 2 - 0.085
+leg_h = TOP - TT
+for sx in (-1, 1):
+    for sy in (-1, 1):
+        timber('table_leg', leg_h, LEG, LEG, desk, (sx * ix, sy * iy, leg_h / 2), 'z', 0.005)
+# 幕板（天板の下、脚の間。脚の面より少し内側）
+ap_h, ap_t = 0.11, 0.03
+for sy in (-1, 1):
+    timber('table_apron', 2 * ix - LEG, ap_t, ap_h, desk, (0, sy * (iy - LEG / 2 + ap_t / 2 + 0.012), leg_h - ap_h / 2 - 0.002), 'x', 0.003)
+for sx in (-1, 1):
+    timber('table_apron', 2 * iy - LEG, ap_t, ap_h, desk, (sx * (ix - LEG / 2 + ap_t / 2 + 0.012), 0, leg_h - ap_h / 2 - 0.002), 'y', 0.003)
+# 低い位置の貫（H 形）: 両端の脚をつなぐ横木と、その真ん中をつなぐ長い横木
+st = 0.055
+sz = 0.13
+for sx in (-1, 1):
+    timber('table_stretcher', 2 * iy - LEG, st, st, desk, (sx * ix, 0, sz), 'y', 0.004)
+timber('table_stretcher', 2 * ix - st, st, st, desk, (0, 0, sz), 'x', 0.004)
+# 脚の床に当たるところのフェルト（影を締める）
+for sx in (-1, 1):
+    for sy in (-1, 1):
+        box(LEG - 0.01, 0.004, LEG - 0.01, M['dark'], desk, (sx * ix, 0.002, -sy * iy), bevel=0.001, name='table_foot')
 
 # ---------------- 机の上 ----------------
 PAPER = dict(x=0, y=0.782, z=-1.25, w=0.62, d=0.44)
@@ -360,7 +550,8 @@ def mat_nodes(name):
         n = nt.nodes.new(kind)
         for k, v in kw.items():
             if k.startswith('i_'):
-                n.inputs[k[2:].replace('__', ' ')].default_value = v
+                key = k[2:].replace('__', ' ')
+                n.inputs[int(key) if key.isdigit() else key].default_value = v
             else:
                 setattr(n, k, v)
         return n
