@@ -1081,13 +1081,236 @@ for i, (x, y, r) in enumerate(layout(len(COVERS))):
     box(0.09, 0.028, 0.0012, M['tapeTerra'] if i % 2 else M['tapeSage'], g, (0, SHEET_H / 2 - 0.005, 0.0012), (0, 0, 0.08), bevel=0, name='tape')
 
 # ---------------- イーゼル ----------------
+# ブナ材のスタジオ用 A 形イーゼル。前の 2 本脚と、中央の支柱、後ろ脚（上で真鍮の蝶番）、
+# 画板を受けるトレー（前に縁）、上から画板を押さえるクランプ（真鍮の蝶ねじ）。
+# 画板は合板（切り口に薄い層が見える）。デッサンの紙は厚手の画用紙で、上を 2 つの目玉クリップで留める。
+# 紙の上の絵そのものはサイトで重ねる（掛け合わせで、ここで焼いた紙の陰影と凹凸が絵に乗る）。
+M['beech'] = oak_mat('in_beech', tint=1.1, warm=-0.12)
+
+
+def stick(name, a, b, w, d, parent, mat=None, bevel=0.003):
+    """three の座標（親の中）の a から b へ伸びる角材。w は横幅、d は奥行き"""
+    A = Vector((a[0], -a[2], a[1]))
+    B = Vector((b[0], -b[2], b[1]))
+    x = (B - A)
+    ln = x.length
+    x.normalize()
+    up = Vector((0, 0, 1))
+    y = up.cross(x)
+    if y.length < 1e-4:
+        y = Vector((1, 0, 0))
+    y.normalize()
+    z = x.cross(y)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    bmesh.ops.scale(bm, vec=(ln, d, w), verts=bm.verts)
+    o = from_bm(name, bm)
+    o.data.materials.append(mat or M['beech'])
+    bv = o.modifiers.new('bevel', 'BEVEL')
+    bv.width = bevel
+    bv.segments = 3
+    bv.limit_method = 'ANGLE'
+    bv.harden_normals = True
+    for poly in o.data.polygons:
+        poly.use_smooth = True
+    R = Matrix((x, -z, y)).transposed().to_4x4()  # 右手系（鏡写しにすると書き出しで面の向きが裏返る）
+    o.parent = parent
+    o.matrix_parent_inverse = Matrix.Identity(4)
+    o.matrix_basis = Matrix.Translation((A + B) / 2) @ R
+    IN.objects.link(o)
+    return o
+
+
+def wing_screw(parent, pos, rot=(0, 0, 0), s=1.0):
+    """真鍮の蝶ねじ（座金＋軸＋羽）。pos は three の座標、+Z（three）向きに出る"""
+    g = node('wing', parent, pos, rot)
+    cyl(0.013 * s, 0.013 * s, 0.002, PM['brass'], g, (0, 0, 0.001), (math.pi / 2, 0, 0), seg=32)
+    cyl(0.0045 * s, 0.0045 * s, 0.014, PM['brass'], g, (0, 0, 0.008), (math.pi / 2, 0, 0), seg=24)
+    box(0.034 * s, 0.012 * s, 0.003, PM['brass'], g, (0, 0, 0.015), bevel=0.0012)
+    return g
+
+
+def plywood_mat():
+    m, nt, p, L, N = mat_nodes('in_plywood')
+    tc = N('ShaderNodeTexCoord')
+    sep = N('ShaderNodeSeparateXYZ')
+    L.new(tc.outputs['Object'], sep.inputs[0])
+    nrm = N('ShaderNodeSeparateXYZ')
+    L.new(tc.outputs['Normal'], nrm.inputs[0])
+    # 合板の層（厚さ方向 = Blender の Y）
+    w = N('ShaderNodeTexWave', wave_type='BANDS', bands_direction='Y', i_Scale=0.0, i_Distortion=0.0)
+    lay = N('ShaderNodeMath', operation='MULTIPLY', i_1=330.0)
+    L.new(sep.outputs['Y'], lay.inputs[0])
+    sn = N('ShaderNodeMath', operation='SINE')
+    L.new(lay.outputs['Value'], sn.inputs[0])
+    band = N('ShaderNodeMapRange', i_From__Min=0.2, i_From__Max=0.9, i_To__Min=0.0, i_To__Max=1.0)
+    L.new(sn.outputs['Value'], band.inputs['Value'])
+    edge_c = N('ShaderNodeMix', data_type='RGBA')
+    L.new(band.outputs['Result'], edge_c.inputs['Factor'])
+    edge_c.inputs['A'].default_value = hexc(0xe6d8bf)
+    edge_c.inputs['B'].default_value = hexc(0xa98a63)
+    # 面: 白樺の薄い木目
+    n = N('ShaderNodeTexNoise', i_Scale=3.0, i_Detail=8.0, i_Roughness=0.55)
+    mp = N('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (14.0, 60.0, 1.2)
+    L.new(tc.outputs['Object'], mp.inputs['Vector'])
+    L.new(mp.outputs['Vector'], n.inputs['Vector'])
+    face_c = N('ShaderNodeMix', data_type='RGBA')
+    L.new(n.outputs['Fac'], face_c.inputs['Factor'])
+    face_c.inputs['A'].default_value = hexc(0xd6c7ad)
+    face_c.inputs['B'].default_value = hexc(0xeee5d4)
+    ay = N('ShaderNodeMath', operation='ABSOLUTE')
+    L.new(nrm.outputs['Y'], ay.inputs[0])
+    isface = N('ShaderNodeMapRange', i_From__Min=0.6, i_From__Max=0.8)
+    L.new(ay.outputs['Value'], isface.inputs['Value'])
+    mix = N('ShaderNodeMix', data_type='RGBA')
+    L.new(isface.outputs['Result'], mix.inputs['Factor'])
+    L.new(edge_c.outputs['Result'], mix.inputs['A'])
+    L.new(face_c.outputs['Result'], mix.inputs['B'])
+    L.new(mix.outputs['Result'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.6
+    bump = N('ShaderNodeBump', i_Strength=0.15, i_Distance=0.0005)
+    L.new(n.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    nt.nodes.remove(w)
+    return m
+
+
+def drawing_paper_mat():
+    """厚手の画用紙: わずかに温かい白に、紙の目（細かい凹凸）と、端のかすかな鉛筆の汚れ"""
+    m, nt, p, L, N = mat_nodes('in_drawing_paper')
+    tc = N('ShaderNodeTexCoord')
+    n = N('ShaderNodeTexNoise', i_Scale=1400.0, i_Detail=3.0, i_Roughness=0.7)
+    L.new(tc.outputs['Object'], n.inputs['Vector'])
+    fib = N('ShaderNodeTexNoise', i_Scale=90.0, i_Detail=6.0)
+    L.new(tc.outputs['Object'], fib.inputs['Vector'])
+    c = N('ShaderNodeMix', data_type='RGBA')
+    L.new(fib.outputs['Fac'], c.inputs['Factor'])
+    c.inputs['A'].default_value = hexc(0xf2efe7)
+    c.inputs['B'].default_value = hexc(0xfbf9f4)
+    L.new(c.outputs['Result'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.9
+    p.inputs['Specular IOR Level'].default_value = 0.2
+    bump = N('ShaderNodeBump', i_Strength=0.35, i_Distance=0.0003)
+    L.new(n.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+M['plywood'] = plywood_mat()
+M['dpaper'] = drawing_paper_mat()
+M['clip_black'] = flat('in_clip', 0x1b1b1d, 0.35, metal=0.6)
+M['steel'] = brushed_metal('in_steel', 0xd4d4d2, 0.22)
+
 easel = node('easel', pos=(1.75, 0, -0.55), rot=(0, -0.55, 0))
-box(0.035, 1.85, 0.025, M['wood'], easel, (-0.28, 0.9, 0), (0, 0, -0.1), bevel=0.004)
-box(0.035, 1.85, 0.025, M['wood'], easel, (0.28, 0.9, 0), (0, 0, 0.1), bevel=0.004)
-box(0.03, 1.7, 0.025, M['wood'], easel, (0, 0.85, -0.32), (-0.2, 0, 0), bevel=0.004)
-box(0.7, 0.025, 0.06, M['wood'], easel, (0, 0.78, 0.04), bevel=0.004)
-box(0.74, 0.92, 0.025, M['white'], easel, (0, 1.252, 0.05), (-0.06, 0, 0), bevel=0.003, name='canvas')
-plane(0.72, 0.9, image_mat('in_portrait', f'{REPO}/public/atelier/portrait.webp', 0.8), easel, (0, 1.252, 0.064), (-0.06, 0, 0), name='portrait')
+# 前の 2 本脚（上で寄る A 形）と、後ろ脚
+for sx in (-1, 1):
+    stick('easel_leg', (sx * 0.31, 0, 0.1), (sx * 0.075, 1.93, -0.035), 0.042, 0.03, easel)
+stick('easel_backleg', (0, 1.86, -0.075), (0, 0.0, -0.62), 0.04, 0.028, easel)
+# 中央の支柱（画板と同じ傾き）
+TILT = -0.06
+# 下の横木（脚と支柱をつなぐ）と後ろ脚への突っ張り
+stick('easel_rail', (-0.265, 0.42, 0.1), (0.265, 0.42, 0.1), 0.035, 0.03, easel)
+stick('easel_rail', (-0.13, 1.6, 0.02), (0.13, 1.6, 0.02), 0.03, 0.026, easel)
+stick('easel_stay', (0, 0.42, 0.06), (0, 0.42, -0.5), 0.026, 0.02, easel)
+for sx in (-1, 1):
+    wing_screw(easel, (sx * 0.24, 0.42, 0.115), s=0.8)
+# 後ろ脚の真鍮の蝶番
+box(0.05, 0.06, 0.003, PM['brass'], easel, (0, 1.86, -0.06), (-0.3, 0, 0), bevel=0.001, name='easel_hinge')
+
+face = node('easel_face', easel, (0, 1.25, 0.05), (TILT, 0, 0))
+# 中央の支柱（画板の後ろ。下の横木から画板の上のクランプまで）
+stick('easel_mast', (0, -0.83, -0.035), (0, 0.83, -0.035), 0.05, 0.035, face)
+# 画板（合板 18mm）
+BW, BH, BT = 0.74, 0.92, 0.018
+bb = bmesh.new()
+bmesh.ops.create_cube(bb, size=1.0)
+bmesh.ops.scale(bb, vec=(BW, BT, BH), verts=bb.verts)
+board = from_bm('easel_board', bb)
+board.data.materials.append(M['plywood'])
+bv = board.modifiers.new('bevel', 'BEVEL')
+bv.width = 0.0015
+bv.segments = 2
+board.parent = face
+board.matrix_parent_inverse = Matrix.Identity(4)
+board.location = (0, 0.0, 0)
+IN.objects.link(board)
+# トレー（画板の下を受ける。前に縁があり、鉛筆と練り消しが置いてある）
+ty = -BH / 2 - 0.012
+box(0.8, 0.024, 0.1, M['beech'], face, (0, ty, 0.03), bevel=0.003, name='easel_tray')
+box(0.8, 0.03, 0.012, M['beech'], face, (0, ty + 0.02, 0.074), bevel=0.003, name='easel_tray')
+box(0.07, 0.07, 0.04, M['beech'], face, (0, ty - 0.045, -0.035), bevel=0.003, name='easel_tray')
+wing_screw(face, (0, ty - 0.045, -0.055), (0, math.pi, 0))
+p_ = pencil('easel_pencil', 0.15, 'pblack')
+place_in(p_, face, (-0.22, -0.065, ty + 0.0156), (1, -0.18, 0), 0.4)
+p2 = pencil('easel_pencil', 0.11, 'pgreen')
+place_in(p2, face, (0.08, -0.05, ty + 0.0156), (1, 0.12, 0), 1.0)
+gum = bmesh.new()
+bmesh.ops.create_icosphere(gum, subdivisions=3, radius=0.014)
+for v in gum.verts:
+    v.co.x *= 1.5
+    v.co.z *= 0.55
+    v.co += Vector((0, 0, 0)) + v.co.normalized() * 0.0012 * math.sin(v.co.x * 900)
+gum_o = from_bm('easel_gum', gum)
+gum_o.data.materials.append(flat('in_gum', 0x8f9093, 0.8))
+for poly in gum_o.data.polygons:
+    poly.use_smooth = True
+gum_o.parent = face
+gum_o.matrix_parent_inverse = Matrix.Identity(4)
+gum_o.location = (0.24, -0.05, ty + 0.012 + 0.007)
+IN.objects.link(gum_o)
+# 上のクランプ（支柱を滑る木のブロックと、画板の上端を押さえる爪）
+cy_ = BH / 2 + 0.03
+box(0.09, 0.07, 0.05, M['beech'], face, (0, cy_, -0.035), bevel=0.003, name='easel_clamp')
+box(0.09, 0.022, 0.05, M['beech'], face, (0, cy_ - 0.016, 0.012), bevel=0.003, name='easel_clamp')
+wing_screw(face, (0, cy_, -0.06), (0, math.pi, 0))
+
+# 画用紙（0.64 × 0.80）。紙はかすかに波打つ。上の 2 か所を目玉クリップで留める
+PW, PH = 0.64, 0.80
+PY = 0.04  # 紙は画板の上寄り（上端をクリップで挟む）
+pb = bmesh.new()
+nx, ny = 64, 80
+vs = []
+for j in range(ny + 1):
+    row = []
+    for i in range(nx + 1):
+        u, v = i / nx, j / ny
+        x = (u - 0.5) * PW
+        y = (v - 0.5) * PH + PY
+        # 紙の波打ち（クリップの近くは押さえられて平ら）
+        wv = 0.0011 * math.sin(u * 7.0 + 0.7) * math.sin(v * 5.0 + 0.3) + 0.0006 * math.sin(u * 17 + v * 11)
+        wv *= min(1.0, (1 - v) * 4)
+        row.append(pb.verts.new((x, -(BT / 2 + 0.0004 + 0.0019 + wv), y)))
+    vs.append(row)
+for j in range(ny):
+    for i in range(nx):
+        f = pb.faces.new((vs[j][i], vs[j][i + 1], vs[j + 1][i + 1], vs[j + 1][i]))
+        f.smooth = True
+bmesh.ops.recalc_face_normals(pb, faces=pb.faces)
+for f in pb.faces:
+    if f.normal.y > 0:
+        f.normal_flip()
+paper_o = from_bm('easel_paper', pb)
+paper_o.data.materials.append(M['dpaper'])
+paper_o.parent = face
+paper_o.matrix_parent_inverse = Matrix.Identity(4)
+IN.objects.link(paper_o)
+# 目玉クリップ（黒い鋼の本体と、銀色の持ち手）
+for sx in (-1, 1):
+    g = node('easel_clip', face, (sx * 0.2, BH / 2 - 0.01, 0.0))
+    box(0.05, 0.032, 0.006, M['clip_black'], g, (0, 0, BT / 2 + 0.004), bevel=0.0015)
+    box(0.05, 0.032, 0.006, M['clip_black'], g, (0, 0, -BT / 2 - 0.004), bevel=0.0015)
+    box(0.05, 0.008, BT + 0.012, M['clip_black'], g, (0, 0.017, 0), bevel=0.002)
+    for sx2 in (-1, 1):
+        stick('easel_clip_wire', (sx2 * 0.02, 0.02, BT / 2 + 0.006), (sx2 * 0.017, 0.05, BT / 2 + 0.018), 0.0024, 0.0024, g, M['steel'], bevel=0.0008)
+        stick('easel_clip_wire', (sx2 * 0.02, 0.02, -BT / 2 - 0.006), (sx2 * 0.017, 0.045, -BT / 2 - 0.03), 0.0024, 0.0024, g, M['steel'], bevel=0.0008)
+    stick('easel_clip_wire', (-0.017, 0.05, BT / 2 + 0.018), (0.017, 0.05, BT / 2 + 0.018), 0.0024, 0.0024, g, M['steel'], bevel=0.0008)
+    stick('easel_clip_wire', (-0.017, 0.045, -BT / 2 - 0.03), (0.017, 0.045, -BT / 2 - 0.03), 0.0024, 0.0024, g, M['steel'], bevel=0.0008)
+# 絵（サイトでは重ねて描く。ここは確認用で、焼き込みには入れない）
+plane(PW, PH, image_mat('in_portrait', f'{REPO}/public/atelier/portrait.webp', 0.8), face, (0, PY, 0.0135), name='portrait')
+# 下の角はマスキングテープで軽く留める
+for sx in (-1, 1):
+    box(0.06, 0.022, 0.0012, M['tapeSage'], face, (sx * (PW / 2 - 0.012), -PH / 2 + PY + 0.008, BT / 2 + 0.0016), (0, 0, sx * 0.75), bevel=0, name='easel_tape')
 
 # ---------------- ラグ ----------------
 box(1.9, 0.008, 1.35, M['rug'], pos=(0.05, 0.004, -0.95), bevel=0.003, name='rug')

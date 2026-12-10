@@ -1,7 +1,7 @@
 // アトリエの空間。部屋の中は Blender で作り込み、光と質感を画像に焼き込んだ glTF（public/atelier/interior*.glb）を読み込む。
 // 作り方は scripts/atelier-blender/ を参照。単位はメートル。床 y=0、奥の壁 z=-2、左の壁 x=-2.6。机は奥の壁に付けて置く。
 //
-// 壁に貼る作品の紙・イーゼルの肖像・筆立てのガラスだけは、ここで描く（作品が増えると壁の紙も増えるため）。
+// 壁に貼る作品の紙とイーゼルの肖像だけは、ここで描く（作品が増えると壁の紙も増えるため）。
 import { PALETTE } from './palette';
 import { buildExterior, preloadExterior } from './exterior';
 import {
@@ -15,6 +15,7 @@ import {
   SRGBColorSpace,
   Texture,
   TextureLoader,
+  MultiplyBlending,
 } from 'three';
 
 /** PC 用と、スマホ用（画像を半分の大きさにしたもの） */
@@ -190,10 +191,24 @@ export function buildAtelier(opts: {
     port.colorSpace = SRGBColorSpace;
     port.anisotropy = 8;
     disposables.push(port);
-    const face = new Mesh(track(new PlaneGeometry(0.72, 0.9)), img(port));
-    face.position.set(0, 1.252, 0.0635);
-    face.rotation.x = -0.06;
-    easel.add(face);
+    // 絵は焼き込んだ画用紙の上に「掛け合わせ」で重ねる。紙の白いところは紙の陰影と凹凸がそのまま見え、鉛筆の線だけが乗る
+    const board = new Group();
+    board.position.set(0, 1.25, 0.05);
+    board.rotation.x = -0.06;
+    const drawing = new MeshBasicMaterial({
+      map: port,
+      color: new Color(1.06, 1.06, 1.06),
+      blending: MultiplyBlending,
+      transparent: true,
+      premultipliedAlpha: true,
+      depthWrite: false,
+      fog: false,
+    });
+    const face = new Mesh(track(new PlaneGeometry(0.64, 0.8)), track(drawing));
+    face.position.set(0, 0.04, 0.014);
+    face.renderOrder = 1;
+    board.add(face);
+    easel.add(board);
     easel.rotation.y = -0.55;
     place(easel, 1.75, 0, -0.55, interior);
   }

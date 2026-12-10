@@ -45,7 +45,7 @@ for o in list(IN.all_objects):
 # いちばん上の親の名前で分ける（それ以外は小物）
 GROUPS = {
     'Shell': {'floor', 'ceiling', 'wall_back_in', 'wall_right_in', 'wall_left_in', 'window', 'skirting'},
-    'Furniture': {'paper', 'paper_stack', 'easel', 'rug', 'rug_line', 'shelf'},
+    'Furniture': {'paper', 'paper_stack', 'rug', 'rug_line', 'shelf'},
     # デスクライトは目に入りやすいので、ひとつだけで 1 枚の画像を使い、細かく焼く
     'Lamp': {'desk_lamp_arm_01_holder', 'lamp_stand'},
     # 椅子も手前に大きく映るので、ひとつで 1 枚の画像を使う
@@ -54,9 +54,10 @@ GROUPS = {
     'Pens': {'pen_cup', 'desk_brush', 'ink'},
     # テーブルは部屋の主役なので、ひとつで 1 枚の大きな画像を使う
     'Table': {'table'},
+    'Easel': {'easel'},
 }
-SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 2048, 'Table': 4096}
-SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256, 'Pens': 256, 'Table': 256}
+SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 2048, 'Table': 4096, 'Easel': 4096}
+SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256, 'Pens': 256, 'Table': 256, 'Easel': 256}
 if QUICK:
     SIZES = {k: v // 4 for k, v in SIZES.items()}
     SAMPLES = {k: 24 for k in SAMPLES}
