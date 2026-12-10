@@ -55,9 +55,11 @@ GROUPS = {
     # テーブルは部屋の主役なので、ひとつで 1 枚の大きな画像を使う
     'Table': {'table'},
     'Easel': {'easel'},
+    # イーゼルの受け皿は小さいが目に入るので、1 枚の画像で細かく焼く
+    'Tray': {'easel_tray'},
 }
-SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 2048, 'Table': 4096, 'Easel': 4096}
-SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256, 'Pens': 256, 'Table': 256, 'Easel': 256}
+SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 2048, 'Table': 4096, 'Easel': 4096, 'Tray': 2048}
+SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256, 'Pens': 256, 'Table': 256, 'Easel': 256, 'Tray': 256}
 if QUICK:
     SIZES = {k: v // 4 for k, v in SIZES.items()}
     SAMPLES = {k: 24 for k in SAMPLES}

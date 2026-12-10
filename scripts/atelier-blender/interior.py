@@ -1235,30 +1235,92 @@ board.parent = face
 board.matrix_parent_inverse = Matrix.Identity(4)
 board.location = (0, 0.0, 0)
 IN.objects.link(board)
-# トレー（画板の下を受ける。前に縁があり、鉛筆と練り消しが置いてある）
-ty = -BH / 2 - 0.012
-box(0.8, 0.024, 0.1, M['beech'], face, (0, ty, 0.03), bevel=0.003, name='easel_tray')
-box(0.8, 0.03, 0.012, M['beech'], face, (0, ty + 0.02, 0.074), bevel=0.003, name='easel_tray')
-box(0.07, 0.07, 0.04, M['beech'], face, (0, ty - 0.045, -0.035), bevel=0.003, name='easel_tray')
-wing_screw(face, (0, ty - 0.045, -0.055), (0, math.pi, 0))
-p_ = pencil('easel_pencil', 0.15, 'pblack')
-place_in(p_, face, (-0.22, -0.065, ty + 0.0156), (1, -0.18, 0), 0.4)
-p2 = pencil('easel_pencil', 0.11, 'pgreen')
-place_in(p2, face, (0.08, -0.05, ty + 0.0156), (1, 0.12, 0), 1.0)
+# トレー（画板の下を受ける棚）。小さいが目に入るので、別の物として細かく焼く（bake の Tray グループ）。
+# 奥行き 10cm の棚板に、厚さ 1.6cm で 4cm 立ち上がる前の縁（上は丸い）、両端の板、下に支柱へつなぐ支え。
+# 上には鉛筆 2 本、短くなった鉛筆、木炭、練り消し、紙の巻かれた消しゴム。棚板には鉛筆の粉の汚れ。
+def tray_wood():
+    m = oak_mat('in_tray_wood', tint=1.1, warm=-0.12)
+    nt = m.node_tree
+    L = nt.links
+    p = nt.nodes['Principled BSDF']
+    base = p.inputs['Base Color'].links[0].from_socket
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    n = nt.nodes.new('ShaderNodeTexNoise')
+    n.inputs['Scale'].default_value = 35.0
+    n.inputs['Detail'].default_value = 8.0
+    L.new(tc.outputs['Object'], n.inputs['Vector'])
+    r = nt.nodes.new('ShaderNodeMapRange')
+    r.inputs['From Min'].default_value = 0.5
+    r.inputs['From Max'].default_value = 0.75
+    r.inputs['To Max'].default_value = 0.55
+    L.new(n.outputs['Fac'], r.inputs['Value'])
+    mix = nt.nodes.new('ShaderNodeMix')
+    mix.data_type = 'RGBA'
+    mix.blend_type = 'MULTIPLY'
+    L.new(r.outputs['Result'], mix.inputs['Factor'])
+    L.new(base, mix.inputs['A'])
+    mix.inputs['B'].default_value = (0.32, 0.32, 0.34, 1)
+    L.new(mix.outputs['Result'], p.inputs['Base Color'])
+    return m
+
+
+M['tray_wood'] = tray_wood()
+TW_ = M['tray_wood']
+tray_root = node('easel_tray', pos=(1.75, 0, -0.55), rot=(0, -0.55, 0))
+tf = node('easel_tray_face', tray_root, (0, 1.25, 0.05), (TILT, 0, 0))
+ST = -BH / 2 - 0.001  # 棚板の上面（画板が載る）
+SD0, SD1 = -0.014, 0.098  # 棚板の奥と手前
+TWID = 0.84
+LIP_T, LIP_H = 0.015, 0.017
+LIP_Z = SD1 - 0.007 - LIP_T / 2  # 縁は棚板の上に載せ、棚板の前の端を 7mm 見せる（段になって影が出る）
+box(TWID, 0.02, SD1 - SD0, TW_, tf, (0, ST - 0.01, (SD0 + SD1) / 2), bevel=0.004, name='tray_shelf')
+box(TWID - 0.02, LIP_H + 0.001, LIP_T, TW_, tf, (0, ST - 0.001 + (LIP_H + 0.001) / 2, LIP_Z), bevel=0.0055, name='tray_lip')
+for sx in (-1, 1):
+    box(0.012, LIP_H + 0.004, LIP_Z - LIP_T / 2 - SD0 - 0.002, TW_, tf, (sx * (TWID / 2 - 0.016), ST - 0.001 + (LIP_H + 0.004) / 2, (SD0 + LIP_Z - LIP_T / 2) / 2 + 0.001), bevel=0.003, name='tray_end')
+# 下の支え（支柱へのブロックと、斜めの支え 2 本）
+box(0.07, 0.075, 0.05, M['beech'], tf, (0, ST - 0.02 - 0.0375, -0.035), bevel=0.003, name='tray_block')
+wing_screw(tf, (0, ST - 0.02 - 0.04, -0.06), (0, math.pi, 0))
+for sx in (-1, 1):
+    stick('tray_brace', (sx * 0.2, ST - 0.022, 0.07), (sx * 0.03, ST - 0.1, -0.02), 0.022, 0.018, tf)
+# 載っているもの（Blender の座標: x, -z, y）
+LY = ST + 0.0034  # 寝かせた鉛筆の中心の高さ
+def lay(o, x, z, ang, spin):
+    place_in(o, tf, (x, -z, LY), (math.cos(ang), -math.sin(ang), 0), spin)
+_pb = pencil('tray_pencil', 0.17, 'pblack', eraser=True)
+_a = Vector((-0.3, -0.006, ST + 0.0034))
+_b = Vector((-0.17, -LIP_Z, ST + LIP_H + 0.0036))
+place_in(_pb, tf, _a, _b - _a, 0.35)
+lay(pencil('tray_pencil', 0.125, 'pgreen'), -0.03, 0.022, -0.06, 1.2)
+lay(pencil('tray_pencil', 0.058, 'pgreen'), 0.2, 0.045, 0.25, 0.7)
+# 木炭（ごつごつした黒い棒）
+ch = bmesh.new()
+bmesh.ops.create_cone(ch, cap_ends=True, segments=10, radius1=0.0042, radius2=0.0038, depth=0.07)
+crnd = random.Random(5)
+for v in ch.verts:
+    v.co.x += crnd.uniform(-0.0006, 0.0006)
+    v.co.y += crnd.uniform(-0.0006, 0.0006)
+ch_o = from_bm('tray_charcoal', ch)
+ch_o.data.materials.append(flat('in_charcoal', 0x1a1918, 0.92))
+place_in(ch_o, tf, (0.075, -0.042, ST + 0.0042), (math.cos(0.4), -math.sin(0.4), 0), 0.0)
+# 練り消し
 gum = bmesh.new()
-bmesh.ops.create_icosphere(gum, subdivisions=3, radius=0.014)
+bmesh.ops.create_icosphere(gum, subdivisions=3, radius=0.012)
 for v in gum.verts:
-    v.co.x *= 1.5
-    v.co.z *= 0.55
-    v.co += Vector((0, 0, 0)) + v.co.normalized() * 0.0012 * math.sin(v.co.x * 900)
-gum_o = from_bm('easel_gum', gum)
+    v.co.x *= 1.45
+    v.co.z *= 0.62
+    v.co += v.co.normalized() * 0.001 * math.sin(v.co.x * 700 + v.co.y * 400)
+gum_o = from_bm('tray_gum', gum)
 gum_o.data.materials.append(flat('in_gum', 0x8f9093, 0.8))
 for poly in gum_o.data.polygons:
     poly.use_smooth = True
-gum_o.parent = face
+gum_o.parent = tf
 gum_o.matrix_parent_inverse = Matrix.Identity(4)
-gum_o.location = (0.24, -0.05, ty + 0.012 + 0.007)
+gum_o.location = (0.31, -0.03, ST + 0.0072)
 IN.objects.link(gum_o)
+# 紙の巻かれたプラスチック消しゴム（角が少し丸く減っている）
+er = node('tray_eraser', tf, (0.145, ST + 0.021, 0.026), (0, 0.5, math.pi / 2))
+box(0.042, 0.012, 0.02, flat('in_eraser_white', 0xf3f2ee, 0.7), er, bevel=0.0025, name='tray_eraser_body')
+box(0.026, 0.0128, 0.0208, flat('in_eraser_sleeve', 0x3d5a80, 0.55), er, (0.006, 0, 0), bevel=0.0006, name='tray_eraser_sleeve')
 # 上のクランプ（支柱を滑る木のブロックと、画板の上端を押さえる爪）
 cy_ = BH / 2 + 0.03
 box(0.09, 0.07, 0.05, M['beech'], face, (0, cy_, -0.035), bevel=0.003, name='easel_clamp')
