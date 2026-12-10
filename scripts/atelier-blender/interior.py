@@ -1279,7 +1279,7 @@ for j in range(ny + 1):
         y = (v - 0.5) * PH + PY
         # 紙の波打ち（クリップの近くは押さえられて平ら）
         wv = 0.0011 * math.sin(u * 7.0 + 0.7) * math.sin(v * 5.0 + 0.3) + 0.0006 * math.sin(u * 17 + v * 11)
-        wv *= min(1.0, (1 - v) * 4)
+        wv *= min(1.0, (1 - v) * 4) * min(1.0, v * 7)
         row.append(pb.verts.new((x, -(BT / 2 + 0.0004 + 0.0019 + wv), y)))
     vs.append(row)
 for j in range(ny):
@@ -1308,9 +1308,96 @@ for sx in (-1, 1):
     stick('easel_clip_wire', (-0.017, 0.045, -BT / 2 - 0.03), (0.017, 0.045, -BT / 2 - 0.03), 0.0024, 0.0024, g, M['steel'], bevel=0.0008)
 # 絵（サイトでは重ねて描く。ここは確認用で、焼き込みには入れない）
 plane(PW, PH, image_mat('in_portrait', f'{REPO}/public/atelier/portrait.webp', 0.8), face, (0, PY, 0.0135), name='portrait')
-# 下の角はマスキングテープで軽く留める
+# 下の角はマスキングテープで留める。テープは紙の角に斜めにまたがり、紙の上から画板の上へ段差に沿って下りる。
+# 両端は手でちぎった形（ぎざぎざ）、表面は和紙のような細かい縮み（クレープ）。
+def tape_mat():
+    m, nt, p, L, N = mat_nodes('in_masking_tape')
+    tc = N('ShaderNodeTexCoord')
+    crepe = N('ShaderNodeTexWave', wave_type='BANDS', bands_direction='X', i_Scale=0.0, i_Distortion=6.0, i_Detail=3.0)
+    mp = N('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (900.0, 40.0, 1.0)
+    L.new(tc.outputs['UV'], mp.inputs['Vector'])
+    L.new(mp.outputs['Vector'], crepe.inputs['Vector'])
+    crepe.inputs['Scale'].default_value = 1.0
+    n = N('ShaderNodeTexNoise', i_Scale=40.0, i_Detail=4.0)
+    L.new(tc.outputs['UV'], n.inputs['Vector'])
+    c = N('ShaderNodeMix', data_type='RGBA')
+    L.new(n.outputs['Fac'], c.inputs['Factor'])
+    c.inputs['A'].default_value = hexc(0xe2d3ad)
+    c.inputs['B'].default_value = hexc(0xeadfc0)
+    L.new(c.outputs['Result'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.62
+    p.inputs['Specular IOR Level'].default_value = 0.35
+    # 薄い紙なので、光が少し透ける
+    p.inputs['Subsurface Weight'].default_value = 0.15
+    p.inputs['Subsurface Radius'].default_value = (0.002, 0.0018, 0.0012)
+    bump = N('ShaderNodeBump', i_Strength=0.18, i_Distance=0.0002)
+    L.new(crepe.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+M['mtape'] = tape_mat()
+PAPER_Z = BT / 2 + 0.0004 + 0.0019  # 紙の表（下の端は波打たない）
+BOARD_Z = BT / 2
+trnd = random.Random(7)
 for sx in (-1, 1):
-    box(0.06, 0.022, 0.0012, M['tapeSage'], face, (sx * (PW / 2 - 0.012), -PH / 2 + PY + 0.008, BT / 2 + 0.0016), (0, 0, sx * 0.75), bevel=0, name='easel_tape')
+    cx, cy = sx * PW / 2, -PH / 2 + PY  # 紙の角
+    ang = sx * 0.78 + trnd.uniform(-0.08, 0.08)  # 角を斜めに横切る
+    TL, TW = 0.072 + trnd.uniform(-0.006, 0.006), 0.024
+    ux, uy = math.cos(ang), math.sin(ang)  # テープの長さの向き
+    vx, vy = -uy, ux  # 幅の向き
+    # 中心は角より少し紙の内側
+    ox, oy = cx - sx * 0.006, cy + 0.006
+    nu, nv = 48, 20
+    tb_ = bmesh.new()
+    uvl = tb_.loops.layers.uv.new('UVMap')
+    # ちぎった端: 両端の形をぎざぎざに
+    def tear():
+        a_, out = 0.0, []
+        for _ in range(nv + 1):
+            a_ = 0.55 * a_ + trnd.uniform(-0.0016, 0.0016)
+            out.append(a_)
+        return out
+    tear0, tear1 = tear(), tear()
+    grid = []
+    for j in range(nv + 1):
+        row = []
+        w = (j / nv - 0.5) * TW
+        for i in range(nu + 1):
+            u = (i / nu - 0.5) * TL
+            if i == 0:
+                u += tear0[j]
+            elif i == nu:
+                u += tear1[j]
+            x = ox + ux * u + vx * w
+            y = oy + uy * u + vy * w
+            # 紙の端からの距離（内側が正）。段差は 2mm の幅でなめらかに下りる
+            d = min(PW / 2 - abs(x), y - cy)
+            t = max(0.0, min(1.0, (d + 0.001) / 0.003))
+            t = t * t * (3 - 2 * t)
+            z = BOARD_Z + 0.00035 + (PAPER_Z - BOARD_Z) * t
+            row.append((tb_.verts.new((x, -z, y)), (i / nu, j / nv)))
+        grid.append(row)
+    for j in range(nv):
+        for i in range(nu):
+            q = (grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i])
+            f = tb_.faces.new([e[0] for e in q])
+            f.smooth = True
+            for lp, e in zip(f.loops, q):
+                lp[uvl].uv = e[1]
+    bmesh.ops.recalc_face_normals(tb_, faces=tb_.faces)
+    for f in tb_.faces:
+        if f.normal.y > 0:
+            f.normal_flip()
+    to = from_bm('easel_tape', tb_)
+    to.data.materials.append(M['mtape'])
+    so = to.modifiers.new('sol', 'SOLIDIFY')
+    so.thickness = 0.00012
+    so.offset = 1.0
+    to.parent = face
+    to.matrix_parent_inverse = Matrix.Identity(4)
+    IN.objects.link(to)
 
 # ---------------- ラグ ----------------
 box(1.9, 0.008, 1.35, M['rug'], pos=(0.05, 0.004, -0.95), bevel=0.003, name='rug')
