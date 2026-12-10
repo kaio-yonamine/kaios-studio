@@ -1461,6 +1461,96 @@ for sx in (-1, 1):
     to.matrix_parent_inverse = Matrix.Identity(4)
     IN.objects.link(to)
 
+# ---------------- 扉の側の壁と、郵便受け ----------------
+# 扉のある壁（手前の壁）の内側。外観の看板の下の投函口（cottage.py の mail_plate: x=1.33、高さ 1.08）の裏に、
+# 真鍮の内側の板と、投函口から落ちた手紙を受ける木の箱を付ける。箱には届いた手紙が入っていて、1 通は投函口から差し込まれたところ。
+front_in = box(RW, H, 0.01, M['wall'], pos=(RCX, H / 2, z1 - E), bevel=0, name='wall_front_in')
+DOOR_X0, DOOR_X1, DOOR_H = 0.05 - 0.5, 0.05 + 0.5, 2.15  # cottage.py の扉の穴（CX±DW/2、DH）
+cut(front_in, DOOR_X0, DOOR_X1, -z1 - 0.3, -z1 + 0.3, -0.1, DOOR_H)
+box(DOOR_X0 - x0, 0.08, 0.015, M['white'], pos=((x0 + DOOR_X0) / 2, 0.04, z1 - 0.012), name='skirting')
+box(x1 - DOOR_X1, 0.08, 0.015, M['white'], pos=((DOOR_X1 + x1) / 2, 0.04, z1 - 0.012), name='skirting')
+
+MAIL_X, MAIL_Y = 1.33, 1.08
+M['env_white'] = flat('in_env_white', 0xf6f4ee, 0.82, spec=0.25)
+M['env_cream'] = flat('in_env_cream', 0xefe4cc, 0.82, spec=0.25)
+M['env_kraft'] = flat('in_env_kraft', 0xc49a6c, 0.85, spec=0.2)
+M['ink_blue'] = flat('in_ink_blue', 0x24304a, 0.6)
+M['stamp_red'] = flat('in_stamp_red', P['terracotta'], 0.6)
+M['stamp_sage'] = flat('in_stamp_sage', P['sageDeep'], 0.6)
+M['slot_dark'] = flat('in_slot_dark', 0x141210, 0.9)
+
+
+def envelope(parent, pos, rot, w, h, mat, stamp=None, seed=0):
+    """立てた封筒（下の辺の中央が原点、表は +z）。宛名の線と切手と消印"""
+    r = random.Random(seed)
+    g = node('mail_env', parent, pos, rot)
+    box(w, h, 0.0022, M[mat], g, (0, h / 2, 0), bevel=0.0006)
+    # 裏のふた（三角）は裏側なので、表には宛名だけ
+    for k in range(3):
+        lw = w * r.uniform(0.32, 0.46)
+        box(lw, 0.0022, 0.0003, M['ink_blue'], g, (-w * 0.08 + r.uniform(-0.004, 0.004), h * (0.46 - k * 0.13), 0.00125), (0, 0, r.uniform(-0.03, 0.03)), bevel=0)
+    if stamp:
+        sx_, sy_ = w / 2 - 0.02, h - 0.022
+        box(0.026, 0.03, 0.0004, M['env_white'], g, (sx_, sy_, 0.0013), bevel=0)
+        box(0.021, 0.025, 0.0004, M[stamp], g, (sx_, sy_, 0.0016), bevel=0)
+        for k in range(3):  # 消印の波線
+            box(0.034, 0.0011, 0.0003, M['ink_blue'], g, (sx_ - 0.03, sy_ + 0.008 - k * 0.006, 0.0014), (0, 0, 0.05 * (k - 1)), bevel=0)
+    return g
+
+
+# 郵便受けの真鍮は、つやを抑えた古い真鍮（強いつやは焼き込むと白く飛ぶ）
+M['mail_brass'] = flat('in_mail_brass', 0xa38b62, 0.34, metal=0.95)
+mail = node('mailbox', pos=(MAIL_X, 0, z1 - E - 0.005), rot=(0, math.pi, 0))
+# 内側の真鍮の板と、投函口（暗いすき間）、内側のふた（少し開いている）
+box(0.42, 0.13, 0.006, M['mail_brass'], mail, (0, MAIL_Y, 0.003), bevel=0.002, name='mail_inner_plate')
+box(0.34, 0.044, 0.0015, M['slot_dark'], mail, (0, MAIL_Y + 0.015, 0.0062), bevel=0, name='mail_slot')
+hinge = node('mail_inner_flap', mail, (0, MAIL_Y + 0.037, 0.008), (-0.55, 0, 0))
+box(0.35, 0.05, 0.0025, M['mail_brass'], hinge, (0, -0.025, 0.0013), bevel=0.001)
+# 投函口から差し込まれた封筒（半分ほど部屋の中へ出ている）
+slot_env = node('mail_env_in', mail, (0.02, MAIL_Y + 0.016, 0.004), (-1.05, 0, 0.04))
+envelope(slot_env, (0, -0.075, 0), (0, 0, 0), 0.2, 0.1, 'env_white', 'stamp_red', seed=3)
+
+# 受け箱（ブナ）: 背板・底・前板（低め）・横は台形
+BXW, BXD, BXH, BXF = 0.46, 0.15, 0.27, 0.13  # 幅・奥行き・背の高さ・前の高さ
+BY0 = MAIL_Y - 0.075 - BXH  # 箱の底
+box(BXW, BXH, 0.012, M['beech'], mail, (0, BY0 + BXH / 2, 0.006), bevel=0.002, name='mail_box')
+box(BXW - 0.024, 0.014, BXD - 0.024, M['beech'], mail, (0, BY0 + 0.007, 0.012 + (BXD - 0.024) / 2), bevel=0.0015, name='mail_box')
+box(BXW, BXF, 0.014, M['beech'], mail, (0, BY0 + BXF / 2, BXD - 0.007), bevel=0.003, name='mail_box')
+for sx in (-1, 1):
+    sb = bmesh.new()
+    # 三 の座標 (z, y) の台形を、Blender の (x, -z, y) で作る
+    prof = [(0.0, 0.0), (BXD, 0.0), (BXD, BXF), (0.012, BXH)]
+    xs = (sx * (BXW / 2 - 0.012), sx * BXW / 2)
+    vv = [[sb.verts.new((xx, -zz, BY0 + yy)) for (zz, yy) in prof] for xx in xs]
+    sb.faces.new(vv[0])
+    sb.faces.new(vv[1][::-1])
+    for i in range(4):
+        j = (i + 1) % 4
+        sb.faces.new((vv[0][i], vv[1][i], vv[1][j], vv[0][j]))
+    bmesh.ops.recalc_face_normals(sb, faces=sb.faces)
+    so = from_bm('mail_box_side', sb)
+    so.data.materials.append(M['beech'])
+    bvs = so.modifiers.new('bevel', 'BEVEL')
+    bvs.width = 0.0025
+    bvs.segments = 3
+    bvs.limit_method = 'ANGLE'
+    bvs.harden_normals = True
+    for poly in so.data.polygons:
+        poly.use_smooth = True
+    so.parent = mail
+    so.matrix_parent_inverse = Matrix.Identity(4)
+    IN.objects.link(so)
+# 前板の真鍮の名札
+box(0.11, 0.028, 0.002, M['mail_brass'], mail, (0, BY0 + BXF * 0.55, BXD + 0.001), bevel=0.0008, name='mail_label')
+# 箱を壁に留める真鍮のねじ
+for sx in (-1, 1):
+    cyl(0.005, 0.005, 0.003, M['mail_brass'], mail, (sx * 0.17, BY0 + BXH - 0.03, 0.0135), (math.pi / 2, 0, 0), seg=16, name='mail_screw')
+# 届いた手紙（底に立てかけて、背板へもたれる）
+FY = BY0 + 0.014
+envelope(mail, (-0.1, FY, 0.04), (-0.16, 0, 0.02), 0.22, 0.11, 'env_cream', 'stamp_sage', seed=1)
+envelope(mail, (0.06, FY, 0.075), (-0.22, 0, -0.03), 0.2, 0.1, 'env_kraft', 'stamp_red', seed=2)
+envelope(mail, (0.11, FY, 0.105), (-0.3, 0, 0.05), 0.15, 0.105, 'env_white', None, seed=4)
+
 # ---------------- ラグ ----------------
 box(1.9, 0.008, 1.35, M['rug'], pos=(0.05, 0.004, -0.95), bevel=0.003, name='rug')
 for dz in (-0.575, 0.575):
@@ -1576,7 +1666,7 @@ model('painted_wooden_chair_02', (-0.05, 0, -0.78), rot_y=math.pi + float(os.env
 # 窓辺の角の観葉植物
 model('potted_plant_01', (-2.2, 0, -1.6), rot_y=0.4, height=1.05)
 
-# ---------------- 棚と封筒 ----------------
+# ---------------- 棚 ----------------
 shelf = node('shelf', pos=(-2.38, 0, 0.55), rot=(0, math.pi / 2, 0))
 SW, SH, SD, ST = 0.42, 0.9, 0.32, 0.018
 # 板どうしは重ねない（重なると、焼き込みで黒くなった面が角にちらつく）
@@ -1588,15 +1678,6 @@ box(SW - 0.01, 0.04, 0.012, M['wood'], shelf, (0, 0.02, SD / 2 - 0.02), bevel=0.
 box(SW - 2 * ST, SH - 0.06, 0.008, M['wood'], shelf, (0, SH / 2 + 0.02, -SD / 2 + 0.004), bevel=0)
 for y in (0.3, 0.6):
     box(SW - 2 * ST, 0.015, SD - 0.01, M['wood'], shelf, (0, y, 0.005), bevel=0.002)
-# 封筒
-env = node('envelope', shelf, (0, SH + 0.003, 0.02), (0, 0.2, 0))
-box(0.24, 0.003, 0.16, M['paper'], env, bevel=0.0008)
-bm = bmesh.new()
-vs = [bm.verts.new(v) for v in ((-0.118, 0.078, 0.0018), (0, -0.012, 0.0018), (0.118, 0.078, 0.0018))]
-bm.faces.new(vs)
-flap = from_bm('flap', bm)
-flap.data.materials.append(M['paper'])
-put(flap, env, (0, 0, 0), (0, 0, 0))
 # 本（布の背表紙）
 cols = [P['white'], P['terracotta'], P['sage'], 0x2b2b2b, 0xe9e2d4, P['sageDeep']]
 for i in range(6):
