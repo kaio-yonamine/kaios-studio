@@ -60,7 +60,7 @@ GROUPS = {
     # Contact で写す郵便受け
     'Mail': {'mailbox'},
 }
-SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 2048, 'Table': 4096, 'Easel': 4096, 'Tray': 2048, 'Mail': 2048}
+SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 2048, 'Table': 4096, 'Easel': 4096, 'Tray': 2048, 'Mail': 4096}
 SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256, 'Pens': 256, 'Table': 256, 'Easel': 256, 'Tray': 256, 'Mail': 256}
 if QUICK:
     SIZES = {k: v // 4 for k, v in SIZES.items()}
@@ -121,17 +121,74 @@ for o in [o for o in IN.all_objects if o.type == 'MESH']:
 for g, objs in groups.items():
     print('GROUP', g, len(objs), flush=True)
 
+
+FLAT_UV = ('mail_env', 'mail_card', 'mail_label_face')
+
+
+def flat_uv(o):
+    """表（材質 0）と裏（材質 1 の大きな面）をそれぞれ紙の面へ平らに写し、縁の細い面は 1 枚ずつ写す（単位はメートル）"""
+    from mathutils import Vector
+    me = o.data
+    uv = me.uv_layers['bake']
+    P = me.polygons
+    n0 = sum((p.normal * p.area for p in P if p.material_index == 0), Vector()).normalized()
+
+    def basis(n):
+        ax = Vector((1, 0, 0)) if abs(n.x) < 0.9 else Vector((0, 0, 1))
+        u = (ax - n * ax.dot(n)).normalized()
+        return u, n.cross(u)
+    off = 0.0
+    for sel in ('front', 'back'):
+        n = n0 if sel == 'front' else -n0
+        u, v = basis(n)
+        faces = [p for p in P if (p.material_index == 0 if sel == 'front' else (p.material_index != 0 and p.normal.dot(n) > 0.7))]
+        for p in faces:
+            for li in p.loop_indices:
+                co = me.vertices[me.loops[li].vertex_index].co
+                uv.data[li].uv = (co.dot(u) + off, co.dot(v))
+        off += 1.0
+    for p in P:
+        if p.material_index != 0 and p.normal.dot(-n0) <= 0.7:
+            u, v = basis(p.normal)
+            for li in p.loop_indices:
+                co = me.vertices[me.loops[li].vertex_index].co
+                uv.data[li].uv = (co.dot(u) + off, co.dot(v))
+            off += 0.05
+
 # 焼き込み用の UV（グループごとに 1 枚の画像へ詰める）
+# UV の操作（smart_project・pack_islands）は、オブジェクトごとに材質の画像の縦横比で UV を縮める。
+# 横長の絵柄を貼った紙はそれで潰れるので、UV を作るあいだだけ紙の材質から画像を外しておく
+_held = []
+for o in IN.all_objects:
+    if o.type == 'MESH' and o.name.startswith(FLAT_UV):
+        for sl in o.material_slots:
+            if sl.material and sl.material.use_nodes:
+                for n in sl.material.node_tree.nodes:
+                    if n.type == 'TEX_IMAGE' and n.image:
+                        _held.append((n, n.image))
+                        n.image = None
 for g, objs in groups.items():
     for o in objs:
         uv = o.data.uv_layers.get('bake') or o.data.uv_layers.new(name='bake')
         o.data.uv_layers.active = uv
-    select_only(objs)
+    # UV の操作は、アクティブなオブジェクトの材質の画像の縦横比で UV を縮める。横長の絵柄の紙がアクティブだと、
+    # グループ全体の UV が潰れるので、紙でないものをアクティブにする
+    select_only(objs, next((o for o in objs if not o.name.startswith(FLAT_UV)), objs[0]))
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.002, scale_to_bounds=False)
+    # 薄い紙（封筒・はがき・名札の絵）は smart_project が真横から写して潰すことがあるので、紙の面に沿って自分で写す
+    bpy.ops.object.mode_set(mode='OBJECT')
+    for o in objs:
+        if o.name.startswith(FLAT_UV):
+            flat_uv(o)
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.pack_islands(margin=0.006, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
+
+for n, im in _held:
+    n.image = im
 
 scene.render.bake.margin = 16
 scene.render.bake.use_pass_direct = True
@@ -145,7 +202,10 @@ scene.cycles.diffuse_bounces = 4
 scene.cycles.use_denoising = False
 
 images = {}
+ONLY = [g for g in os.environ.get('ONLY', '').split(',') if g]
 for g, objs in groups.items():
+    if ONLY and g not in ONLY:
+        continue
     t0 = time.time()
     img = bpy.data.images.new(f'bake_{g}', SIZES[g], SIZES[g], alpha=False, float_buffer=True)
     images[g] = img

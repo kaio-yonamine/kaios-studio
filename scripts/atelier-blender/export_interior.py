@@ -14,6 +14,12 @@ scene.render.image_settings.color_mode = 'RGB'
 
 IN = bpy.data.collections['Interior']
 baked = {}
+# ONLY で一部のグループだけ焼き直したときは、ほかのグループの画像を前に焼いた EXR から読む
+import glob
+for f in glob.glob(f'{D}/in_*.exr'):
+    g = os.path.basename(f)[3:-4]
+    if f'bake_{g}' not in bpy.data.images:
+        bpy.data.images.load(f).name = f'bake_{g}'
 for img in list(bpy.data.images):
     if not img.name.startswith('bake_'):
         continue

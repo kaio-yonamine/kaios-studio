@@ -1471,54 +1471,170 @@ box(DOOR_X0 - x0, 0.08, 0.015, M['white'], pos=((x0 + DOOR_X0) / 2, 0.04, z1 - 0
 box(x1 - DOOR_X1, 0.08, 0.015, M['white'], pos=((DOOR_X1 + x1) / 2, 0.04, z1 - 0.012), name='skirting')
 
 MAIL_X, MAIL_Y = 1.33, 1.08
-M['env_white'] = flat('in_env_white', 0xf6f4ee, 0.82, spec=0.25)
-M['env_cream'] = flat('in_env_cream', 0xefe4cc, 0.82, spec=0.25)
-M['env_kraft'] = flat('in_env_kraft', 0xc49a6c, 0.85, spec=0.2)
-M['ink_blue'] = flat('in_ink_blue', 0x24304a, 0.6)
-M['stamp_red'] = flat('in_stamp_red', P['terracotta'], 0.6)
-M['stamp_sage'] = flat('in_stamp_sage', P['sageDeep'], 0.6)
-M['slot_dark'] = flat('in_slot_dark', 0x141210, 0.9)
+# 郵便物の絵柄（手書きの宛名・切手・消印・裏のふた・絵はがき・真鍮の名札）は mail_textures.py で先に作っておく
+MAILTEX = '/tmp/blend/mail'
+SLOT_W, SLOT_H, SLOT_CY = 0.29, 0.036, MAIL_Y + 0.015  # 投函口の穴（外の mail_flap と同じ高さ）
+cut(front_in, MAIL_X - SLOT_W / 2, MAIL_X + SLOT_W / 2, -z1 - 0.05, -z1 + 0.05, SLOT_CY - SLOT_H / 2, SLOT_CY + SLOT_H / 2)
 
 
-def envelope(parent, pos, rot, w, h, mat, stamp=None, seed=0):
-    """立てた封筒（下の辺の中央が原点、表は +z）。宛名の線と切手と消印"""
-    r = random.Random(seed)
-    g = node('mail_env', parent, pos, rot)
-    box(w, h, 0.0022, M[mat], g, (0, h / 2, 0), bevel=0.0006)
-    # 裏のふた（三角）は裏側なので、表には宛名だけ
-    for k in range(3):
-        lw = w * r.uniform(0.32, 0.46)
-        box(lw, 0.0022, 0.0003, M['ink_blue'], g, (-w * 0.08 + r.uniform(-0.004, 0.004), h * (0.46 - k * 0.13), 0.00125), (0, 0, r.uniform(-0.03, 0.03)), bevel=0)
-    if stamp:
-        sx_, sy_ = w / 2 - 0.02, h - 0.022
-        box(0.026, 0.03, 0.0004, M['env_white'], g, (sx_, sy_, 0.0013), bevel=0)
-        box(0.021, 0.025, 0.0004, M[stamp], g, (sx_, sy_, 0.0016), bevel=0)
-        for k in range(3):  # 消印の波線
-            box(0.034, 0.0011, 0.0003, M['ink_blue'], g, (sx_ - 0.03, sy_ + 0.008 - k * 0.006, 0.0014), (0, 0, 0.05 * (k - 1)), bevel=0)
-    return g
+def paper_img(name, fn, rough=0.82):
+    """紙: 絵柄の画像に、紙のごく細かい凹凸"""
+    m, nt, p, L, N = mat_nodes(name)
+    t = teximg(nt, f'{MAILTEX}/{fn}', box=False)
+    L.new(t.outputs['Color'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = rough
+    p.inputs['Specular IOR Level'].default_value = 0.3
+    p.inputs['Sheen Weight'].default_value = 0.15
+    nz = N('ShaderNodeTexNoise', i_Scale=900.0, i_Detail=4.0)
+    bump = N('ShaderNodeBump', i_Strength=0.08, i_Distance=0.0003)
+    L.new(nz.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
 
 
-# 郵便受けの真鍮は、つやを抑えた古い真鍮（強いつやは焼き込むと白く飛ぶ）
-M['mail_brass'] = flat('in_mail_brass', 0xa38b62, 0.34, metal=0.95)
+def attach(o, parent, mats, bevel=0.0):
+    for mt in mats:
+        o.data.materials.append(mt)
+    if bevel:
+        bv = o.modifiers.new('bevel', 'BEVEL')
+        bv.width = bevel
+        bv.segments = 3
+        bv.limit_method = 'ANGLE'
+        bv.harden_normals = True
+    for poly in o.data.polygons:
+        poly.use_smooth = True
+    return put(o, parent, (0, 0, 0), (0, 0, 0))
+
+
+def sheet(name, parent, w, h, front, back, t=0.0013, bow=0.0, curl=0.0, nx=14, ny=8):
+    """紙 1 枚（封筒・はがき）。下の辺の中央が原点で +y へ伸び、表は +z。
+    bow は横方向のわずかな反り、curl は上へ行くほど表の側へ曲がる量。表と裏に別の絵柄（UV）を貼る"""
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new('UVMap')
+
+    def P3(u, v, side):
+        x, y = (u - 0.5) * w, v * h
+        z = bow * (1 - (2 * u - 1) ** 2) + curl * v * v + side * t / 2
+        return (x, -z, y)  # three (x, y, z) → Blender (x, -z, y)
+    F = [[bm.verts.new(P3(i / nx, j / ny, 1)) for i in range(nx + 1)] for j in range(ny + 1)]
+    B = [[bm.verts.new(P3(i / nx, j / ny, -1)) for i in range(nx + 1)] for j in range(ny + 1)]
+
+    def quad(G, idx, mi, mirror):
+        f = bm.faces.new([G[j][i] for (i, j) in idx])
+        f.material_index = mi
+        for lp, (i, j) in zip(f.loops, idx):
+            lp[uv].uv = ((1 - i / nx) if mirror else i / nx, j / ny)
+    for j in range(ny):
+        for i in range(nx):
+            quad(F, ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)), 0, False)
+            quad(B, ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)), 1, True)  # 裏から見て正しい向き
+    ring = [(i, 0) for i in range(nx)] + [(nx, j) for j in range(ny)] + [(i, ny) for i in range(nx, 0, -1)] + [(0, j) for j in range(ny, 0, -1)]
+    for k in range(len(ring)):
+        (i0, j0), (i1, j1) = ring[k], ring[(k + 1) % len(ring)]
+        f = bm.faces.new((F[j0][i0], B[j0][i0], B[j1][i1], F[j1][i1]))
+        f.material_index = 1
+        for lp in f.loops:
+            lp[uv].uv = (0.02, 0.5)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return attach(from_bm(name, bm), parent, [front, back])
+
+
+M['mail_brass'] = flat('in_mail_brass', 0x94784a, 0.4, metal=0.75, noise=0.12)
+M['slot_dark'] = flat('in_slot_dark', 0x17130f, 0.9)
+M['slot_back'] = flat('in_slot_back', 0x3a2f22, 0.6, metal=0.4)
+MAILP = {k: paper_img(f'in_{k}', f'{k}.png') for k in ('env_cream_front', 'env_cream_back', 'env_kraft_front', 'env_kraft_back',
+                                                      'env_white_front', 'env_white_back', 'postcard_front')}
+
+
+def bristle_mat():
+    """すき間風よけのブラシ: 黒いナイロンの毛（細い筋の明暗と、つやのむら）"""
+    m, nt, p, L, N = mat_nodes('in_mail_brush')
+    tc = N('ShaderNodeTexCoord')
+    wv = N('ShaderNodeTexWave', wave_type='BANDS', bands_direction='X', i_Scale=900.0, i_Distortion=6.0, i_Detail=3.0)
+    L.new(tc.outputs['Object'], wv.inputs['Vector'])
+    ramp = N('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].color = hexc(0x0c0c0d)
+    ramp.color_ramp.elements[1].color = hexc(0x3a3a3c)
+    L.new(wv.outputs['Fac'], ramp.inputs['Fac'])
+    L.new(ramp.outputs['Color'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.45
+    bump = N('ShaderNodeBump', i_Strength=0.6, i_Distance=0.0006)
+    L.new(wv.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def label_mat():
+    m, nt, p, L, N = mat_nodes('in_mail_label')
+    t = teximg(nt, f'{MAILTEX}/brass_label.png', box=False)
+    L.new(t.outputs['Color'], p.inputs['Base Color'])
+    p.inputs['Metallic'].default_value = 0.65
+    p.inputs['Roughness'].default_value = 0.4
+    return m
+
+
+def frame_plate(name, parent, w, h, hw, hh, hy, t, mat, pos):
+    """穴のあいた板（三 の座標で、板の中心が pos、穴の中心は板の中心から y=hy、表は +z）"""
+    bm = bmesh.new()
+    O = [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)]
+    I = [(-hw / 2, hy - hh / 2), (hw / 2, hy - hh / 2), (hw / 2, hy + hh / 2), (-hw / 2, hy + hh / 2)]
+    px, py, pz = pos
+    vf = lambda pts, z: [bm.verts.new((px + x, -(pz + z), py + y)) for x, y in pts]
+    of, inf, ob, inb = vf(O, t / 2), vf(I, t / 2), vf(O, -t / 2), vf(I, -t / 2)
+    for k in range(4):
+        j = (k + 1) % 4
+        bm.faces.new((of[k], of[j], inf[j], inf[k]))
+        bm.faces.new((ob[k], inb[k], inb[j], ob[j]))
+        bm.faces.new((of[k], ob[k], ob[j], of[j]))
+        bm.faces.new((inf[k], inf[j], inb[j], inb[k]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return attach(from_bm(name, bm), parent, [mat], bevel=0.0018)
+
+
+def screw(parent, pos, r=0.0052, ang=0.0):
+    """皿ねじ（真鍮、頭に一文字の溝）"""
+    g = node('mail_screw', parent, pos, (math.pi / 2, 0, 0))
+    cyl(r * 0.92, r, 0.0016, M['mail_brass'], g, (0, 0.0008, 0), seg=24, name='mail_screw')
+    box(r * 1.7, 0.0012, 0.0011, M['slot_dark'], g, (0, 0.0016, 0), (0, ang, 0), bevel=0, name='mail_screw')
+
+
 mail = node('mailbox', pos=(MAIL_X, 0, z1 - E - 0.005), rot=(0, math.pi, 0))
-# 内側の真鍮の板と、投函口（暗いすき間）、内側のふた（少し開いている）
-box(0.42, 0.13, 0.006, M['mail_brass'], mail, (0, MAIL_Y, 0.003), bevel=0.002, name='mail_inner_plate')
-box(0.34, 0.044, 0.0015, M['slot_dark'], mail, (0, MAIL_Y + 0.015, 0.0062), bevel=0, name='mail_slot')
-hinge = node('mail_inner_flap', mail, (0, MAIL_Y + 0.037, 0.008), (-0.55, 0, 0))
-box(0.35, 0.05, 0.0025, M['mail_brass'], hinge, (0, -0.025, 0.0013), bevel=0.001)
-# 投函口から差し込まれた封筒（半分ほど部屋の中へ出ている）
-slot_env = node('mail_env_in', mail, (0.02, MAIL_Y + 0.016, 0.004), (-1.05, 0, 0.04))
-envelope(slot_env, (0, -0.075, 0), (0, 0, 0), 0.2, 0.1, 'env_white', 'stamp_red', seed=3)
+# --- 内側の投函口: 穴のあいた真鍮の板、壁の厚みぶんの暗いトンネル、すき間風よけのブラシ、内側のふた ---
+PL_W, PL_H, PL_T = 0.40, 0.12, 0.005
+frame_plate('mail_inner_plate', mail, PL_W, PL_H, SLOT_W, SLOT_H, SLOT_CY - MAIL_Y, PL_T, M['mail_brass'], (0, MAIL_Y, PL_T / 2))
+TD = 0.11  # 壁の厚み（外の板の裏まで）
+for y_ in (SLOT_CY + SLOT_H / 2 + 0.002, SLOT_CY - SLOT_H / 2 - 0.002):
+    box(SLOT_W + 0.008, 0.004, TD, M['slot_dark'], mail, (0, y_, -TD / 2), bevel=0, name='mail_tunnel')
+for sx in (-1, 1):
+    box(0.004, SLOT_H, TD, M['slot_dark'], mail, (sx * (SLOT_W / 2 + 0.002), SLOT_CY, -TD / 2), bevel=0, name='mail_tunnel')
+box(SLOT_W, SLOT_H, 0.003, M['slot_back'], mail, (0, SLOT_CY, -TD), bevel=0, name='mail_tunnel')  # 外のふたの裏
+# ブラシ（上と下から、毛先が真ん中で合わさる）
+BR = bristle_mat()
+for sgn in (1, -1):
+    hold = node('mail_brush', mail, (0, SLOT_CY + sgn * (SLOT_H / 2 - 0.002), -0.006), (sgn * 0.35, 0, 0))
+    box(SLOT_W - 0.006, 0.004, 0.006, M['mail_brass'], hold, (0, 0, 0), bevel=0.0006, name='mail_brush')
+    box(SLOT_W - 0.01, SLOT_H / 2 + 0.002, 0.003, BR, hold, (0, -sgn * (SLOT_H / 4 + 0.001), 0), bevel=0.0008, name='mail_brush')
+for sx in (-1, 1):
+    for sy in (-1, 1):
+        screw(mail, (sx * (PL_W / 2 - 0.018), MAIL_Y + sy * (PL_H / 2 - 0.016), PL_T), ang=0.4 * sx * sy + 0.3)
+# 内側のふた（上で蝶番。差し込まれた手紙に押されて開いている）
+hinge = node('mail_inner_flap', mail, (0, SLOT_CY + SLOT_H / 2 + 0.006, PL_T + 0.003), (-1.12, 0, 0))
+cyl(0.0035, 0.0035, SLOT_W + 0.02, M['mail_brass'], hinge, (0, 0, 0), (0, 0, math.pi / 2), seg=20, name='mail_hinge')
+box(SLOT_W + 0.02, 0.052, 0.0025, M['mail_brass'], hinge, (0, -0.027, 0.0006), bevel=0.0009, name='mail_flap')
+box(0.05, 0.007, 0.006, M['mail_brass'], hinge, (0, -0.049, 0.004), bevel=0.0015, name='mail_flap')  # ふたのつまみ
+# 投函口から差し込まれた封筒（表を上に、ブラシとふたを押し分けて部屋の中へ垂れる）
+# 原点は部屋の側の先（封筒の下の辺）。上の辺（切手の側）は投函口の奥にあり、表が上を向くので宛名が正しく読める
+slot_env = node('mail_env_in', mail, (0.015, SLOT_CY - 0.034, 0.083), (-1.2, 0, 0))
+sheet('mail_env', slot_env, 0.2, 0.1, MAILP['env_white_front'], MAILP['env_white_back'], bow=0.0015, curl=-0.006)
 
-# 受け箱（ブナ）: 背板・底・前板（低め）・横は台形
-BXW, BXD, BXH, BXF = 0.46, 0.15, 0.27, 0.13  # 幅・奥行き・背の高さ・前の高さ
-BY0 = MAIL_Y - 0.075 - BXH  # 箱の底
+# --- 受け箱（ブナ）: 背板・底・前板（低め）・横は台形 ---
+BXW, BXD, BXH, BXF = 0.46, 0.15, 0.27, 0.1  # 幅・奥行き・背の高さ・前の高さ
+BY0 = MAIL_Y - 0.08 - BXH  # 箱の底
 box(BXW, BXH, 0.012, M['beech'], mail, (0, BY0 + BXH / 2, 0.006), bevel=0.002, name='mail_box')
 box(BXW - 0.024, 0.014, BXD - 0.024, M['beech'], mail, (0, BY0 + 0.007, 0.012 + (BXD - 0.024) / 2), bevel=0.0015, name='mail_box')
 box(BXW, BXF, 0.014, M['beech'], mail, (0, BY0 + BXF / 2, BXD - 0.007), bevel=0.003, name='mail_box')
 for sx in (-1, 1):
     sb = bmesh.new()
-    # 三 の座標 (z, y) の台形を、Blender の (x, -z, y) で作る
     prof = [(0.0, 0.0), (BXD, 0.0), (BXD, BXF), (0.012, BXH)]
     xs = (sx * (BXW / 2 - 0.012), sx * BXW / 2)
     vv = [[sb.verts.new((xx, -zz, BY0 + yy)) for (zz, yy) in prof] for xx in xs]
@@ -1528,28 +1644,26 @@ for sx in (-1, 1):
         j = (i + 1) % 4
         sb.faces.new((vv[0][i], vv[1][i], vv[1][j], vv[0][j]))
     bmesh.ops.recalc_face_normals(sb, faces=sb.faces)
-    so = from_bm('mail_box_side', sb)
-    so.data.materials.append(M['beech'])
-    bvs = so.modifiers.new('bevel', 'BEVEL')
-    bvs.width = 0.0025
-    bvs.segments = 3
-    bvs.limit_method = 'ANGLE'
-    bvs.harden_normals = True
-    for poly in so.data.polygons:
-        poly.use_smooth = True
-    so.parent = mail
-    so.matrix_parent_inverse = Matrix.Identity(4)
-    IN.objects.link(so)
-# 前板の真鍮の名札
-box(0.11, 0.028, 0.002, M['mail_brass'], mail, (0, BY0 + BXF * 0.55, BXD + 0.001), bevel=0.0008, name='mail_label')
-# 箱を壁に留める真鍮のねじ
+    attach(from_bm('mail_box_side', sb), mail, [M['beech']], bevel=0.0025)
+    # 横板と前板・背板を留める木の栓（ダボ）
+    for (zz, yy) in ((BXD - 0.007, BXF * 0.3), (BXD - 0.007, BXF * 0.75), (0.006, BXH * 0.35), (0.006, BXH * 0.8)):
+        cyl(0.004, 0.004, 0.0012, M['beech'], mail, (sx * (BXW / 2 + 0.0004), BY0 + yy, zz), (0, 0, math.pi / 2), seg=16, name='mail_box_peg')
+# 前板の真鍮の名札（LETTERS の彫り）と、背板を壁に留めるねじ
+lab = node('mail_label', mail, (0, BY0 + BXF * 0.56, BXD + 0.0005), (0, 0, 0))
+box(0.12, 0.03, 0.002, M['mail_brass'], lab, (0, 0, 0.001), bevel=0.0007, name='mail_label')
+plane(0.116, 0.029, label_mat(), lab, (0, 0, 0.00205), name='mail_label_face')
 for sx in (-1, 1):
-    cyl(0.005, 0.005, 0.003, M['mail_brass'], mail, (sx * 0.17, BY0 + BXH - 0.03, 0.0135), (math.pi / 2, 0, 0), seg=16, name='mail_screw')
-# 届いた手紙（底に立てかけて、背板へもたれる）
+    screw(mail, (sx * 0.17, BY0 + BXH - 0.03, 0.012), ang=0.7 * sx)
+# 届いた郵便物（底に立てかけて、背板へもたれる）
 FY = BY0 + 0.014
-envelope(mail, (-0.1, FY, 0.04), (-0.16, 0, 0.02), 0.22, 0.11, 'env_cream', 'stamp_sage', seed=1)
-envelope(mail, (0.06, FY, 0.075), (-0.22, 0, -0.03), 0.2, 0.1, 'env_kraft', 'stamp_red', seed=2)
-envelope(mail, (0.11, FY, 0.105), (-0.3, 0, 0.05), 0.15, 0.105, 'env_white', None, seed=4)
+g = node('mail_env', mail, (-0.095, FY, 0.032), (-0.17, 0, 0.025))
+sheet('mail_env', g, 0.22, 0.11, MAILP['env_cream_front'], MAILP['env_cream_back'], bow=0.002, curl=-0.004)
+g = node('mail_env', mail, (0.07, FY, 0.062), (-0.23, 0, -0.035))
+sheet('mail_env', g, 0.2, 0.1, MAILP['env_kraft_front'], MAILP['env_kraft_back'], bow=0.0025, curl=-0.003, t=0.0018)
+g = node('mail_card', mail, (-0.03, FY, 0.09), (-0.3, 0, 0.06))
+sheet('mail_card', g, 0.148, 0.1, MAILP['postcard_front'], M['paper'], bow=0.001, t=0.0009)
+g = node('mail_env', mail, (0.12, FY, 0.112), (-0.36, 0, 0.08))
+sheet('mail_env', g, 0.15, 0.105, MAILP['env_white_back'], MAILP['env_white_front'], bow=0.002, curl=0.003)
 
 # ---------------- ラグ ----------------
 box(1.9, 0.008, 1.35, M['rug'], pos=(0.05, 0.004, -0.95), bevel=0.003, name='rug')
