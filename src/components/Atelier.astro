@@ -12,13 +12,13 @@ import { about } from '../data/about';
 
 import { LOGO, LOGO_INK as INK } from '../data/logo';
 import { LOGO_STROKES } from '../data/logo-strokes';
-import { SIGN_BOARD, SIGN_W, boardHalfPath } from '../scripts/atelier/sign';
+import { SIGN_BOARD, SIGN_W, boardHalfPath, boardPath } from '../scripts/atelier/sign';
 
 // カメラが止まる場所の数（src/scripts/atelier/index.ts の keysFor と揃える）:
 // 看板(0)・小屋の全体(1)・部屋(2)・Works(3)・About(4)・Contact(5)
 const STOPS = 6;
 // 筆でロゴと看板の枠を書くためのスクロール区間（画面の高さの何倍か）
-const WRITE = 2.4;
+const WRITE = 2.8;
 // 看板の枠（ロゴの枠と同じ座標。1m あたり K）。板の縁と、板の表の焦げ茶の線を、上の中央から左右へ描く
 const K = LOGO.w / SIGN_W;
 const BOARD = [0, SIGN_BOARD.lineInset].flatMap((inset) =>
@@ -37,6 +37,14 @@ const recent = [...works].reverse().slice(0, 3);
     <svg class="atelier__ink" data-ink viewBox={`0 0 ${LOGO.w} ${LOGO.h}`} preserveAspectRatio="none">
       <defs>
         <path id="atelier-logo-script" d={LOGO.script} />
+        <!-- 白い画面のうち、看板の板の形の所だけを透かして、下の 3D の看板（本物の質感）を見せる -->
+        <filter id="atelier-white-soft" x="-0.1" y="-0.1" width="1.2" height="1.2">
+          <feGaussianBlur stdDeviation="1.2" />
+        </filter>
+        <mask id="atelier-white-mask" maskUnits="userSpaceOnUse" x="-20000" y="-20000" width="40000" height="40000">
+          <rect x="-20000" y="-20000" width="40000" height="40000" fill="#fff" />
+          <path d={boardPath(LOGO.w / 2, LOGO.h / 2, K, 1.5)} fill="#000" opacity="0" filter="url(#atelier-white-soft)" data-ink-hole />
+        </mask>
         <linearGradient id="atelier-logo-rule" x1="0" x2="1" y1="0" y2="0">
           <stop offset="0" stop-color={INK} stop-opacity="0" />
           <stop offset={LOGO.rule.peak} stop-color={INK} />
@@ -69,42 +77,45 @@ const recent = [...works].reverse().slice(0, 3);
           ))
         }
       </defs>
-      <g fill={INK}>
-        {
-          LOGO_STROKES.map((_, i) => (
-            <g clip-path={`url(#atelier-ink-r${i})`}>
-              <use href="#atelier-logo-script" mask={`url(#atelier-ink-${i})`} />
-            </g>
-          ))
-        }
-        <!-- 書き終えたら、継ぎ目のわずかな取りこぼしを埋める塗り -->
-        <use href="#atelier-logo-script" data-ink-settle opacity="0" />
-        <rect
-          data-ink-rule
-          x={LOGO.rule.x0}
-          y={LOGO.rule.y - LOGO.rule.h / 2}
-          width={LOGO.rule.x1 - LOGO.rule.x0}
-          height={LOGO.rule.h}
-          fill="url(#atelier-logo-rule)"
-          style={`transform-origin: ${LOGO.rule.x0 + (LOGO.rule.x1 - LOGO.rule.x0) * LOGO.rule.peak}px ${LOGO.rule.y}px; transform: scaleX(0)`}
-        />
-        {LOGO.letters.map((l) => <path d={l.d} data-ink-letter style="opacity: 0" />)}
-      </g>
-      <!-- 看板の枠: 板の縁（細い線）と、板の表の線（3D の看板と同じ太さ） -->
-      <g fill="none" stroke={INK} stroke-linecap="round" stroke-linejoin="round">
-        {
-          BOARD.map((b) => (
-            <path
-              d={b.d}
-              pathLength="1"
-              stroke-dasharray="1 1"
-              stroke-dashoffset="1"
-              stroke-width={b.inset ? SIGN_BOARD.lineWidth * K : 1.6}
-              opacity={b.inset ? 0.85 : 0.55}
-              data-ink-board={b.inset ? 1 : 0}
-            />
-          ))
-        }
+      <rect x="-20000" y="-20000" width="40000" height="40000" fill="#fff" mask="url(#atelier-white-mask)" data-ink-white />
+      <g data-ink-art>
+        <g fill={INK}>
+          {
+            LOGO_STROKES.map((_, i) => (
+              <g clip-path={`url(#atelier-ink-r${i})`}>
+                <use href="#atelier-logo-script" mask={`url(#atelier-ink-${i})`} />
+              </g>
+            ))
+          }
+          <!-- 書き終えたら、継ぎ目のわずかな取りこぼしを埋める塗り -->
+          <use href="#atelier-logo-script" data-ink-settle opacity="0" />
+          <rect
+            data-ink-rule
+            x={LOGO.rule.x0}
+            y={LOGO.rule.y - LOGO.rule.h / 2}
+            width={LOGO.rule.x1 - LOGO.rule.x0}
+            height={LOGO.rule.h}
+            fill="url(#atelier-logo-rule)"
+            style={`transform-origin: ${LOGO.rule.x0 + (LOGO.rule.x1 - LOGO.rule.x0) * LOGO.rule.peak}px ${LOGO.rule.y}px; transform: scaleX(0)`}
+          />
+          {LOGO.letters.map((l) => <path d={l.d} data-ink-letter style="opacity: 0" />)}
+        </g>
+        <!-- 看板の枠: 板の縁（細い線）と、板の表の線（3D の看板と同じ太さ） -->
+        <g fill="none" stroke={INK} stroke-linecap="round" stroke-linejoin="round">
+          {
+            BOARD.map((b) => (
+              <path
+                d={b.d}
+                pathLength="1"
+                stroke-dasharray="1 1"
+                stroke-dashoffset="1"
+                stroke-width={b.inset ? SIGN_BOARD.lineWidth * K : 1.6}
+                opacity={b.inset ? 0.85 : 0.55}
+                data-ink-board={b.inset ? 1 : 0}
+              />
+            ))
+          }
+        </g>
       </g>
     </svg>
   </div>
@@ -191,8 +202,11 @@ const recent = [...works].reverse().slice(0, 3);
   const rule = ink?.querySelector<SVGRectElement>('[data-ink-rule]');
   const letters = [...(ink?.querySelectorAll<SVGPathElement>('[data-ink-letter]') ?? [])];
   const board = [...(ink?.querySelectorAll<SVGPathElement>('[data-ink-board]') ?? [])];
+  const inkWhite = ink?.querySelector<SVGRectElement>('[data-ink-white]');
+  const inkArt = ink?.querySelector<SVGGElement>('[data-ink-art]');
+  const hole = ink?.querySelector<SVGPathElement>('[data-ink-hole]');
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const WRITE = Number(track?.style.getPropertyValue('--write')) || 2.4;
+  const WRITE = Number(track?.style.getPropertyValue('--write')) || 2.8;
 
   // 画面の高さは、ブラウザの下のバーが出ているときの高さ（svh と同じ）で数える。
   // window.innerHeight はバーの出入りで変わり、そのたびにカメラの位置が少し跳ぶため
@@ -215,10 +229,18 @@ const recent = [...works].reverse().slice(0, 3);
   const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
   // 書く区間の割り振り（0→1）: Kaio's を筆で書く → 細い線を中央から左右へ引く → STUDIO を一文字ずつ浮かび上がらせる
   // → 看板の枠（板の縁、続けて表の線）を上の中央から左右へ描く。描き終えたら、カメラが引いて看板だったとわかる
-  const SCRIPT_END = 0.62;
-  const RULE = [0.61, 0.71];
-  const LETTERS = [0.66, 0.024, 0.06]; // 最初の字の始まり・字ごとのずれ・1 字の長さ
-  const BOARD_T = [[0.83, 0.95], [0.87, 0.99]]; // 板の縁・表の線
+  // → 板の形の中だけ白が透けて本物の看板（板の質感・焦げ茶の線・文字）が現れ、描いた線と文字はそれに溶け込んで消える
+  const SCRIPT_END = 0.53;
+  const RULE = [0.52, 0.61];
+  const LETTERS = [0.565, 0.02, 0.055]; // 最初の字の始まり・字ごとのずれ・1 字の長さ
+  const BOARD_T = [[0.71, 0.81], [0.74, 0.84]]; // 板の縁・表の線
+  const REAL = [0.86, 0.97]; // 本物の看板が現れる
+  const INK_OUT = [0.9, 0.99]; // 描いた線と文字が消える
+  let inkFade = 1; // 本物の看板に入れ替わるぶん（スクロールの進み具合から）
+  let inkPull = 1; // カメラが引くぶん（カメラの位置から）
+  const setArt = () => {
+    if (inkArt) inkArt.style.opacity = (inkFade * inkPull).toFixed(3);
+  };
   const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
   let inkShown = -1;
   const drawInk = (w: number) => {
@@ -242,6 +264,11 @@ const recent = [...works].reverse().slice(0, 3);
       const [a, b] = BOARD_T[Number(el.dataset.inkBoard)];
       el.style.strokeDashoffset = (1 - smooth(clamp01((v - a) / (b - a)))).toFixed(4);
     });
+    // 白が透けるのは 3D の最初のコマが描けてから（それまでは白い画面のまま）
+    const real = root.classList.contains('is-atelier-ready') ? smooth(clamp01((v - REAL[0]) / (REAL[1] - REAL[0]))) : 0;
+    if (hole) hole.setAttribute('opacity', real.toFixed(3));
+    inkFade = real > 0 ? 1 - smooth(clamp01((v - INK_OUT[0]) / (INK_OUT[1] - INK_OUT[0]))) : 1;
+    setArt();
     letters.forEach((el, i) => {
       const f = clamp01((v - LETTERS[0] - i * LETTERS[1]) / LETTERS[2]);
       el.style.opacity = smooth(f).toFixed(3);
@@ -258,10 +285,13 @@ const recent = [...works].reverse().slice(0, 3);
     // 引きはじめ（param 0→0.2）で白い画面が消えて看板が現れ、そのあと筆の文字は 3D の看板の文字と入れ替わる
     const whiteA = ready ? 1 - smooth(clamp01((param - 0.02) / 0.18)) : 1;
     const inkA = 1 - smooth(clamp01((param - 0.16) / 0.14));
-    white.style.opacity = whiteA.toFixed(3);
-    ink.style.opacity = inkA.toFixed(3);
-    white.style.visibility = whiteA > 0 ? 'visible' : 'hidden';
-    ink.style.visibility = inkA > 0 ? 'visible' : 'hidden';
+    // 3D が描けたら、白い画面は SVG の白（看板の形の所だけ透かせる）に任せる
+    white.style.opacity = ready ? '0' : '1';
+    white.style.visibility = ready ? 'hidden' : 'visible';
+    if (inkWhite) inkWhite.style.opacity = (ready ? whiteA : 0).toFixed(3);
+    inkPull = inkA;
+    setArt();
+    ink.style.visibility = inkA > 0 || (ready && whiteA > 0) ? 'visible' : 'hidden';
     const key = `${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}`;
     if (key !== lastRect) {
       lastRect = key;

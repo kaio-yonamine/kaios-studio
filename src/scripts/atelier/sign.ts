@@ -32,3 +32,23 @@ export function boardHalfPath(cx: number, cy: number, k: number, inset: number, 
     `L${X(0)} ${Y(hh - inset)}`,
   ].join('');
 }
+
+/** 板の形（閉じた輪郭）の SVG パス。中心 (cx, cy)・1m あたり k、grow だけ外へ広げる（座標の単位） */
+export function boardPath(cx: number, cy: number, k: number, grow = 0) {
+  const { w, h, notch } = SIGN_BOARD;
+  const hw = (w / 2) * k + grow;
+  const hh = (h / 2) * k + grow;
+  const r = notch * k - grow;
+  const f = (v: number) => v.toFixed(2);
+  return [
+    `M${f(cx - hw + r)} ${f(cy - hh)}`,
+    `L${f(cx + hw - r)} ${f(cy - hh)}`,
+    `A${f(r)} ${f(r)} 0 0 0 ${f(cx + hw)} ${f(cy - hh + r)}`,
+    `L${f(cx + hw)} ${f(cy + hh - r)}`,
+    `A${f(r)} ${f(r)} 0 0 0 ${f(cx + hw - r)} ${f(cy + hh)}`,
+    `L${f(cx - hw + r)} ${f(cy + hh)}`,
+    `A${f(r)} ${f(r)} 0 0 0 ${f(cx - hw)} ${f(cy + hh - r)}`,
+    `L${f(cx - hw)} ${f(cy - hh + r)}`,
+    `A${f(r)} ${f(r)} 0 0 0 ${f(cx - hw + r)} ${f(cy - hh)}Z`,
+  ].join('');
+}
