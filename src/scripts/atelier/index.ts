@@ -18,6 +18,7 @@ import {
 } from 'three';
 import { buildAtelier, INTERIOR_SRC, layoutWorks, preloadInterior, type PinnedWork } from './scene';
 import { EXTERIOR_SRC, ROOM, SIGN, preloadExterior } from './exterior';
+import { SIGN_BOARD } from './sign';
 
 /** スマホなど、影と解像度を抑える端末か */
 function isLight() {
@@ -63,12 +64,18 @@ function worksStop(count: number, fov: number, aspect: number, portrait: boolean
 }
 
 /**
- * 看板の文字が画面に大きく収まる場所。文字の枠が横は画面の 62%、縦は 55% に収まる近さ
+ * 看板の文字が画面に大きく収まる場所。文字の枠が横は画面の 62%、縦は 55% に収まる近さ。
+ * オープニングで看板の枠まで描くので、板の全体も横 88%・縦 76% に収まるようにする
  */
 function signStop(fov: number, aspect: number): Stop {
   const tanV = Math.tan(((fov / 2) * Math.PI) / 180);
   const tanH = tanV * aspect;
-  const d = Math.max(SIGN.w / (2 * 0.62 * tanH), SIGN.h / (2 * 0.55 * tanV));
+  const d = Math.max(
+    SIGN.w / (2 * 0.62 * tanH),
+    SIGN.h / (2 * 0.55 * tanV),
+    SIGN_BOARD.w / (2 * 0.88 * tanH),
+    SIGN_BOARD.h / (2 * 0.76 * tanV),
+  );
   return { id: 'sign', pos: [SIGN.x, SIGN.y, SIGN.z + d], look: [SIGN.x, SIGN.y, SIGN.z] };
 }
 

@@ -12,12 +12,18 @@ import { about } from '../data/about';
 
 import { LOGO, LOGO_INK as INK } from '../data/logo';
 import { LOGO_STROKES } from '../data/logo-strokes';
+import { SIGN_BOARD, SIGN_W, boardHalfPath } from '../scripts/atelier/sign';
 
 // カメラが止まる場所の数（src/scripts/atelier/index.ts の keysFor と揃える）:
 // 看板(0)・小屋の全体(1)・部屋(2)・Works(3)・About(4)・Contact(5)
 const STOPS = 6;
-// 筆でロゴを書くためのスクロール区間（画面の高さの何倍か）
-const WRITE = 2;
+// 筆でロゴと看板の枠を書くためのスクロール区間（画面の高さの何倍か）
+const WRITE = 2.4;
+// 看板の枠（ロゴの枠と同じ座標。1m あたり K）。板の縁と、板の表の焦げ茶の線を、上の中央から左右へ描く
+const K = LOGO.w / SIGN_W;
+const BOARD = [0, SIGN_BOARD.lineInset].flatMap((inset) =>
+  ([1, -1] as const).map((side) => ({ inset, d: boardHalfPath(LOGO.w / 2, LOGO.h / 2, K, inset, side) })),
+);
 // 文字の枠に載せるのは新しい順に3件まで（すべての作品は壁に並び、一覧は Works ページで見られる）
 const recent = [...works].reverse().slice(0, 3);
 ---
@@ -83,6 +89,22 @@ const recent = [...works].reverse().slice(0, 3);
           style={`transform-origin: ${LOGO.rule.x0 + (LOGO.rule.x1 - LOGO.rule.x0) * LOGO.rule.peak}px ${LOGO.rule.y}px; transform: scaleX(0)`}
         />
         {LOGO.letters.map((l) => <path d={l.d} data-ink-letter style="opacity: 0" />)}
+      </g>
+      <!-- 看板の枠: 板の縁（細い線）と、板の表の線（3D の看板と同じ太さ） -->
+      <g fill="none" stroke={INK} stroke-linecap="round" stroke-linejoin="round">
+        {
+          BOARD.map((b) => (
+            <path
+              d={b.d}
+              pathLength="1"
+              stroke-dasharray="1 1"
+              stroke-dashoffset="1"
+              stroke-width={b.inset ? SIGN_BOARD.lineWidth * K : 1.6}
+              opacity={b.inset ? 0.85 : 0.55}
+              data-ink-board={b.inset ? 1 : 0}
+            />
+          ))
+        }
       </g>
     </svg>
   </div>
@@ -168,8 +190,9 @@ const recent = [...works].reverse().slice(0, 3);
   const settle = ink?.querySelector<SVGUseElement>('[data-ink-settle]');
   const rule = ink?.querySelector<SVGRectElement>('[data-ink-rule]');
   const letters = [...(ink?.querySelectorAll<SVGPathElement>('[data-ink-letter]') ?? [])];
+  const board = [...(ink?.querySelectorAll<SVGPathElement>('[data-ink-board]') ?? [])];
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const WRITE = Number(track?.style.getPropertyValue('--write')) || 2;
+  const WRITE = Number(track?.style.getPropertyValue('--write')) || 2.4;
 
   // 画面の高さは、ブラウザの下のバーが出ているときの高さ（svh と同じ）で数える。
   // window.innerHeight はバーの出入りで変わり、そのたびにカメラの位置が少し跳ぶため
@@ -191,9 +214,11 @@ const recent = [...works].reverse().slice(0, 3);
   const smooth = (t: number) => t * t * (3 - 2 * t);
   const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
   // 書く区間の割り振り（0→1）: Kaio's を筆で書く → 細い線を中央から左右へ引く → STUDIO を一文字ずつ浮かび上がらせる
-  const SCRIPT_END = 0.74;
-  const RULE = [0.73, 0.85];
-  const LETTERS = [0.79, 0.028, 0.07]; // 最初の字の始まり・字ごとのずれ・1 字の長さ
+  // → 看板の枠（板の縁、続けて表の線）を上の中央から左右へ描く。描き終えたら、カメラが引いて看板だったとわかる
+  const SCRIPT_END = 0.62;
+  const RULE = [0.61, 0.71];
+  const LETTERS = [0.66, 0.024, 0.06]; // 最初の字の始まり・字ごとのずれ・1 字の長さ
+  const BOARD_T = [[0.83, 0.95], [0.87, 0.99]]; // 板の縁・表の線
   const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
   let inkShown = -1;
   const drawInk = (w: number) => {
@@ -213,6 +238,10 @@ const recent = [...works].reverse().slice(0, 3);
     }
     if (settle) settle.style.opacity = clamp01((v - SCRIPT_END) / 0.03).toFixed(3);
     if (rule) rule.style.transform = `scaleX(${easeOut(clamp01((v - RULE[0]) / (RULE[1] - RULE[0]))).toFixed(4)})`;
+    board.forEach((el) => {
+      const [a, b] = BOARD_T[Number(el.dataset.inkBoard)];
+      el.style.strokeDashoffset = (1 - smooth(clamp01((v - a) / (b - a)))).toFixed(4);
+    });
     letters.forEach((el, i) => {
       const f = clamp01((v - LETTERS[0] - i * LETTERS[1]) / LETTERS[2]);
       el.style.opacity = smooth(f).toFixed(3);

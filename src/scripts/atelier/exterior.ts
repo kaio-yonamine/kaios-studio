@@ -23,11 +23,11 @@ import {
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { LOGO, LOGO_INK } from '../../data/logo';
+import { SIGN_W } from './sign';
 
 export const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
 export const DOOR = { w: 1.0, h: 2.15 };
 /** 看板の文字（ロゴ）の枠（中心と幅・高さ、m）。扉の右の看板（0.78×0.48m）の表面のすぐ前。cottage.py の SX・SZ・TEXT_W と揃える */
-const SIGN_W = 0.64;
 export const SIGN = {
   x: 1.33,
   y: 1.62,
