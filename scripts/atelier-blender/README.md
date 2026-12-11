@@ -71,8 +71,8 @@ npx gltf-transform optimize out/interior.glb ../../public/atelier/interior.glb -
   --simplify false --join false --instance false --flatten false
 ```
 
-- 看板の文字は焼き込まず、`scripts/sign/strokes.py` が Kaushan Script から作る `src/scripts/atelier/sign-text.ts`
-  （字の形と筆の書き順）をサイトで描きます。オープニングでは同じ形を白い画面に一画ずつ書き、カメラが引くと看板の文字に重なります。
+- 看板の文字（ロゴ）は焼き込まず、`scripts/logo/build.py` が作る `src/data/logo.ts`・`logo-strokes.ts`
+  （ロゴの形と、Kaio's を筆で書く順）をサイトで描きます。オープニングでは同じ形を白い画面に一画ずつ書き、カメラが引くと看板の文字に重なります。
 - 室内の配置は `src/scripts/atelier/scene.ts` と同じ座標で書いています。壁の作品の紙・イーゼルの肖像・筆立てのガラスは
   焼き込まず、サイト側で描きます（作品が増えると紙も増えるため）。
 - 焼き込みは写真と同じ見え方（AgX、露出 +0.4）で画像にするので、サイト側は画像を貼るだけです。
