@@ -190,7 +190,7 @@ const recent = [...works].reverse().slice(0, 3);
   const white = wrap?.querySelector<HTMLElement>('[data-white]');
   const ink = wrap?.querySelector<SVGSVGElement>('[data-ink]');
   // 筆の通り道のかけら（書く順）。t は書く時間の重み、gap は筆を持ち上げて次の線へ移る間
-  const strokes = [...(ink?.querySelectorAll<SVGPathElement>('mask path') ?? [])].map((el) => ({
+  const strokes = [...(ink?.querySelectorAll<SVGPathElement>('mask path[data-len]') ?? [])].map((el) => ({
     el,
     len: Number(el.dataset.len),
     t: Number(el.dataset.t),
