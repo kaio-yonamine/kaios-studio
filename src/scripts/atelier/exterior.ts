@@ -3,7 +3,7 @@
 // 建物・扉・植え込み・柵・看板は焼き込んだ形、地面は真上から描いた画像、遠くの空と森はぐるりと撮った背景、
 // 近くの木は立てた板。作り方は scripts/atelier-blender/ を参照。
 //
-// 看板の文字は焼き込まず、ここで SIGN_TEXT（オープニングで筆で書く文字と同じ形）から描いて板の上に重ねる。
+// 看板の文字は焼き込まず、ここでロゴ（LOGO。オープニングで筆で書くロゴと同じ形）から描いて板の上に重ねる。
 // スクロールで扉へ近づくと扉が内側へ開く（setDoor）。
 //
 // 建物は部屋（scene.ts）を包む箱: 左の壁 x=-2.6、右の壁 x=2.7、奥の壁 z=-2、正面（扉のある面）z=2.6、
@@ -22,17 +22,18 @@ import {
 } from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { SIGN_TEXT } from './sign-text';
+import { LOGO, LOGO_INK } from '../../data/logo';
 
 export const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
 export const DOOR = { w: 1.0, h: 2.15 };
-/** 看板の文字の枠（中心と幅・高さ、m）。扉の右の看板の表面のすぐ前。cottage.py の SX・SZ・TEXT_W と揃える */
+/** 看板の文字（ロゴ）の枠（中心と幅・高さ、m）。扉の右の看板（0.78×0.48m）の表面のすぐ前。cottage.py の SX・SZ・TEXT_W と揃える */
+const SIGN_W = 0.64;
 export const SIGN = {
   x: 1.33,
   y: 1.62,
   z: 2.7615,
-  w: 0.55,
-  h: (0.55 * SIGN_TEXT.h) / SIGN_TEXT.w,
+  w: SIGN_W,
+  h: (SIGN_W * LOGO.h) / LOGO.w,
 };
 
 /** PC 用（正面 4096px）と、スマホ用（正面 2048px） */
@@ -60,17 +61,26 @@ export interface Exterior {
   dispose: () => void;
 }
 
-/** 看板の文字を、筆の墨の色で描いた画像（字の形は SIGN_TEXT の塗り） */
+/** 看板のロゴを描いた画像（形は LOGO: Kaio's の塗り・細い線・STUDIO） */
 function signTexture() {
   const W = 2048;
-  const k = W / SIGN_TEXT.w;
+  const k = W / LOGO.w;
   const c = document.createElement('canvas');
   c.width = W;
-  c.height = Math.round(SIGN_TEXT.h * k);
+  c.height = Math.round(LOGO.h * k);
   const ctx = c.getContext('2d')!;
   ctx.scale(k, k);
-  ctx.fillStyle = '#2a211b';
-  for (const g of SIGN_TEXT.glyphs) ctx.fill(new Path2D(g.d));
+  ctx.fillStyle = LOGO_INK;
+  ctx.fill(new Path2D(LOGO.script));
+  for (const l of LOGO.letters) ctx.fill(new Path2D(l.d));
+  // 細い線: 中央が一番濃く、両端へ消えていく
+  const { x0, x1, y, h, peak } = LOGO.rule;
+  const g = ctx.createLinearGradient(x0, 0, x1, 0);
+  g.addColorStop(0, 'rgba(20, 17, 15, 0)');
+  g.addColorStop(peak, LOGO_INK);
+  g.addColorStop(1, 'rgba(20, 17, 15, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x0, y - h / 2, x1 - x0, h);
   const t = new CanvasTexture(c);
   t.colorSpace = SRGBColorSpace;
   t.anisotropy = 8;

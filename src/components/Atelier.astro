@@ -1,5 +1,6 @@
 ---
-// ホームのアトリエ。何もない白い画面でスクロールすると「Kaio's studio」が筆で一画ずつ書かれ（オープニング）、
+// ホームのアトリエ。何もない白い画面でスクロールするとロゴの「Kaio's」が筆で一画ずつ書かれ、細い線が引かれて
+// 「STUDIO」が一文字ずつ浮かび上がる（オープニング）。
 // さらにスクロールするとカメラが引いて、その文字が小屋の扉の横の看板の文字だったとわかる。
 // そのまま扉をくぐって部屋に入り、壁の作品（Works）→イーゼル（About）→扉の側の壁の郵便受け（Contact）とめぐる。
 //
@@ -9,13 +10,14 @@
 import { works } from '../data/works';
 import { about } from '../data/about';
 
-import { SIGN_TEXT } from '../scripts/atelier/sign-text';
+import { LOGO, LOGO_INK as INK } from '../data/logo';
+import { LOGO_STROKES } from '../data/logo-strokes';
 
 // カメラが止まる場所の数（src/scripts/atelier/index.ts の keysFor と揃える）:
 // 看板(0)・小屋の全体(1)・部屋(2)・Works(3)・About(4)・Contact(5)
 const STOPS = 6;
-// 筆で文字を書くためのスクロール区間（画面の高さの何倍か）
-const WRITE = 1.6;
+// 筆でロゴを書くためのスクロール区間（画面の高さの何倍か）
+const WRITE = 2;
 // 文字の枠に載せるのは新しい順に3件まで（すべての作品は壁に並び、一覧は Works ページで見られる）
 const recent = [...works].reverse().slice(0, 3);
 ---
@@ -26,29 +28,62 @@ const recent = [...works].reverse().slice(0, 3);
   <!-- オープニング: 白い画面と、筆で書く文字。文字は 3D の看板の文字の位置にぴったり重ねる -->
   <div class="atelier__write" data-write aria-hidden="true">
     <div class="atelier__white" data-white></div>
-    <svg class="atelier__ink" data-ink viewBox={`0 0 ${SIGN_TEXT.w} ${SIGN_TEXT.h}`} preserveAspectRatio="none">
+    <svg class="atelier__ink" data-ink viewBox={`0 0 ${LOGO.w} ${LOGO.h}`} preserveAspectRatio="none">
       <defs>
+        <path id="atelier-logo-script" d={LOGO.script} />
+        <linearGradient id="atelier-logo-rule" x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stop-color={INK} stop-opacity="0" />
+          <stop offset={LOGO.rule.peak} stop-color={INK} />
+          <stop offset="1" stop-color={INK} stop-opacity="0" />
+        </linearGradient>
         {
-          SIGN_TEXT.glyphs.map((g, i) => (
-            <mask id={`atelier-ink-${i}`} maskUnits="userSpaceOnUse" x="0" y="0" width={SIGN_TEXT.w} height={SIGN_TEXT.h}>
-              {g.strokes.map((st) => (
-                <path
-                  d={st.d}
-                  fill="none"
-                  stroke="#fff"
-                  stroke-width={st.w}
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-dasharray={`${st.len} ${st.len + 10}`}
-                  stroke-dashoffset={st.len}
-                  data-len={st.len}
-                />
-              ))}
-            </mask>
+          LOGO_STROKES.map((st, i) => (
+            <>
+              <clipPath id={`atelier-ink-r${i}`}>
+                <path d={st.region} />
+              </clipPath>
+              <mask id={`atelier-ink-${i}`} maskUnits="userSpaceOnUse" x="0" y="0" width={LOGO.w} height={LOGO.h}>
+                {st.chunks.map((c, j) => (
+                  <path
+                    d={c.d}
+                    fill="none"
+                    stroke="#fff"
+                    stroke-width={c.w}
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-dasharray={`${c.len} ${c.len + 10}`}
+                    stroke-dashoffset={c.len}
+                    data-len={c.len}
+                    data-t={c.t}
+                    data-gap={j === 0 ? st.gap : undefined}
+                  />
+                ))}
+              </mask>
+            </>
           ))
         }
       </defs>
-      {SIGN_TEXT.glyphs.map((g, i) => <path d={g.d} fill="#2a211b" mask={`url(#atelier-ink-${i})`} />)}
+      <g fill={INK}>
+        {
+          LOGO_STROKES.map((_, i) => (
+            <g clip-path={`url(#atelier-ink-r${i})`}>
+              <use href="#atelier-logo-script" mask={`url(#atelier-ink-${i})`} />
+            </g>
+          ))
+        }
+        <!-- 書き終えたら、継ぎ目のわずかな取りこぼしを埋める塗り -->
+        <use href="#atelier-logo-script" data-ink-settle opacity="0" />
+        <rect
+          data-ink-rule
+          x={LOGO.rule.x0}
+          y={LOGO.rule.y - LOGO.rule.h / 2}
+          width={LOGO.rule.x1 - LOGO.rule.x0}
+          height={LOGO.rule.h}
+          fill="url(#atelier-logo-rule)"
+          style={`transform-origin: ${LOGO.rule.x0 + (LOGO.rule.x1 - LOGO.rule.x0) * LOGO.rule.peak}px ${LOGO.rule.y}px; transform: scaleX(0)`}
+        />
+        {LOGO.letters.map((l) => <path d={l.d} data-ink-letter style="opacity: 0" />)}
+      </g>
     </svg>
   </div>
 
@@ -121,10 +156,20 @@ const recent = [...works].reverse().slice(0, 3);
   const panels = [...(wrap?.querySelectorAll<HTMLElement>('[data-panel]') ?? [])];
   const white = wrap?.querySelector<HTMLElement>('[data-white]');
   const ink = wrap?.querySelector<SVGSVGElement>('[data-ink]');
-  const strokes = [...(ink?.querySelectorAll<SVGPathElement>('mask path') ?? [])].map((el) => ({ el, len: Number(el.dataset.len) }));
-  const inkTotal = strokes.reduce((a, s) => a + s.len, 0);
+  // 筆の通り道のかけら（書く順）。t は書く時間の重み、gap は筆を持ち上げて次の線へ移る間
+  const strokes = [...(ink?.querySelectorAll<SVGPathElement>('mask path') ?? [])].map((el) => ({
+    el,
+    len: Number(el.dataset.len),
+    t: Number(el.dataset.t),
+    gap: Number(el.dataset.gap ?? 0),
+    shown: -1,
+  }));
+  const inkTotal = strokes.reduce((a, s) => a + s.t + s.gap, 0);
+  const settle = ink?.querySelector<SVGUseElement>('[data-ink-settle]');
+  const rule = ink?.querySelector<SVGRectElement>('[data-ink-rule]');
+  const letters = [...(ink?.querySelectorAll<SVGPathElement>('[data-ink-letter]') ?? [])];
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const WRITE = Number(track?.style.getPropertyValue('--write')) || 1.6;
+  const WRITE = Number(track?.style.getPropertyValue('--write')) || 2;
 
   // 画面の高さは、ブラウザの下のバーが出ているときの高さ（svh と同じ）で数える。
   // window.innerHeight はバーの出入りで変わり、そのたびにカメラの位置が少し跳ぶため
@@ -143,23 +188,39 @@ const recent = [...works].reverse().slice(0, 3);
     return (window.scrollY - trackTop() - w) / Math.max(1, track.offsetHeight - vh - w);
   };
 
-  // 筆で書く: 線の長さの合計のうち w の割合まで、書き順どおりに線を伸ばす
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+  // 書く区間の割り振り（0→1）: Kaio's を筆で書く → 細い線を中央から左右へ引く → STUDIO を一文字ずつ浮かび上がらせる
+  const SCRIPT_END = 0.74;
+  const RULE = [0.73, 0.85];
+  const LETTERS = [0.79, 0.028, 0.07]; // 最初の字の始まり・字ごとのずれ・1 字の長さ
+  const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
   let inkShown = -1;
   const drawInk = (w: number) => {
     const v = Math.round(w * 1000) / 1000;
     if (v === inkShown) return;
     inkShown = v;
-    let rest = v * inkTotal;
+    // 筆: 書く時間の合計のうち、進み具合の割合まで書き順どおりに線を伸ばす
+    let rest = clamp01(v / SCRIPT_END) * inkTotal;
     for (const s of strokes) {
-      const shown = Math.max(0, Math.min(s.len, rest));
-      rest -= s.len;
-      s.el.style.strokeDashoffset = String(s.len - shown);
+      rest -= s.gap;
+      const f = clamp01(rest / s.t);
+      rest -= s.t;
+      const off = Math.round(s.len * (1 - f) * 100) / 100;
+      if (off === s.shown) continue;
+      s.shown = off;
+      s.el.style.strokeDashoffset = String(off);
     }
+    if (settle) settle.style.opacity = clamp01((v - SCRIPT_END) / 0.03).toFixed(3);
+    if (rule) rule.style.transform = `scaleX(${easeOut(clamp01((v - RULE[0]) / (RULE[1] - RULE[0]))).toFixed(4)})`;
+    letters.forEach((el, i) => {
+      const f = clamp01((v - LETTERS[0] - i * LETTERS[1]) / LETTERS[2]);
+      el.style.opacity = smooth(f).toFixed(3);
+      el.style.transform = `translateY(${((1 - easeOut(f)) * 14).toFixed(2)}px)`;
+    });
   };
   // 書いている間はカメラが動かず 3D も描き直さないので、スクロールのたびに筆を進める
   window.addEventListener('scroll', () => drawInk(reduceMotion ? 1 : writeProgress()), { passive: true });
-  const smooth = (t: number) => t * t * (3 - 2 * t);
-  const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
   let lastRect = '';
   const placeInk = (r: { x: number; y: number; w: number; h: number }, param: number, ready: boolean) => {
     if (!white || !ink) return;

@@ -1,0 +1,28 @@
+---
+// ロゴ「Kaio's / STUDIO」（ベクター。形は scripts/logo/build.py が作る src/data/logo.ts）。色は currentColor。
+import { LOGO } from '../data/logo';
+
+interface Props {
+  class?: string;
+  /** 同じページに複数置くときに、細い線のグラデーションの id が重ならないようにする */
+  id?: string;
+}
+const { class: className, id = 'logo' } = Astro.props;
+const { rule } = LOGO;
+---
+
+<svg class={className} viewBox={`0 0 ${LOGO.w} ${LOGO.h}`} role="img" aria-label="Kaio's studio">
+  <defs>
+    <linearGradient id={`${id}-rule`} x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="currentColor" stop-opacity="0"></stop>
+      <stop offset={rule.peak} stop-color="currentColor"></stop>
+      <stop offset="1" stop-color="currentColor" stop-opacity="0"></stop>
+    </linearGradient>
+  </defs>
+  <g fill="currentColor">
+    <path d={LOGO.script}></path>
+    {LOGO.letters.map((l) => <path d={l.d} />)}
+  </g>
+  <!-- 小さく表示すると細い線が消えやすいので、少し太めに引く -->
+  <rect x={rule.x0} y={rule.y - rule.h * 0.75} width={rule.x1 - rule.x0} height={rule.h * 1.5} fill={`url(#${id}-rule)`}></rect>
+</svg>

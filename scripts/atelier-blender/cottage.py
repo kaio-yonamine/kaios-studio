@@ -42,7 +42,7 @@ SX, SZ = DR + 0.78, 1.62
 SIGN_W, SIGN_H, SIGN_R = 0.78, 0.48, 0.065
 SIGN_D = 0.026
 SIGN_Y = YF - 0.014  # 看板の裏面
-TEXT_W = 0.55  # 文字の枠の幅（site の看板の文字と同じ）
+TEXT_W = 0.64  # ロゴの枠の幅（site の看板のロゴと同じ）
 
 # ---------------- コレクション ----------------
 def col(name, parent=None):

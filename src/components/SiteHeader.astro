@@ -1,4 +1,5 @@
 ---
+import Logo from './Logo.astro';
 // サイトヘッダー。オープニングの絵の具が白に馴染みはじめた時点（html.is-paint-settled）で、
 // 絵の具に重ねて
 // 左から順に文字がせり上がり、下の細い線が左から引かれて現れる。
@@ -15,7 +16,7 @@ const isCurrent = (href: string) => href.startsWith('/') && !href.includes('#') 
 <header class="site-header">
   <div class="site-header__inner">
     <a class="site-header__logo" href="/" style="--i: 0">
-      <span class="reveal"><span>Kaio's studio</span></span>
+      <span class="reveal"><span><Logo class="site-header__logo-mark" id="header-logo" /></span></span>
     </a>
 
     <button
@@ -144,8 +145,18 @@ const isCurrent = (href: string) => href.startsWith('/') && !href.includes('#') 
     letter-spacing: 0.01em;
   }
 
-  .site-header .site-header__logo {
-    font-size: 1.5rem;
+  /* ロゴ（Kaio's / STUDIO の 2 段）。下の段の STUDIO が読める大きさにする */
+  .site-header__logo {
+    display: block;
+    line-height: 0;
+  }
+  .site-header__logo .reveal {
+    padding: 0.15rem 0.2em;
+  }
+  .site-header__logo :global(.site-header__logo-mark) {
+    display: block;
+    height: clamp(2.6rem, 4.6vw, 3.4rem);
+    width: auto;
   }
 
   /* 文字がマスクの下からせり上がる */
