@@ -1258,7 +1258,8 @@ ext = bmesh.ops.extrude_face_region(bm, geom=[f])
 bmesh.ops.translate(bm, verts=[e for e in ext['geom'] if isinstance(e, bmesh.types.BMVert)], vec=(0, 0, PT))
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 pal = from_bm('palette', bm)
-pal.data.materials.append(oak_mat('in_palette', tint=1.12, warm=-0.08))
+# 机（明るいオーク）と見分けやすいよう、濃いウォールナット色にする
+pal.data.materials.append(oak_mat('in_palette', tint=0.13, warm=0.2))
 on_table(pal, PAL[0], PAL[1], 0.0, yaw=0.32)
 # 親指の穴
 hole_bm = bmesh.new()
@@ -1281,10 +1282,9 @@ shade_smooth(pal)
 # パレットの面の乾いた絵の具（座標はパレットの中）
 pal_frame = pal
 add_mess(pal.data.materials[0], pal, [
-    dict(kind='blot', scale=7.0, thr=0.5, soft=0.2, colors=[0x9a8a72], opacity=0.25, blend='MULTIPLY'),
     dict(kind='blot', scale=14.0, thr=0.52, soft=0.06, colors=[MIX['sage_w'], MIX['terra_w'], MIX['ochre_w'], MIX['gray'], MIX['ultra_w'], MIX['olive']],
-         opacity=0.9, seed=5.0, paint=True, relief=0.4),
-    dict(kind='smear', angle=0.6, stretch=(6.0, 50.0, 1.0), thr=0.55, colors=[PAINT['terra'], MIX['gray'], PAINT['sage']], opacity=0.8, seed=2.0, paint=True, relief=0.4),
+         opacity=0.55, seed=5.0, paint=True, relief=0.4),
+    dict(kind='smear', angle=0.6, stretch=(6.0, 50.0, 1.0), thr=0.58, colors=[PAINT['terra'], MIX['gray'], PAINT['sage']], opacity=0.6, seed=2.0, paint=True, relief=0.4),
     dict(kind='splat', scale=90.0, size=0.25, density=0.18, colors=[PAINT['terra'], PAINT['sage'], PAINT['ultra'], PAINT['ochre'], PAINT['white']], seed=6.0, paint=True),
 ], top_only=True, bump_dist=0.0005)
 
