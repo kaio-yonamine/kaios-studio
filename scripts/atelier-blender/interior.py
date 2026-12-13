@@ -2021,7 +2021,7 @@ for sx in (-1, 1):
     stick('easel_clip_wire', (-0.017, 0.05, BT / 2 + 0.018), (0.017, 0.05, BT / 2 + 0.018), 0.0024, 0.0024, g, M['steel'], bevel=0.0008)
     stick('easel_clip_wire', (-0.017, 0.045, -BT / 2 - 0.03), (0.017, 0.045, -BT / 2 - 0.03), 0.0024, 0.0024, g, M['steel'], bevel=0.0008)
 # 絵（サイトでは重ねて描く。ここは確認用で、焼き込みには入れない）
-plane(PW, PH, image_mat('in_portrait', f'{REPO}/public/atelier/portrait.webp', 0.8), face, (0, PY, 0.0135), name='portrait')
+plane(PW, PH, image_mat('in_portrait', f'{REPO}/public/atelier/portraits/portrait-01.webp', 0.8), face, (0, PY, 0.0135), name='portrait')
 # 下の角はマスキングテープで留める。テープは紙の角に斜めにまたがり、紙の上から画板の上へ段差に沿って下りる。
 # 両端は手でちぎった形（ぎざぎざ）、表面は和紙のような細かい縮み（クレープ）。
 def tape_mat():
