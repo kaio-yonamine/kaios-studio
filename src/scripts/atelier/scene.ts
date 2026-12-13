@@ -23,8 +23,10 @@ export const INTERIOR_SRC = { full: '/atelier/interior.glb', light: '/atelier/in
 /** 読み込みを先に始めておく（オープニングの間に呼ぶ） */
 export const preloadInterior = (src: string) => preloadExterior(src);
 
-/** イーゼルに掛けた肖像デッサン */
-const PORTRAIT_SRC = '/atelier/portrait.webp';
+/** イーゼルに掛ける肖像デッサン（public/atelier/portraits/portrait-01〜11.webp、4:5）。ページを開くたびに 1 枚を選んで、その 1 枚だけ読み込む */
+const PORTRAIT_COUNT = 11;
+const pickPortrait = () =>
+  `/atelier/portraits/portrait-${String(1 + Math.floor(Math.random() * PORTRAIT_COUNT)).padStart(2, '0')}.webp`;
 /** 左の窓から見える外（Blender で窓の位置から描いた写真。水平の画角 110°、縦横 1600×1000） */
 const WINDOW_VIEW = { src: '/atelier/window-view.webp', hfov: 110, aspect: 1000 / 1600, eye: [-2.75, 1.65, -0.6] as const };
 
@@ -187,7 +189,7 @@ export function buildAtelier(opts: {
   // ---- イーゼルの肖像（About）。イーゼルとキャンバスは焼き込み済み ----
   {
     const easel = new Group();
-    const port = loader.load(PORTRAIT_SRC);
+    const port = loader.load(pickPortrait());
     port.colorSpace = SRGBColorSpace;
     port.anisotropy = 8;
     disposables.push(port);
