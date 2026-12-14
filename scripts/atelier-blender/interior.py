@@ -2429,8 +2429,95 @@ lamp_stand()
 # 座面を机に向け（モデルの正面は +z なので半回転）、少しだけ引いて斜めにする（座ろうとして引いたところ）。
 # 質感は Poly Haven の 4K の画像を使う（atelier-assets の glTF を 4K に差し替えてある）
 model('painted_wooden_chair_02', (-0.05, 0, -0.78), rot_y=math.pi + float(os.environ.get('CHAIR_ROT', '0.12')), height=0.9)
-# 窓辺の角の観葉植物
-model('potted_plant_01', (-2.2, 0, -1.6), rot_y=0.4, height=1.05)
+# ---------------- ダビデ像（石膏像）----------------
+# 窓辺の奥の角に、高さ約 2m（台座込み）のミケランジェロのダビデ像の石膏像。体を部屋の中（右手前）へ向ける。
+# 形は brianj.seely の "The David Statue"（Sketchfab、CC BY 4.0、Zenodo 10.5281/zenodo.10235180）。
+# モデルの正面は Blender の -Y（three の +z）。質感は焼き込みで石膏に置き換える
+STATUE_GLB = os.environ.get('STATUE_GLB', os.path.expanduser('~/開発/atelier-assets/david/david.glb'))
+STATUE_POS = tuple(float(v) for v in os.environ.get('STATUE_POS', '-2.05,-1.55').split(','))
+STATUE_ROT = float(os.environ.get('STATUE_ROT', '0.85'))  # three の y 回転。0 で +z（扉）を向く、π/2 で +x（右の壁）
+STATUE_H = float(os.environ.get('STATUE_H', '2.0'))
+STATUE_DECIMATE = float(os.environ.get('STATUE_DECIMATE', '1.0'))
+
+
+def plaster_mat():
+    """石膏: わずかに黄みの白、つやのないマット。くぼみにうっすらほこり、表面に細かい粒"""
+    m, nt, p, L, N = mat_nodes('in_plaster')
+    base = hexc(0xf1eee7)
+    dust = hexc(0xc9c1b2)
+    ao = N('ShaderNodeAmbientOcclusion', samples=16, only_local=True, i_Distance=0.06)
+    rng = N('ShaderNodeMapRange', i_From__Min=0.35, i_From__Max=0.95)
+    L.new(ao.outputs['AO'], rng.inputs['Value'])
+    mix = N('ShaderNodeMix', data_type='RGBA')
+    mix.inputs['A'].default_value = dust
+    mix.inputs['B'].default_value = base
+    L.new(rng.outputs['Result'], mix.inputs['Factor'])
+    # 型の継ぎ目や手あかのような、ごく弱い色むら
+    tc = N('ShaderNodeTexCoord')
+    n1 = N('ShaderNodeTexNoise', i_Scale=3.0, i_Detail=4.0, i_Roughness=0.55)
+    L.new(tc.outputs['Object'], n1.inputs['Vector'])
+    mix2 = N('ShaderNodeMix', data_type='RGBA', blend_type='MULTIPLY', i_Factor=0.08)
+    L.new(mix.outputs['Result'], mix2.inputs['A'])
+    L.new(n1.outputs['Color'], mix2.inputs['B'])
+    L.new(mix2.outputs['Result'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.82
+    p.inputs['Specular IOR Level'].default_value = 0.3
+    # 石膏の細かい粒
+    n2 = N('ShaderNodeTexNoise', i_Scale=900.0, i_Detail=2.0)
+    L.new(tc.outputs['Object'], n2.inputs['Vector'])
+    bump = N('ShaderNodeBump', i_Strength=0.25, i_Distance=0.0003)
+    L.new(n2.outputs['Fac'], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def statue():
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=STATUE_GLB)
+    objs = [o for o in bpy.data.objects if o not in before]
+    for o in objs:
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        IN.objects.link(o)
+    pm = plaster_mat()
+    for o in objs:
+        if o.type == 'MESH':
+            o.data.materials.clear()
+            o.data.materials.append(pm)
+            # 元の UV は要らない（8 枚あると、焼き込み用の UV を足せない）
+            while o.data.uv_layers:
+                o.data.uv_layers.remove(o.data.uv_layers[0])
+            for poly in o.data.polygons:
+                poly.use_smooth = True
+            # 面が多いモデルは減らす（焼き込みの前に形へ確定される）
+            if STATUE_DECIMATE < 1.0:
+                o.modifiers.new('decimate', 'DECIMATE').ratio = STATUE_DECIMATE
+    holder = node('statue_holder')
+    for r in [o for o in objs if o.parent is None]:
+        r.parent = holder
+    bpy.context.view_layer.update()
+    def verts():
+        return [o.matrix_world @ v.co for o in holder.children_recursive if o.type == 'MESH' for v in o.data.vertices]
+    pts = verts()
+    lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    s = STATUE_H / (hi.z - lo.z)
+    # 足もとの台座の中心を原点に（腕や脚が片寄って出るので、外形の中心ではなく台座の位置で置く）
+    foot = [p for p in pts if p.z < lo.z + 0.08 * (hi.z - lo.z)]
+    fx = (min(p.x for p in foot) + max(p.x for p in foot)) / 2
+    fy = (min(p.y for p in foot) + max(p.y for p in foot)) / 2
+    for r in holder.children:
+        r.location -= Vector((fx, fy, lo.z))
+    holder.matrix_basis = Matrix.Translation(tb((STATUE_POS[0], 0, STATUE_POS[1]))) @ rot3((0, STATUE_ROT, 0)) @ Matrix.Scale(s, 4)
+    bpy.context.view_layer.update()
+    w = verts()
+    # three の座標で外形を表示（壁・窓・机に当たらないかの確認用）
+    print('STATUE bbox three x', round(min(p.x for p in w), 3), round(max(p.x for p in w), 3),
+          'z', round(-max(p.y for p in w), 3), round(-min(p.y for p in w), 3), 'h', round(max(p.z for p in w), 3), 'scale', round(s, 3))
+    return holder
+
+
+statue()
 
 # ---------------- 棚 ----------------
 shelf = node('shelf', pos=(-2.38, 0, 0.55), rot=(0, math.pi / 2, 0))
