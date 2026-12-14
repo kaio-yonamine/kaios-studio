@@ -75,4 +75,5 @@ npx gltf-transform optimize out/interior.glb ../../public/atelier/interior.glb -
   （ロゴの形と、Kaio's を筆で書く順）をサイトで描きます。オープニングでは同じ形を白い画面に一画ずつ書き、カメラが引くと看板の文字に重なります。
 - 室内の配置は `src/scripts/atelier/scene.ts` と同じ座標で書いています。壁の作品の紙・イーゼルの肖像・筆立てのガラスは
   焼き込まず、サイト側で描きます（作品が増えると紙も増えるため）。
+- 室内の雰囲気は `interior.py` の `STYLE` で切り替えます。既定の `antique` は生成りの漆喰・くすんだ緑の壁・濃い古材の床・腰板・えんじのラグ・真鍮・暖かい灯り、`STYLE=nordic` は以前の北欧風（白と明るい木）です。腰板は `bake_interior.py` の `Wainscot` グループで焼きます。
 - 焼き込みは写真と同じ見え方（AgX、露出 +0.4）で画像にするので、サイト側は画像を貼るだけです。

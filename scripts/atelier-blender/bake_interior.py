@@ -61,9 +61,11 @@ GROUPS = {
     'Mail': {'mailbox'},
     # 窓辺の角のダビデ像（高さ 2m の石膏像）。大きく映るので、ひとつで 1 枚の大きな画像を使う
     'Statue': {'statue_holder'},
+    # 壁の腰板（アンティーク）。四方の壁に回るので、1 枚の大きな画像を使う
+    'Wainscot': set(),
 }
-SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 4096, 'Table': 4096, 'Easel': 4096, 'Tray': 2048, 'Mail': 4096, 'Statue': 4096}
-SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256, 'Pens': 256, 'Table': 256, 'Easel': 256, 'Tray': 256, 'Mail': 256, 'Statue': 256}
+SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 4096, 'Table': 4096, 'Easel': 4096, 'Tray': 2048, 'Mail': 4096, 'Statue': 4096, 'Wainscot': 4096}
+SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256, 'Pens': 256, 'Table': 256, 'Easel': 256, 'Tray': 256, 'Mail': 256, 'Statue': 256, 'Wainscot': 128}
 if QUICK:
     SIZES = {k: v // 4 for k, v in SIZES.items()}
     SAMPLES = {k: 24 for k in SAMPLES}
@@ -79,6 +81,8 @@ def group_of(o):
     if o.name.startswith(SKIP):
         return None
     root = top_parent(o).name.split('.')[0]
+    if root.startswith('wain_'):
+        return 'Wainscot'
     for g, names in GROUPS.items():
         if root in names:
             return g

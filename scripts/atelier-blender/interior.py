@@ -195,6 +195,27 @@ p.inputs['Roughness'].default_value = 0.05
 p.inputs['Coat Weight'].default_value = 1.0
 M['ink'] = m
 
+# ---------------- アンティーク（STYLE=antique） ----------------
+# 北欧風の白と明るい木から、古い画家のアトリエへ: 生成りの漆喰、くすんだ緑の壁、濃い古材の床、
+# 黒ずんだクルミ色の木部、象牙色の建具、えんじのラグ、真鍮。腰板を回し、灯りを暖かくする。
+STYLE = os.environ.get('STYLE', 'antique')
+ANTIQUE = STYLE == 'antique'
+if ANTIQUE:
+    P.update(wall=0xe4d6ba, sageWall=0x6f7558, wood=0x5a3e2a, floor=0x5c4029, white=0xe8ddc6, rug=0x6e2a24,
+             terracotta=0xb0763a, sage=0x7c8461, sageDeep=0x4f5a44)
+    M['wall'] = pbr('in_wall', 'painted_plaster_wall', 0.9, hexc(P['wall']), 0.72, normal=0.9, rough_mul=1.0, spec=0.3)
+    M['sageWall'] = pbr('in_sagewall', 'painted_plaster_wall', 0.9, hexc(P['sageWall']), 0.85, normal=0.9, spec=0.3)
+    M['floor'] = pbr('in_floor', 'oak_wood_planks', 0.5, hexc(P['floor']), 0.55, normal=0.8, rough_mul=1.0, spec=0.4)
+    M['wood'] = pbr('in_wood', 'oak_veneer_01', 1.2, hexc(P['wood']), 0.75, normal=0.4, rough_mul=0.9, spec=0.45)
+    M['white'] = flat('in_white', P['white'], 0.5, spec=0.4, noise=0.08)
+    M['rug'] = pbr('in_rug', 'rough_linen', 2.2, hexc(P['rug']), 0.95, normal=1.2, rough=0.95, spec=0.2)
+    M['terracotta'] = flat('in_terracotta', P['terracotta'], 0.6, spec=0.35, noise=0.1)
+    M['sage'] = flat('in_sage', P['sage'], 0.45, noise=0.08)
+    M['sageDeep'] = flat('in_sagedeep', P['sageDeep'], 0.5)
+    M['metal'] = flat('in_metal', 0xb38f55, 0.34, metal=1.0)  # 真鍮
+    M['wainscot'] = pbr('in_wainscot', 'oak_veneer_01', 1.4, hexc(0x4a3222), 0.8, normal=0.5, rough_mul=0.8, spec=0.5)
+    M['rug_navy'] = flat('in_rug_navy', 0x2b3248, 0.95, spec=0.2)
+
 
 # ---------------- 形 ----------------
 def finish(o, mat, bevel=0.0, smooth=False):
@@ -333,6 +354,36 @@ g.visible_shadow = False  # 日差しはそのまま通す
 box(RW, 0.08, 0.015, M['white'], pos=(RCX, 0.04, z0 + 0.012), name='skirting')
 box(0.015, 0.08, RD, M['white'], pos=(x0 + 0.012, 0.04, RCZ), name='skirting')
 box(0.015, 0.08, RD, M['white'], pos=(x1 - 0.012, 0.04, RCZ), name='skirting')
+
+# 腰板（アンティーク）: 窓台の下までの高さに、濃いオークの板と縦の框、上に笠木
+WAIN_H, WAIN_T = 0.72, 0.022
+
+
+def wainscot(name, length, center, along_x, inward):
+    """壁に沿う腰板。along_x なら x 方向に長い（奥・手前の壁）、でなければ z 方向（左右の壁）。inward は部屋の内側への向き(±1)"""
+    cx, cz = center
+    def b(w_len, h, t, y, off, mat, nm, bevel=0.003, shift=0.0):
+        if along_x:
+            box(w_len, h, t, mat, pos=(cx + shift, y, cz + inward * off), bevel=bevel, name=nm)
+        else:
+            box(t, h, w_len, mat, pos=(cx + inward * off, y, cz + shift), bevel=bevel, name=nm)
+    b(length, WAIN_H, WAIN_T, WAIN_H / 2, WAIN_T / 2, M['wainscot'], name, bevel=0.0)
+    b(length, 0.045, 0.045, WAIN_H + 0.0225, 0.0225, M['wainscot'], name + '_cap', bevel=0.008)  # 笠木
+    b(length, 0.12, 0.016, 0.06, WAIN_T + 0.008, M['wainscot'], name + '_base')  # 幅木
+    n = max(1, round(length / 0.55))
+    for i in range(n + 1):  # 縦の框
+        b(0.06, WAIN_H - 0.12, 0.012, 0.12 + (WAIN_H - 0.12) / 2, WAIN_T + 0.006, M['wainscot'], name + '_stile',
+          bevel=0.003, shift=-length / 2 + 0.03 + (length - 0.06) * i / n)
+    b(length, 0.05, 0.012, WAIN_H - 0.05, WAIN_T + 0.006, M['wainscot'], name + '_rail')
+
+
+if ANTIQUE:
+    wainscot('wain_back', RW - 0.02, (RCX, z0 + E + 0.005), True, 1)
+    wainscot('wain_left', RD - 0.06, (x0 + E + 0.005, RCZ), False, 1)
+    wainscot('wain_right', RD - 0.06, (x1 - E - 0.005, RCZ), False, -1)
+    _dx0, _dx1 = 0.05 - 0.5, 0.05 + 0.5  # 扉の穴（下の DOOR_X0/X1 と同じ）
+    wainscot('wain_front_l', _dx0 - x0 - 0.04, ((x0 + _dx0) / 2 + 0.01, z1 - E - 0.005), True, -1)
+    wainscot('wain_front_r', x1 - _dx1 - 0.04, ((_dx1 + x1) / 2 - 0.01, z1 - E - 0.005), True, -1)
 
 # ---------------- テーブル ----------------
 # 厚いオークの無垢板（3 枚をはぎ合わせた天板、厚さ 6.5cm）に、太い角脚（9cm 角）と幕板、低い位置の H 形の貫。
@@ -474,8 +525,9 @@ def oak_mat(name, tint=1.0, warm=0.0):
     return m
 
 
-M['oak'] = oak_mat('in_oak')
-M['oak_top'] = oak_mat('in_oak_top')  # 天板（上の面に絵の具の汚れを足す）
+_OT, _OW = (0.62, 0.1) if ANTIQUE else (1.0, 0.0)  # アンティークは年を経た濃いオーク
+M['oak'] = oak_mat('in_oak', tint=_OT, warm=_OW)
+M['oak_top'] = oak_mat('in_oak_top', tint=_OT, warm=_OW)  # 天板（上の面に絵の具の汚れを足す）
 
 
 def timber(name, length, w, h, parent, center, axis, bevel, segs=3, mat=None):
@@ -2321,6 +2373,12 @@ sheet('mail_env', g, 0.15, 0.105, MAILP['env_white_back'], MAILP['env_white_fron
 box(1.9, 0.008, 1.35, M['rug'], pos=(0.05, 0.004, -0.95), bevel=0.003, name='rug')
 for dz in (-0.575, 0.575):
     box(1.7, 0.009, 0.035, M['terracotta'], pos=(0.05, 0.0046, -0.95 + dz), bevel=0, name='rug_line')
+if ANTIQUE:  # 縁取り（紺と黄土）
+    for dz in (-0.62, 0.62):
+        box(1.85, 0.0092, 0.05, M['rug_navy'], pos=(0.05, 0.0047, -0.95 + dz), bevel=0, name='rug_line')
+    for dx in (-0.87, 0.87):
+        box(0.05, 0.0092, 1.28, M['rug_navy'], pos=(0.05 + dx, 0.0047, -0.95), bevel=0, name='rug_line')
+        box(0.035, 0.009, 1.1, M['terracotta'], pos=(0.05 + dx * 0.9, 0.0046, -0.95), bevel=0, name='rug_line')
 
 
 # ---------------- Poly Haven のモデル ----------------
@@ -2387,8 +2445,21 @@ def lamp_stand():
     foot = [mw @ v.co for v in arm.data.vertices if cut <= (mw @ v.co).z < cut + 0.02]
     fx = sum(p.x for p in foot) / len(foot)
     fy = sum(p.y for p in foot) / len(foot)
-    paint = flat('lamp_paint', '#d9583a', rough=0.32, metal=0.0, coat=0.6)
-    steel = flat('lamp_steel', '#8e8e8e', rough=0.28, metal=1.0)
+    paint = flat('lamp_paint', '#2c4436' if ANTIQUE else '#d9583a', rough=0.32, metal=0.0, coat=0.6)
+    steel = flat('lamp_steel', '#b38f55' if ANTIQUE else '#8e8e8e', rough=0.3, metal=1.0)
+    if ANTIQUE:  # モデルの橙の塗りを、深緑のほうろうに塗り替える（色相をずらして暗く）
+        lm = bpy.data.materials.get('desk_lamp_arm_01')
+        bsdf = next(n for n in lm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+        lk = bsdf.inputs['Base Color'].links
+        if lk:
+            hs = lm.node_tree.nodes.new('ShaderNodeHueSaturation')
+            hs.inputs['Hue'].default_value = 0.87
+            hs.inputs['Saturation'].default_value = 0.75
+            hs.inputs['Value'].default_value = 0.5
+            lm.node_tree.links.new(lk[0].from_socket, hs.inputs['Color'])
+            lm.node_tree.links.new(hs.outputs['Color'], bsdf.inputs['Base Color'])
+        else:
+            bsdf.inputs['Base Color'].default_value = (0.03, 0.07, 0.045, 1)
     rubber = flat('lamp_rubber', '#1b1b1b', rough=0.7)
     # three の座標（x, 高さ, z）。z は Blender の -y
     cx, cz = fx, -fy
@@ -2443,8 +2514,8 @@ STATUE_DECIMATE = float(os.environ.get('STATUE_DECIMATE', '1.0'))
 def plaster_mat():
     """石膏: わずかに黄みの白、つやのないマット。くぼみにうっすらほこり、表面に細かい粒"""
     m, nt, p, L, N = mat_nodes('in_plaster')
-    base = hexc(0xf1eee7)
-    dust = hexc(0xc9c1b2)
+    base = hexc(0xe6dcc6 if ANTIQUE else 0xf1eee7)  # アンティークは年を経た象牙色
+    dust = hexc(0xb5a58a if ANTIQUE else 0xc9c1b2)
     ao = N('ShaderNodeAmbientOcclusion', samples=16, only_local=True, i_Distance=0.06)
     rng = N('ShaderNodeMapRange', i_From__Min=0.35, i_From__Max=0.95)
     L.new(ao.outputs['AO'], rng.inputs['Value'])
@@ -2533,6 +2604,8 @@ for y in (0.3, 0.6):
     box(SW - 2 * ST, 0.015, SD - 0.01, M['wood'], shelf, (0, y, 0.005), bevel=0.002)
 # 本（布の背表紙）
 cols = [P['white'], P['terracotta'], P['sage'], 0x2b2b2b, 0xe9e2d4, P['sageDeep']]
+if ANTIQUE:  # 革の背表紙
+    cols = [0x5e2420, 0x2f4a3a, 0x6b4527, 0x2a3346, 0x9b7650, 0x3a2a1e]
 for i in range(6):
     w = 0.03 + (i % 3) * 0.006
     h = 0.2 + (i % 2) * 0.04
@@ -2543,7 +2616,7 @@ for i in range(6):
 # デスクライトの電球（モデルの傘の中に小さな面光源）
 lamp = bpy.data.lights.new('desk_bulb', 'POINT')
 lamp.energy = float(os.environ.get('BULB', '25'))
-lamp.color = (1.0, 0.82, 0.62)
+lamp.color = (1.0, 0.74, 0.48) if ANTIQUE else (1.0, 0.82, 0.62)
 lamp.shadow_soft_size = 0.03
 lo_ = bpy.data.objects.new('desk_bulb', lamp)
 IN.objects.link(lo_)
@@ -2553,13 +2626,16 @@ fill = bpy.data.lights.new('ceiling_fill', 'AREA')
 fill.shape = 'RECTANGLE'
 fill.size = 3.5
 fill.size_y = 2.5
-fill.energy = float(os.environ.get('FILL', '120'))
-fill.color = (1.0, 0.95, 0.9)
+fill.energy = float(os.environ.get('FILL', '105' if ANTIQUE else '120'))
+fill.color = (1.0, 0.86, 0.7) if ANTIQUE else (1.0, 0.95, 0.9)
 fo = bpy.data.objects.new('ceiling_fill', fill)
 IN.objects.link(fo)
 fo.location = tb((0.05, H - 0.05, 0.1))
 fo.rotation_euler = (0, 0, 0)  # 下向き
 fo.visible_camera = False
 
-bpy.ops.wm.save_as_mainfile(filepath='/tmp/blend/atelier.blend')
+if ANTIQUE:  # 白い幅木は腰板の中に埋まるので消す
+    for o in [o for o in bpy.data.objects if o.name.startswith('skirting')]:
+        bpy.data.objects.remove(o, do_unlink=True)
+bpy.ops.wm.save_as_mainfile(filepath=os.environ.get('SAVE', '/tmp/blend/atelier.blend'))
 print('INTERIOR OK')
