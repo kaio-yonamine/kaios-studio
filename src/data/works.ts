@@ -1,9 +1,20 @@
-// Works に載せるプロダクト。増やすときはこの配列に1件足し、画面写真を public/works/<slug>/ に置く。
-// 画面写真はスマホ幅で撮ったもの（780×1328、縦横比 390:664）。
+// Works に載せるプロダクト。増やすときは works 配列に1件足し、画面写真を public/works/<slug>/ に置く。
+// スマホ画面（既定: 780×1328、角丸 22px）だけでなく、PC / タブレット向けの横長画面も width・height・radius の指定でそのまま扱える。
 
-export interface Shot {
-  src: string;
-  alt: string;
+import {
+  DEFAULT_SHOT_HEIGHT,
+  DEFAULT_SHOT_RADIUS_RATIO,
+  DEFAULT_SHOT_WIDTH,
+  getShotMetrics,
+  type Shot,
+} from '../shared/shot';
+
+export { DEFAULT_SHOT_HEIGHT, DEFAULT_SHOT_RADIUS_RATIO, DEFAULT_SHOT_WIDTH, getShotMetrics, type Shot };
+
+export interface WorkUsage {
+  title: string;
+  body: string;
+  shot: Shot;
 }
 
 export interface Work {
@@ -15,12 +26,20 @@ export interface Work {
   url: string;
   /** 解決できること */
   problem: string[];
-  /** 主な使い方（3つ） */
-  usages: { title: string; body: string; shot: Shot }[];
-  /** 一覧のカードと詳細ページの先頭に出す画面 */
+  /** 主な使い方 */
+  usages: WorkUsage[];
+  /** 一覧のカードと詳細ページの先頭、およびアトリエの壁に出す画面 */
   cover: Shot;
-  /** 「今すぐ使う」の下に添える補足 */
+  /** CTA ボタンの下に添える補足 */
   note: string;
+  /** CTA ボタンのラベル（省略時は「今すぐ使う」） */
+  ctaLabel?: string;
+  /** 分類タグ（今後の絞り込み・一覧拡張用） */
+  tags?: string[];
+  /** 公開日（YYYY-MM-DD、任意） */
+  releasedAt?: string;
+  /** false にすると下書き扱いで一覧や静的ページに出さない（省略時は true） */
+  published?: boolean;
 }
 
 export const works: Work[] = [
@@ -58,3 +77,13 @@ export const works: Work[] = [
     note: 'Google アカウントでログインして使います。スマホではブラウザの「ホーム画面に追加」で、アプリとして起動できます。',
   },
 ];
+
+/** 公開中のプロダクト一覧を返す */
+export function getPublishedWorks(): Work[] {
+  return works.filter((w) => w.published !== false);
+}
+
+/** 新しい順に最大 limit 件の公開プロダクトを返す */
+export function getRecentWorks(limit = 3): Work[] {
+  return [...getPublishedWorks()].reverse().slice(0, limit);
+}

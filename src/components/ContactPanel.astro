@@ -1,8 +1,9 @@
 ---
 // お問い合わせパネル。ヘッダーの Contact（#contact へのリンク）で、ヘッダーの下に
 // 白い面が上から下へ引かれて現れる。ヘッダー（ロゴ・ナビ）は表示したまま動かさない。中の文字はヘッダーと同じく下からせり上がり、入力欄の線は左から引かれる。
-// 送信先は Worker の /api/contact（worker/index.ts）。
+// 送信先は Worker の /api/contact（worker/index.ts）。入力検証ルールは src/shared/contact.ts でサーバーと一元共有する。
 import { TURNSTILE_SITE_KEY } from '../config/contact';
+import { CONTACT_LIMITS } from '../shared/contact';
 ---
 
 <div
@@ -47,7 +48,14 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     <form class="contact__form" action="/api/contact" method="post" novalidate>
       <div class="field" style="--i: 3">
         <label for="contact-name">Name<span class="field__ja">お名前</span><em>必須</em></label>
-        <input id="contact-name" name="name" type="text" autocomplete="name" maxlength="100" required />
+        <input
+          id="contact-name"
+          name="name"
+          type="text"
+          autocomplete="name"
+          maxlength={CONTACT_LIMITS.name}
+          required
+        />
         <span class="field__line" aria-hidden="true"></span>
         <p class="field__error" id="contact-name-error" aria-live="polite"></p>
       </div>
@@ -60,7 +68,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
           type="email"
           autocomplete="email"
           inputmode="email"
-          maxlength="254"
+          maxlength={CONTACT_LIMITS.email}
           required
         />
         <span class="field__line" aria-hidden="true"></span>
@@ -69,14 +77,21 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
 
       <div class="field" style="--i: 5">
         <label for="contact-phone">Phone<span class="field__ja">電話番号</span><em>任意</em></label>
-        <input id="contact-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="30" />
+        <input
+          id="contact-phone"
+          name="phone"
+          type="tel"
+          autocomplete="tel"
+          inputmode="tel"
+          maxlength={CONTACT_LIMITS.phone}
+        />
         <span class="field__line" aria-hidden="true"></span>
         <p class="field__error" id="contact-phone-error" aria-live="polite"></p>
       </div>
 
       <div class="field" style="--i: 6">
         <label for="contact-message">Message<span class="field__ja">お問い合わせ内容</span><em>必須</em></label>
-        <textarea id="contact-message" name="message" rows="5" maxlength="5000" required></textarea>
+        <textarea id="contact-message" name="message" rows="5" maxlength={CONTACT_LIMITS.message} required></textarea>
         <span class="field__line" aria-hidden="true"></span>
         <p class="field__error" id="contact-message-error" aria-live="polite"></p>
       </div>
@@ -105,6 +120,13 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
 </div>
 
 <script>
+  import {
+    CONTACT_FIELD_NAMES,
+    validateContactField,
+    type ContactApiResponse,
+    type ContactFieldName,
+  } from '../shared/contact';
+
   type Turnstile = {
     render: (el: HTMLElement, opts: Record<string, unknown>) => string;
     reset: (id?: string) => void;
@@ -128,90 +150,110 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
     const DURATION = 700;
     let lastFocus: HTMLElement | null = null;
     let closeTimer = 0;
+    let turnstileTimer = 0;
 
-    // --- Turnstile（初めて開いたときに読み込む） ---
+    // --- Turnstile（開閉アニメーションの滑らかさを妨げないよう、開き終えた後または入力開始時に読み込む） ---
     let widgetId: string | undefined;
+    let turnstileFailed = false;
     let tokenWaiters: Array<(t: string) => void> = [];
+
+    const flushWaiters = (token: string) => {
+      const list = tokenWaiters;
+      tokenWaiters = [];
+      list.forEach((fn) => fn(token));
+    };
+
     const loadTurnstile = () => {
       if (document.querySelector('script[data-turnstile-api]')) return;
+      turnstileFailed = false;
       const s = document.createElement('script');
       s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__contactTurnstile';
       s.async = true;
       s.defer = true;
       s.dataset.turnstileApi = '';
+      s.onerror = () => {
+        turnstileFailed = true;
+        s.remove();
+        flushWaiters('');
+      };
       (window as unknown as Record<string, unknown>).__contactTurnstile = () => {
-        widgetId = window.turnstile!.render(turnstileBox, {
+        if (!window.turnstile) return;
+        widgetId = window.turnstile.render(turnstileBox, {
           sitekey: panel.dataset.sitekey,
           appearance: 'interaction-only',
           size: 'flexible',
           theme: 'light',
           language: 'ja',
-          callback: (token: string) => {
-            tokenWaiters.forEach((fn) => fn(token));
-            tokenWaiters = [];
+          callback: (token: string) => flushWaiters(token),
+          'error-callback': () => flushWaiters(''),
+          'expired-callback': () => {
+            if (widgetId !== undefined) window.turnstile?.reset(widgetId);
           },
         });
       };
       document.head.append(s);
     };
+
     const getToken = () =>
       new Promise<string>((resolve) => {
+        loadTurnstile();
+        if (turnstileFailed) return resolve('');
         const now = widgetId !== undefined ? window.turnstile?.getResponse(widgetId) : undefined;
         if (now) return resolve(now);
-        tokenWaiters.push(resolve);
-        setTimeout(() => resolve(''), 15000);
+        let timeoutId = 0;
+        const doneWait = (t: string) => {
+          clearTimeout(timeoutId);
+          resolve(t);
+        };
+        tokenWaiters.push(doneWait);
+        timeoutId = window.setTimeout(() => {
+          tokenWaiters = tokenWaiters.filter((fn) => fn !== doneWait);
+          resolve('');
+        }, 12000);
       });
 
     // --- 開閉 ---
     const others = () =>
       Array.from(document.body.children).filter(
-        (el): el is HTMLElement => el instanceof HTMLElement && el !== panel && el.tagName !== 'SCRIPT' && !el.classList.contains('site-header'),
+        (el): el is HTMLElement =>
+          el instanceof HTMLElement &&
+          el !== panel &&
+          el.tagName !== 'SCRIPT' &&
+          !el.classList.contains('site-header'),
       );
 
     const open = () => {
       if (panel.classList.contains('is-open')) return;
       clearTimeout(closeTimer);
+      clearTimeout(turnstileTimer);
       lastFocus = document.activeElement as HTMLElement | null;
       panel.hidden = false;
       others().forEach((el) => (el.inert = true));
       root.classList.add('is-contact-open');
-      loadTurnstile();
-      // hidden を外した直後のスタイルを確定させてから開く
-      panel.getBoundingClientRect();
-      panel.classList.add('is-open');
-      setTimeout(() => {
+
+      // 次フレームでクラスを付与し、強制同期レイアウトなしに滑らかにクリップを展開する
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          panel.classList.add('is-open');
+        });
+      });
+
+      // 開くアニメーション（700ms）が完了した後に Turnstile を読み込み、アニメーション中のフレーム落ちを防ぐ
+      turnstileTimer = window.setTimeout(loadTurnstile, DURATION + 50);
+
+      window.setTimeout(() => {
         const first = done.hidden ? form.querySelector<HTMLElement>('input') : done;
         first?.focus({ preventScroll: true });
       }, 450);
     };
 
-    const close = () => {
-      if (!panel.classList.contains('is-open')) return;
-      panel.classList.remove('is-open');
-      others().forEach((el) => (el.inert = false));
-      closeTimer = window.setTimeout(() => {
-        panel.hidden = true;
-        root.classList.remove('is-contact-open');
-        // 送信後に閉じたら、次に開いたときは空のフォームから
-        if (!done.hidden) {
-          form.reset();
-          form.hidden = false;
-          done.hidden = true;
-          if (widgetId !== undefined) window.turnstile?.reset(widgetId);
-        }
-      }, DURATION);
-      backToHome();
-    };
-
-    // 閉じたら、塗り終わった白いホーム画面にそのまま戻す（オープニングは再生しない）。
-    // URL の #contact を消し、スクロールを先頭へ、モバイルのメニューが開いていれば閉じる。
-    // Works など別のページで開いた場合は、そのページの元の位置に戻す。
-    const isHome = location.pathname === '/';
-    const backToHome = () => {
-      if (location.hash) {
+    // 閉じたら、開く前と同じ場所にそのまま戻す。トップでは 3D のカメラ位置もそのまま残す
+    // （以前は先頭へ戻していたが、アトリエになってからは先頭が筆書きの白い画面なので、そこへ引き戻されてしまうため）。
+    // URL の #contact を消し、モバイルのメニューが開いていれば閉じる。
+    const restoreAfterClose = () => {
+      if (location.hash === '#contact') {
         history.replaceState(history.state, '', location.pathname + location.search);
       }
-      if (isHome) window.scrollTo({ top: 0 });
       const header = document.querySelector<HTMLElement>('.site-header');
       if (header?.classList.contains('is-open')) {
         header.querySelector<HTMLButtonElement>('.site-header__toggle')?.click();
@@ -223,6 +265,27 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
         document.querySelector<HTMLElement>('.site-header__logo')?.focus({ preventScroll: true });
       }
     };
+
+    const close = () => {
+      if (!panel.classList.contains('is-open')) return;
+      clearTimeout(turnstileTimer);
+      panel.classList.remove('is-open');
+      others().forEach((el) => (el.inert = false));
+      closeTimer = window.setTimeout(() => {
+        panel.hidden = true;
+        root.classList.remove('is-contact-open');
+        // 送信後に閉じたら、次に開いたときは空のフォームから始める
+        if (!done.hidden) {
+          form.reset();
+          form.hidden = false;
+          done.hidden = true;
+          if (widgetId !== undefined) window.turnstile?.reset(widgetId);
+        }
+      }, DURATION);
+      restoreAfterClose();
+    };
+
+    form.addEventListener('focusin', loadTurnstile, { once: true });
 
     document.addEventListener('click', (e) => {
       const link = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[href="#contact"]');
@@ -239,26 +302,17 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
       if (e.key === 'Escape') close();
     });
 
-    // URL が #contact で開かれたら、オープニング演出の後に開く
+    // URL が #contact で開かれたら自動で開く
     if (location.hash === '#contact') {
-      const openLater = () => setTimeout(open, 600);
-      if (root.classList.contains('is-painted')) openLater();
-      else root.addEventListener('paint-intro:done', openLater, { once: true });
+      window.setTimeout(open, 400);
     }
 
-    // --- 入力チェック（サーバー側と同じ基準） ---
-    const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
-    const PHONE_RE = /^[0-9+\-() 　]{6,30}$/;
-    const messages: Record<string, (v: string) => string> = {
-      name: (v) => (v ? '' : 'お名前を入力してください。'),
-      email: (v) =>
-        !v ? 'メールアドレスを入力してください。' : EMAIL_RE.test(v) ? '' : 'メールアドレスの形式をご確認ください。',
-      phone: (v) => (!v || PHONE_RE.test(v) ? '' : '電話番号の形式をご確認ください。'),
-      message: (v) => (v ? '' : 'お問い合わせ内容を入力してください。'),
-    };
+    // --- 入力チェック（src/shared/contact.ts でサーバーと同一基準） ---
+    const isFieldName = (v: string): v is ContactFieldName =>
+      (CONTACT_FIELD_NAMES as readonly string[]).includes(v);
 
     const setError = (name: string, text: string) => {
-      const input = form.elements.namedItem(name) as HTMLInputElement | null;
+      const input = form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | null;
       const out = panel.querySelector<HTMLElement>(`#contact-${name}-error`);
       if (!input || !out) return;
       out.textContent = text;
@@ -270,9 +324,9 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
 
     const validate = () => {
       let firstInvalid: HTMLElement | null = null;
-      for (const name of Object.keys(messages)) {
-        const input = form.elements.namedItem(name) as HTMLInputElement;
-        const text = messages[name](input.value.trim());
+      for (const name of CONTACT_FIELD_NAMES) {
+        const input = form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement;
+        const text = validateContactField(name, input.value);
         setError(name, text);
         if (text && !firstInvalid) firstInvalid = input;
       }
@@ -281,9 +335,9 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
 
     // 一度エラーを出した欄は、入力に合わせてすぐ消す
     form.addEventListener('input', (e) => {
-      const input = e.target as HTMLInputElement;
-      if (input.name in messages && input.closest('.field')?.classList.contains('is-invalid')) {
-        setError(input.name, messages[input.name](input.value.trim()));
+      const input = e.target as HTMLInputElement | HTMLTextAreaElement;
+      if (isFieldName(input.name) && input.closest('.field')?.classList.contains('is-invalid')) {
+        setError(input.name, validateContactField(input.name, input.value));
       }
     });
 
@@ -305,9 +359,7 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
         const data = new FormData(form);
         data.set('cf-turnstile-response', token);
         const res = await fetch(form.action, { method: 'POST', body: data });
-        const body = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          error?: string;
+        const body = (await res.json().catch(() => ({ ok: false }))) as Partial<ContactApiResponse> & {
           fields?: Record<string, string>;
         };
 
@@ -318,10 +370,12 @@ import { TURNSTILE_SITE_KEY } from '../config/contact';
           done.focus({ preventScroll: true });
           return;
         }
-        if (body.fields) {
-          Object.entries(body.fields).forEach(([k, v]) => setError(k, v));
+        if (!body.ok && body.fields) {
+          Object.entries(body.fields).forEach(([k, v]) => {
+            if (v) setError(k, v);
+          });
           status.textContent = '入力内容をご確認ください。';
-        } else if (body.error === 'turnstile') {
+        } else if (!body.ok && body.error === 'turnstile') {
           status.textContent = '確認が完了しませんでした。もう一度お試しください。';
         } else {
           status.textContent = '送信できませんでした。時間をおいてもう一度お試しください。';

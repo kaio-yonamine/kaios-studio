@@ -3,18 +3,25 @@
 Kaio's studio のオフィシャルサイト。
 
 - フレームワーク: [Astro](https://astro.build/)（静的サイト生成）
-- ホスティング: Cloudflare Workers（静的アセット配信）
+- ホスティング: Cloudflare Workers（静的アセット配信 + `/api/*` API 処理）
 - 公開URL: https://kaios.studio （workers.dev: https://kaios-studio.kaioyonamine66.workers.dev）
 
 ## ディレクトリ構成
 
 ```
 src/
-  layouts/   共通レイアウト（<head> など）
-  pages/     ページ。ファイルがそのまま URL になる（例: src/pages/about.astro → /about）
-  styles/    共通スタイル
-public/      そのまま配信する静的ファイル（画像、favicon など）
-wrangler.jsonc  Cloudflare Workers の設定
+  components/  UI コンポーネント（Atelier, WorksList, PencilShot, SiteHeader, ContactPanel など）
+  config/      サイト基本設定・ナビゲーション定義（site.ts, contact.ts）
+  data/        コンテンツデータ（works.ts, about.ts, logo*.ts）
+  layouts/     共通レイアウト（BaseLayout.astro）
+  pages/       ルーティング対象ページ（/, /works/, /works/[slug]/, /404）
+  scripts/     3D アトリエ（atelier/）・鉛筆デッサン描画（pencil-reveal/）
+  shared/      フロントエンドと Worker で共有するバリデーション・型定義（contact.ts）
+  styles/      共通スタイル（global.css）
+worker/        Cloudflare Workers エントリポイント（/api/contact などの API ルーター）
+public/        そのまま配信する静的ファイル（3D glTF、画像、フォント、_headers など）
+scripts/       ロゴ・Blender 3D アセット生成用オフラインスクリプト
+wrangler.jsonc Cloudflare Workers の設定
 ```
 
 ## コマンド

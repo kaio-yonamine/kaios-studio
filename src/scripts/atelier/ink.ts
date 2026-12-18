@@ -1,0 +1,261 @@
+// オープニングの筆描きアニメーション（Canvas 2D レンダラー）。
+// 旧実装では 367 個の SVG <path> と 12 枚の全面 <mask> を HTML に埋め込み、スクロールごとに DOM スタイルを書き換えていたが、
+// Path2D と単一の 2D Canvas に置き換えることで以下を実現する:
+// - index.html のサイズを約 90% 削減（165KB → 約 16KB）
+// - 12 枚の巨大 SVG マスクバッファと数百個の DOM 要素更新を廃止
+// - カメラが引く区間では Canvas を再確保・再描画せず、GPU 合成の CSS transform（translate3d + scale）だけで滑らかに縮小追従する
+
+import { LOGO, LOGO_INK } from '../../data/logo';
+import { LOGO_STROKES } from '../../data/logo-strokes';
+import type { ScreenRect } from './config';
+import { SIGN_BOARD, SIGN_W, boardHalfLength, boardHalfPath } from './sign';
+
+const K = LOGO.w / SIGN_W;
+// 看板の板（0.78×0.48m）はロゴ枠（0.64×0.291m = 670×305）より一回り大きいため、余白を含めた座標空間を Canvas に割り当てる
+const PAD_X = 82;
+const PAD_Y = 108;
+const VIEW_W = LOGO.w + PAD_X * 2;
+const VIEW_H = LOGO.h + PAD_Y * 2;
+
+// 書く区間（0→1）の時間配分: Kaio's を筆で書く → 細い線を中央から左右へ引く → STUDIO を一文字ずつ浮かび上がらせる
+// → 看板の枠（板の縁、続けて表の線）を上の中央から左右へ描く。描き終えたら、カメラが引いて看板だったとわかる
+const SCRIPT_END = 0.62;
+const RULE_RANGE = [0.61, 0.71] as const;
+const LETTERS_TIMING = [0.66, 0.024, 0.06] as const; // 最初の字の開始・字ごとの遅延・1字の長さ
+const BOARD_RANGES = [
+  [0.83, 0.95], // 板の縁
+  [0.87, 0.99], // 板の表の線
+] as const;
+
+const EMPTY_DASH: number[] = [];
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const smooth = (t: number) => t * t * (3 - 2 * t);
+const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+
+interface CompiledChunk {
+  path: Path2D;
+  w: number;
+  len: number;
+  t: number;
+}
+
+interface CompiledStroke {
+  regionPath: Path2D;
+  gap: number;
+  chunks: CompiledChunk[];
+}
+
+interface CompiledBoardHalf {
+  kind: 0 | 1;
+  path: Path2D;
+  len: number;
+  strokeWidth: number;
+  opacity: number;
+}
+
+export interface InkRenderer {
+  /** 基準となる初期看板サイズ（リサイズ時のみ Canvas 解像度を更新） */
+  resize: (baseSignRect: ScreenRect) => void;
+  /** 筆の進み具合（0→1）に応じて Canvas を描く（値が変わらなければ何もしない） */
+  draw: (progress: number) => void;
+  /** 3D の看板枠の画面座標に合わせて GPU transform で重ねる */
+  place: (signRect: ScreenRect) => void;
+}
+
+export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
+  const ctx = canvas.getContext('2d')!;
+
+  // Path2D は初期化時に1度だけ構築してキャッシュする
+  const scriptPath = new Path2D(LOGO.script);
+  const letterPaths = LOGO.letters.map((l) => new Path2D(l.d));
+  const strokes: CompiledStroke[] = LOGO_STROKES.map((st) => ({
+    regionPath: new Path2D(st.region),
+    gap: st.gap,
+    chunks: st.chunks.map((c) => ({
+      path: new Path2D(c.d),
+      w: c.w,
+      len: c.len,
+      t: c.t,
+    })),
+  }));
+
+  let inkTotal = 0;
+  for (const st of strokes) {
+    inkTotal += st.gap;
+    for (const c of st.chunks) inkTotal += c.t;
+  }
+
+  const boardHalves: CompiledBoardHalf[] = ([0, SIGN_BOARD.lineInset] as const).flatMap((inset, idx) => {
+    const kind = (idx === 0 ? 0 : 1) as 0 | 1;
+    const len = boardHalfLength(K, inset);
+    const strokeWidth = kind === 1 ? SIGN_BOARD.lineWidth * K : 1.6;
+    const opacity = kind === 1 ? 0.85 : 0.55;
+    return ([1, -1] as const).map((side) => ({
+      kind,
+      path: new Path2D(boardHalfPath(LOGO.w / 2, LOGO.h / 2, K, inset, side)),
+      len,
+      strokeWidth,
+      opacity,
+    }));
+  });
+
+  const { x0, x1, y: ruleY, h: ruleH, peak } = LOGO.rule;
+  const ruleOriginX = x0 + (x1 - x0) * peak;
+  const ruleGrad = ctx.createLinearGradient(x0, 0, x1, 0);
+  ruleGrad.addColorStop(0, 'rgba(20, 17, 15, 0)');
+  ruleGrad.addColorStop(peak, LOGO_INK);
+  ruleGrad.addColorStop(1, 'rgba(20, 17, 15, 0)');
+
+  let baseBoxW = 0;
+  let baseBoxH = 0;
+  let dpr = 1;
+  let drawnValue = -1;
+  let lastPlaceKey = '';
+  const dashBuf = [0, 0];
+
+  const render = (v: number) => {
+    if (baseBoxW <= 0 || baseBoxH <= 0) return;
+    const sx = (dpr * baseBoxW) / VIEW_W;
+    const sy = (dpr * baseBoxH) / VIEW_H;
+    ctx.setTransform(sx, 0, 0, sy, sx * PAD_X, sy * PAD_Y);
+    ctx.clearRect(-PAD_X, -PAD_Y, VIEW_W, VIEW_H);
+
+    if (v <= 0) return;
+
+    // 1. Kaio's の筆描き（書き終えて settle が1に達したら、単一パスの塗りに切り替えてチャンク走査を省略）
+    const settleAlpha = clamp01((v - SCRIPT_END) / 0.03);
+    if (settleAlpha >= 1) {
+      ctx.fillStyle = LOGO_INK;
+      ctx.fill(scriptPath);
+    } else {
+      ctx.save();
+      ctx.clip(scriptPath);
+      ctx.strokeStyle = LOGO_INK;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // 筆: 書く時間の合計のうち、進み具合の割合まで書き順どおりに線を伸ばす（gap は筆を持ち上げて次の線へ移る間）
+      let rest = clamp01(v / SCRIPT_END) * inkTotal;
+      for (let i = 0; i < strokes.length; i++) {
+        const st = strokes[i];
+        rest -= st.gap;
+        if (rest <= 0) break;
+        ctx.save();
+        ctx.clip(st.regionPath);
+        const { chunks } = st;
+        for (let j = 0; j < chunks.length; j++) {
+          if (rest <= 0) break;
+          const c = chunks[j];
+          const f = clamp01(rest / c.t);
+          rest -= c.t;
+          if (f <= 0) continue;
+          ctx.lineWidth = c.w;
+          if (f >= 1) {
+            ctx.setLineDash(EMPTY_DASH);
+          } else {
+            dashBuf[0] = c.len * f;
+            dashBuf[1] = c.len + 10;
+            ctx.setLineDash(dashBuf);
+          }
+          ctx.stroke(c.path);
+        }
+        ctx.restore();
+      }
+
+      if (settleAlpha > 0) {
+        ctx.globalAlpha = settleAlpha;
+        ctx.fillStyle = LOGO_INK;
+        ctx.fill(scriptPath);
+      }
+      ctx.restore();
+    }
+
+    // 2. 中央から左右へ伸びる細い線
+    const ruleScale = easeOut(clamp01((v - RULE_RANGE[0]) / (RULE_RANGE[1] - RULE_RANGE[0])));
+    if (ruleScale > 0) {
+      ctx.save();
+      ctx.translate(ruleOriginX, 0);
+      ctx.scale(ruleScale, 1);
+      ctx.translate(-ruleOriginX, 0);
+      ctx.fillStyle = ruleGrad;
+      ctx.fillRect(x0, ruleY - ruleH / 2, x1 - x0, ruleH);
+      ctx.restore();
+    }
+
+    // 3. STUDIO の各文字
+    ctx.fillStyle = LOGO_INK;
+    for (let i = 0; i < letterPaths.length; i++) {
+      const f = clamp01((v - LETTERS_TIMING[0] - i * LETTERS_TIMING[1]) / LETTERS_TIMING[2]);
+      if (f <= 0) continue;
+      const alpha = smooth(f);
+      const ty = (1 - easeOut(f)) * 14;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (ty > 0.01) ctx.translate(0, ty);
+      ctx.fill(letterPaths[i]);
+      ctx.restore();
+    }
+
+    // 4. 看板の板の縁と内側の飾り線
+    ctx.strokeStyle = LOGO_INK;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < boardHalves.length; i++) {
+      const b = boardHalves[i];
+      const [start, end] = BOARD_RANGES[b.kind];
+      const bf = smooth(clamp01((v - start) / (end - start)));
+      if (bf <= 0) continue;
+      ctx.save();
+      ctx.globalAlpha = b.opacity;
+      ctx.lineWidth = b.strokeWidth;
+      if (bf >= 1) {
+        ctx.setLineDash(EMPTY_DASH);
+      } else {
+        dashBuf[0] = b.len * bf;
+        dashBuf[1] = b.len + 10;
+        ctx.setLineDash(dashBuf);
+      }
+      ctx.stroke(b.path);
+      ctx.restore();
+    }
+  };
+
+  return {
+    resize(baseSignRect: ScreenRect) {
+      const nextBoxW = Math.max(1, (VIEW_W / LOGO.w) * baseSignRect.w);
+      const nextBoxH = Math.max(1, (VIEW_H / LOGO.h) * baseSignRect.h);
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pw = Math.max(1, Math.round(nextBoxW * nextDpr));
+      const ph = Math.max(1, Math.round(nextBoxH * nextDpr));
+      if (canvas.width === pw && canvas.height === ph && Math.abs(baseBoxW - nextBoxW) < 0.5) return;
+      baseBoxW = nextBoxW;
+      baseBoxH = nextBoxH;
+      dpr = nextDpr;
+      canvas.width = pw;
+      canvas.height = ph;
+      canvas.style.width = `${baseBoxW.toFixed(2)}px`;
+      canvas.style.height = `${baseBoxH.toFixed(2)}px`;
+      lastPlaceKey = '';
+      if (drawnValue >= 0) render(drawnValue);
+    },
+
+    draw(progress: number) {
+      const v = Math.round(clamp01(progress) * 2000) / 2000;
+      if (v === drawnValue) return;
+      drawnValue = v;
+      render(v);
+    },
+
+    place(r: ScreenRect) {
+      if (baseBoxW <= 0 || baseBoxH <= 0) this.resize(r);
+      const boxX = r.x - (PAD_X / LOGO.w) * r.w;
+      const boxY = r.y - (PAD_Y / LOGO.h) * r.h;
+      const scaleX = ((VIEW_W / LOGO.w) * r.w) / baseBoxW;
+      const scaleY = ((VIEW_H / LOGO.h) * r.h) / baseBoxH;
+      const key = `${boxX.toFixed(2)},${boxY.toFixed(2)},${scaleX.toFixed(5)},${scaleY.toFixed(5)}`;
+      if (key === lastPlaceKey) return;
+      lastPlaceKey = key;
+      canvas.style.transform = `translate3d(${boxX.toFixed(2)}px, ${boxY.toFixed(2)}px, 0) scale(${scaleX.toFixed(5)}, ${scaleY.toFixed(5)})`;
+    },
+  };
+}

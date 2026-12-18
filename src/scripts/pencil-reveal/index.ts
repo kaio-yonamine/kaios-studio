@@ -2,131 +2,283 @@
 // 画面に入ると、鉛筆でデッサンするように画面の輪郭と陰影を上から描き出し（1.4秒）、
 // 描き終わりにかけて上から色が入って、実際の画面写真になる（全体で約1.7秒）。
 //
-// コマ落ちを出さないための作り:
-// - WebGL のコンテキストとシェーダーはページで1つだけ。読み込み後の手の空いた時間に作っておく
-// - 写真が近づいたら、手の空いた時間に GPU へ送り、デッサン（線・陰影・描く順番）を1回だけ計算して書き出しておく
-// - 再生中の毎コマは、書き出したデッサンと写真を読んで重ねるだけ
+// 軽さとなめらかさのための設計:
+// - Three.js（約575KB）に依存せず、2D 全面矩形だけの軽量なネイティブ WebGL で描画する
+// - WebGL コンテキスト・シェーダー・GPU テクスチャ2枚・フレームバッファ1個だけをページ全体で使い回す（画像が増えても VRAM は一定）
+// - 写真が近づいたら事前に画像の取得と非同期デコード（img.decode）を済ませておく
 // - 再生中はその写真の上に canvas を1枚重ねて描き、終わったら外して <img> に戻す
-// - 同時に2枚が入ってきたら、前の1枚が終わってから次を描く
-import {
-  LinearMipmapLinearFilter,
-  LinearSRGBColorSpace,
-  Mesh,
-  NoBlending,
-  NoColorSpace,
-  OrthographicCamera,
-  PlaneGeometry,
-  Scene,
-  ShaderMaterial,
-  Texture,
-  Vector2,
-  WebGLRenderer,
-  WebGLRenderTarget,
-} from 'three';
+// - 全画像を描き終えたら GPU リソース・WebGL コンテキスト・監視リスナーをすべて解放する
+
+import { DEFAULT_SHOT_RADIUS_RATIO } from '../../shared/shot';
 import { bakeFrag, drawFrag, vert } from './shader';
 
 const DRAW = 1400; // デッサンを描き終えるまで（ms）
 const COLOR_FROM = 1150; // 色が入りはじめる時刻
 const COLOR = 550; // 色が入り終わるまで
 const TOTAL = COLOR_FROM + COLOR;
-const RADIUS = 22 / 390; // 角の丸み（幅に対する割合）
 
 // 描く速さ: 描きはじめと描き終わりを少しやわらかく、途中はほぼ一定
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2) * 0.35 + t * 0.65;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const isPowerOfTwo = (v: number) => (v & (v - 1)) === 0 && v > 0;
 
 const idle = (fn: () => void, timeout = 600) =>
   'requestIdleCallback' in window ? window.requestIdleCallback(fn, { timeout }) : window.setTimeout(fn, 1);
 const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
 const nextTask = () => new Promise<void>((r) => setTimeout(r, 0));
 
-type Stage = {
-  renderer: WebGLRenderer;
-  scene: Scene;
-  camera: OrthographicCamera;
-  mesh: Mesh;
-  bake: ShaderMaterial;
-  draw: ShaderMaterial;
-  geometry: PlaneGeometry;
+type GL = WebGL2RenderingContext | WebGLRenderingContext;
+
+interface Stage {
+  gl: GL;
+  isWebGL2: boolean;
   canvas: HTMLCanvasElement;
   dpr: number;
-};
-
-// 写真1枚ぶんの準備（写真のテクスチャと、書き出したデッサン）
-type Prepared = { texture: Texture; sketch: WebGLRenderTarget; w: number; h: number };
-
-function webglAvailable() {
-  try {
-    const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
-  } catch {
-    return false;
-  }
+  quadBuf: WebGLBuffer;
+  bakeProg: WebGLProgram;
+  bakePosLoc: number;
+  bakeUniforms: {
+    uTex: WebGLUniformLocation | null;
+    uSize: WebGLUniformLocation | null;
+    uDpr: WebGLUniformLocation | null;
+    uSeed: WebGLUniformLocation | null;
+  };
+  drawProg: WebGLProgram;
+  drawPosLoc: number;
+  drawUniforms: {
+    uTex: WebGLUniformLocation | null;
+    uSketch: WebGLUniformLocation | null;
+    uSize: WebGLUniformLocation | null;
+    uDraw: WebGLUniformLocation | null;
+    uColor: WebGLUniformLocation | null;
+    uRadius: WebGLUniformLocation | null;
+  };
+  photoTex: WebGLTexture;
+  sketchTex: WebGLTexture;
+  sketchFbo: WebGLFramebuffer;
+  sketchW: number;
+  sketchH: number;
 }
 
-function createStage(): Stage {
+function compileShader(gl: GL, type: number, source: string): WebGLShader {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error('Failed to create shader');
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const info = gl.getShaderInfoLog(shader);
+    gl.deleteShader(shader);
+    throw new Error(`Shader compile error: ${info}`);
+  }
+  return shader;
+}
+
+function linkProgram(gl: GL, vsSource: string, fsSource: string): WebGLProgram {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSource);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSource);
+  const prog = gl.createProgram();
+  if (!prog) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    throw new Error('Failed to create program');
+  }
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    const info = gl.getProgramInfoLog(prog);
+    gl.deleteProgram(prog);
+    throw new Error(`Program link error: ${info}`);
+  }
+  return prog;
+}
+
+function createStage(): Stage | null {
   const canvas = document.createElement('canvas');
   canvas.setAttribute('aria-hidden', 'true');
-  const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: 'high-performance' });
-  renderer.outputColorSpace = LinearSRGBColorSpace; // 写真の色をそのまま出す
-  renderer.setClearColor(0x000000, 0);
-  // 動いている間だけの描画なので、解像度は1.5倍までに抑える（描き終えたら元の写真に戻る）
+  const attrs: WebGLContextAttributes = {
+    alpha: true,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    premultipliedAlpha: true,
+    powerPreference: 'high-performance',
+  };
+  const gl = (canvas.getContext('webgl2', attrs) || canvas.getContext('webgl', attrs)) as GL | null;
+  if (!gl) return null;
+
+  const isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+  // 動いている間だけの描画なので、解像度は1.5倍までに抑える（描き終えたら元の <img> に戻る）
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  renderer.setPixelRatio(dpr);
-  renderer.setSize(2, 2, false);
-  const common = { uTex: { value: null }, uSize: { value: new Vector2(1, 1) } };
-  const bake = new ShaderMaterial({
-    vertexShader: vert,
-    fragmentShader: bakeFrag,
-    blending: NoBlending,
-    uniforms: { ...common, uDpr: { value: dpr }, uSeed: { value: 0 } },
-  });
-  const draw = new ShaderMaterial({
-    vertexShader: vert,
-    fragmentShader: drawFrag,
-    transparent: true,
-    uniforms: {
-      uTex: { value: null },
-      uSketch: { value: null },
-      uSize: { value: new Vector2(1, 1) },
-      uDraw: { value: 0 },
-      uColor: { value: 0 },
-      uRadius: { value: 1 },
+
+  const quadBuf = gl.createBuffer();
+  const photoTex = gl.createTexture();
+  const sketchTex = gl.createTexture();
+  const sketchFbo = gl.createFramebuffer();
+  if (!quadBuf || !photoTex || !sketchTex || !sketchFbo) return null;
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  const bakeProg = linkProgram(gl, vert, bakeFrag);
+  const drawProg = linkProgram(gl, vert, drawFrag);
+
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+
+  // 書き出し先（sketchTex）の初期設定
+  gl.bindTexture(gl.TEXTURE_2D, sketchTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  return {
+    gl,
+    isWebGL2,
+    canvas,
+    dpr,
+    quadBuf,
+    bakeProg,
+    bakePosLoc: gl.getAttribLocation(bakeProg, 'position'),
+    bakeUniforms: {
+      uTex: gl.getUniformLocation(bakeProg, 'uTex'),
+      uSize: gl.getUniformLocation(bakeProg, 'uSize'),
+      uDpr: gl.getUniformLocation(bakeProg, 'uDpr'),
+      uSeed: gl.getUniformLocation(bakeProg, 'uSeed'),
     },
-  });
-  const geometry = new PlaneGeometry(2, 2);
-  const mesh = new Mesh(geometry, draw);
-  const scene = new Scene();
-  scene.add(mesh);
-  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  mesh.material = bake;
-  renderer.compile(scene, camera);
-  mesh.material = draw;
-  renderer.compile(scene, camera);
-  return { renderer, scene, camera, mesh, bake, draw, geometry, canvas, dpr };
+    drawProg,
+    drawPosLoc: gl.getAttribLocation(drawProg, 'position'),
+    drawUniforms: {
+      uTex: gl.getUniformLocation(drawProg, 'uTex'),
+      uSketch: gl.getUniformLocation(drawProg, 'uSketch'),
+      uSize: gl.getUniformLocation(drawProg, 'uSize'),
+      uDraw: gl.getUniformLocation(drawProg, 'uDraw'),
+      uColor: gl.getUniformLocation(drawProg, 'uColor'),
+      uRadius: gl.getUniformLocation(drawProg, 'uRadius'),
+    },
+    photoTex,
+    sketchTex,
+    sketchFbo,
+    sketchW: 0,
+    sketchH: 0,
+  };
 }
 
-// デッサン（線・陰影・描く順番）を1回だけ計算して書き出す
-function bakeSketch(s: Stage, texture: Texture, w: number, h: number, seed: number, target?: WebGLRenderTarget) {
-  const pw = Math.max(1, Math.round(w * s.dpr));
-  const ph = Math.max(1, Math.round(h * s.dpr));
-  const rt = target ?? new WebGLRenderTarget(pw, ph, { depthBuffer: false });
-  rt.setSize(pw, ph);
-  const u = s.bake.uniforms;
-  u.uTex.value = texture;
-  u.uSize.value.set(pw, ph);
-  u.uSeed.value = seed;
-  s.mesh.material = s.bake;
-  s.renderer.setRenderTarget(rt);
-  s.renderer.render(s.scene, s.camera);
-  s.renderer.setRenderTarget(null);
-  s.mesh.material = s.draw;
-  return rt;
+function disposeStage(s: Stage) {
+  const { gl } = s;
+  gl.deleteTexture(s.photoTex);
+  gl.deleteTexture(s.sketchTex);
+  gl.deleteFramebuffer(s.sketchFbo);
+  gl.deleteBuffer(s.quadBuf);
+  gl.deleteProgram(s.bakeProg);
+  gl.deleteProgram(s.drawProg);
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
+/** すでにデコード済みの画像を GPU に送り、デッサンを1回だけフレームバッファへ焼き込む */
+function uploadAndBake(s: Stage, img: HTMLImageElement, pw: number, ph: number, seed: number) {
+  const { gl } = s;
+
+  // 1. 写真テクスチャの転送
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, s.photoTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  // 縮小表示での細かい文字のちらつきをミップマップで抑える
+  const canMipmap = s.isWebGL2 || (isPowerOfTwo(img.naturalWidth) && isPowerOfTwo(img.naturalHeight));
+  if (canMipmap) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  } else {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  }
+
+  // 2. 書き出し先フレームバッファのサイズ調整（必要なときだけ再確保）
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, s.sketchTex);
+  if (s.sketchW !== pw || s.sketchH !== ph) {
+    s.sketchW = pw;
+    s.sketchH = ph;
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, pw, ph, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+
+  // 3. デッサン（線・陰影・描く順番）を1パスで書き出す
+  gl.bindFramebuffer(gl.FRAMEBUFFER, s.sketchFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, s.sketchTex, 0);
+  gl.viewport(0, 0, pw, ph);
+
+  gl.useProgram(s.bakeProg);
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.quadBuf);
+  gl.enableVertexAttribArray(s.bakePosLoc);
+  gl.vertexAttribPointer(s.bakePosLoc, 2, gl.FLOAT, false, 0, 0);
+
+  gl.uniform1i(s.bakeUniforms.uTex, 0);
+  gl.uniform2f(s.bakeUniforms.uSize, pw, ph);
+  gl.uniform1f(s.bakeUniforms.uDpr, s.dpr);
+  gl.uniform1f(s.bakeUniforms.uSeed, seed);
+
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
+/** lazy 指定の画像も含めて読み込み完了と非同期デコードを保証する */
+async function ensureImageReady(img: HTMLImageElement): Promise<HTMLImageElement | null> {
+  if (!img.complete) {
+    // 近づいた時点で lazy を解除して先に取得を始める
+    img.loading = 'eager';
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        img.removeEventListener('load', done);
+        img.removeEventListener('error', done);
+        resolve();
+      };
+      img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+      if (img.complete) done();
+    });
+  }
+  if (!img.naturalWidth || !img.naturalHeight) return null;
+  await img.decode().catch(() => undefined);
+  return img.naturalWidth > 0 ? img : null;
+}
+
+function renderDrawFrame(s: Stage, pw: number, ph: number, radiusPx: number, drawVal: number, colorVal: number) {
+  const { gl } = s;
+  gl.viewport(0, 0, pw, ph);
+  gl.useProgram(s.drawProg);
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.quadBuf);
+  gl.enableVertexAttribArray(s.drawPosLoc);
+  gl.vertexAttribPointer(s.drawPosLoc, 2, gl.FLOAT, false, 0, 0);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, s.photoTex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, s.sketchTex);
+
+  gl.uniform1i(s.drawUniforms.uTex, 0);
+  gl.uniform1i(s.drawUniforms.uSketch, 1);
+  gl.uniform2f(s.drawUniforms.uSize, pw, ph);
+  gl.uniform1f(s.drawUniforms.uRadius, radiusPx);
+  gl.uniform1f(s.drawUniforms.uDraw, drawVal);
+  gl.uniform1f(s.drawUniforms.uColor, colorVal);
+
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
 export function initPencilReveal(root: ParentNode = document) {
-  const shots = Array.from(root.querySelectorAll<HTMLElement>('[data-pencil-shot]'));
+  const shots = Array.from(root.querySelectorAll<HTMLElement>('[data-pencil-shot]')).filter(
+    (el) => !el.dataset.pencilBound,
+  );
   if (!shots.length) return;
+  shots.forEach((el) => (el.dataset.pencilBound = '1'));
 
   const reveal = (el: HTMLElement) => el.classList.add('is-revealed');
 
@@ -135,12 +287,6 @@ export function initPencilReveal(root: ParentNode = document) {
     return;
   }
 
-  const gl = webglAvailable();
-  if (!gl) shots.forEach((el) => el.classList.add('is-fallback'));
-
-  const index = new Map(shots.map((el, i) => [el, i]));
-  const seedOf = (el: HTMLElement) => ((index.get(el) ?? 0) * 0.137) % 1;
-
   // --- WebGL の準備（ページで1回） ---
   let stage: Stage | null = null;
   let stageFailed = false;
@@ -148,6 +294,7 @@ export function initPencilReveal(root: ParentNode = document) {
     if (!stage && !stageFailed) {
       try {
         stage = createStage();
+        if (!stage) stageFailed = true;
       } catch (err) {
         console.warn('[pencil-reveal]', err);
         stageFailed = true;
@@ -156,143 +303,50 @@ export function initPencilReveal(root: ParentNode = document) {
     return stage;
   };
 
-  // --- 写真ごとの準備（近づいたら、手の空いた時間に写真の転送とデッサンの書き出し） ---
-  const prepared = new Map<HTMLElement, Promise<Prepared | null>>();
-  const prepare = (el: HTMLElement) => {
-    let p = prepared.get(el);
+  // WebGL が使えるか初期確認（使えなければ CSS のクリップ演出に切り替え）
+  const probeOk = (() => {
+    try {
+      const c = document.createElement('canvas');
+      return !!(c.getContext('webgl2') || c.getContext('webgl'));
+    } catch {
+      return false;
+    }
+  })();
+  if (!probeOk) {
+    shots.forEach((el) => el.classList.add('is-fallback'));
+  }
+
+  const index = new Map(shots.map((el, i) => [el, i]));
+  const seedOf = (el: HTMLElement) => ((index.get(el) ?? 0) * 0.137) % 1;
+
+  // --- 写真ごとの事前デコード（近づいたらネットワーク取得とデコードだけ済ませておく） ---
+  const decoded = new Map<HTMLElement, Promise<HTMLImageElement | null>>();
+  const prepareImage = (el: HTMLElement) => {
+    let p = decoded.get(el);
     if (!p) {
       const img = el.querySelector('img');
-      p = !img
-        ? Promise.resolve(null)
-        : img
-            .decode()
-            .catch(() => undefined)
-            .then(
-              () =>
-                new Promise<Prepared | null>((resolve) =>
-                  idle(() => {
-                    const s = getStage();
-                    if (!s) return resolve(null);
-                    const texture = new Texture(img);
-                    texture.colorSpace = NoColorSpace;
-                    // 縮小して描くので、ミップマップで細かい文字のちらつきを抑える
-                    texture.generateMipmaps = true;
-                    texture.minFilter = LinearMipmapLinearFilter;
-                    texture.needsUpdate = true;
-                    s.renderer.initTexture(texture);
-                    // デッサンの書き出しは別の手の空いた時間に
-                    idle(() => {
-                      const w = el.clientWidth;
-                      const h = el.clientHeight;
-                      resolve({ texture, sketch: bakeSketch(s, texture, w, h, seedOf(el)), w, h });
-                    });
-                  }),
-                ),
-            );
-      prepared.set(el, p);
+      p = img ? ensureImageReady(img) : Promise.resolve(null);
+      decoded.set(el, p);
     }
     return p;
   };
 
-  // --- 再生（1枚ずつ） ---
-  let queue = Promise.resolve();
-  let remaining = shots.length;
-  const finished = (el: HTMLElement) => {
-    reveal(el);
-    remaining -= 1;
-    if (remaining === 0 && stage) {
-      // すべて描き終えたら WebGL を片付ける
-      const s = stage;
-      idle(() => {
-        s.geometry.dispose();
-        s.bake.dispose();
-        s.draw.dispose();
-        s.renderer.dispose();
-      }, 3000);
-    }
-  };
-
-  const run = (el: HTMLElement) =>
-    new Promise<void>(async (done) => {
-      // 準備は再生の最初のコマとは別の処理で済ませ、1コマ置いてから描きはじめる
-      await nextTask();
-      getStage();
-      const ready = await prepare(el);
-      await nextFrame();
-      const s = getStage();
-      if (!ready || !s) {
-        finished(el);
-        return done();
-      }
-      const { renderer, scene, camera, draw, canvas, dpr } = s;
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      // 準備した後に大きさが変わっていたら書き出し直す
-      if (w !== ready.w || h !== ready.h) {
-        bakeSketch(s, ready.texture, w, h, seedOf(el), ready.sketch);
-        await nextFrame();
-      }
-      renderer.setSize(w, h, false);
-      const u = draw.uniforms;
-      u.uTex.value = ready.texture;
-      u.uSketch.value = ready.sketch.texture;
-      u.uSize.value.set(w * dpr, h * dpr);
-      u.uRadius.value = w * dpr * RADIUS;
-      u.uDraw.value = 0;
-      u.uColor.value = 0;
-      renderer.render(scene, camera);
-      el.append(canvas);
-      await nextFrame();
-      el.classList.add('is-painting');
-
-      let start = 0;
-      const frame = (now: number) => {
-        if (!start) start = now;
-        const ms = now - start;
-        u.uDraw.value = ease(clamp01(ms / DRAW));
-        u.uColor.value = ease(clamp01((ms - COLOR_FROM) / COLOR));
-        renderer.render(scene, camera);
-        if (ms < TOTAL) {
-          requestAnimationFrame(frame);
-          return;
-        }
-        // 最後のコマは写真そのものと同じ見た目。<img> を出してから、次のコマで canvas を外す
-        finished(el);
-        requestAnimationFrame(() => {
-          el.classList.remove('is-painting');
-          canvas.remove();
-          idle(() => {
-            ready.texture.dispose();
-            ready.sketch.dispose();
-          });
-          done();
-        });
-      };
-      requestAnimationFrame(frame);
-    });
-
-  // --- 「見えて、落ち着いてから」描く ---
-  // 勢いよくスクロールして通り過ぎる間に描き終わってしまわないよう、写真が画面内にあり、
-  // スクロールがゆっくりになってから描きはじめる。速く通り過ぎた写真は描かずに残し、戻って見たときに描く。
+  // --- スクロール速度の計測（全画像を描き終えたら解除する） ---
   let lastY = window.scrollY;
   let lastAt = performance.now();
   let speed = 0; // px/ms
-  window.addEventListener(
-    'scroll',
-    () => {
-      const now = performance.now();
-      const dt = Math.max(1, now - lastAt);
-      const v = Math.abs(window.scrollY - lastY) / dt;
-      speed = speed * 0.6 + v * 0.4;
-      lastY = window.scrollY;
-      lastAt = now;
-    },
-    { passive: true },
-  );
+  const onScroll = () => {
+    const now = performance.now();
+    const dt = Math.max(1, now - lastAt);
+    const v = Math.abs(window.scrollY - lastY) / dt;
+    speed = speed * 0.6 + v * 0.4;
+    lastY = window.scrollY;
+    lastAt = now;
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+
   const scrollSpeed = () => (performance.now() - lastAt > 120 ? 0 : speed);
-  // 画面の高さの 0.8 倍/秒より遅ければ「落ち着いた」とみなす
   const isCalm = () => scrollSpeed() < (window.innerHeight * 0.8) / 1000;
-  // 写真の 3 割以上が画面に入っているか
   const isInView = (el: HTMLElement) => {
     const r = el.getBoundingClientRect();
     if (!r.height) return false;
@@ -308,14 +362,92 @@ export function initPencilReveal(root: ParentNode = document) {
     timers.delete(el);
   };
 
+  // --- 再生（1枚ずつ順番に） ---
+  let queue = Promise.resolve();
+  let remaining = shots.length;
+
+  const cleanupAll = () => {
+    window.removeEventListener('scroll', onScroll);
+    near.disconnect();
+    seen.disconnect();
+    timers.forEach((t) => clearTimeout(t));
+    timers.clear();
+    decoded.clear();
+    if (stage) {
+      const s = stage;
+      stage = null;
+      idle(() => disposeStage(s), 1500);
+    }
+  };
+
+  const finished = (el: HTMLElement) => {
+    reveal(el);
+    remaining -= 1;
+    if (remaining <= 0) cleanupAll();
+  };
+
+  const run = (el: HTMLElement) =>
+    new Promise<void>(async (done) => {
+      await nextTask();
+      const [img, s] = await Promise.all([prepareImage(el), Promise.resolve(getStage())]);
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (!img || !s || w <= 0 || h <= 0) {
+        if (!s) el.classList.add('is-fallback');
+        finished(el);
+        return done();
+      }
+
+      const pw = Math.max(1, Math.round(w * s.dpr));
+      const ph = Math.max(1, Math.round(h * s.dpr));
+      const radiusRatio = Number(el.dataset.radius) || DEFAULT_SHOT_RADIUS_RATIO;
+      const radiusPx = pw * radiusRatio;
+
+      // 最初の描画コマとはフレームを分けてテクスチャ転送とデッサン書き出しを済ませる
+      uploadAndBake(s, img, pw, ph, seedOf(el));
+      await nextFrame();
+
+      const { canvas } = s;
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+      renderDrawFrame(s, pw, ph, radiusPx, 0, 0);
+      el.append(canvas);
+      await nextFrame();
+      el.classList.add('is-painting');
+
+      let start = 0;
+      const frame = (now: number) => {
+        if (!start) start = now;
+        const ms = now - start;
+        const drawVal = ease(clamp01(ms / DRAW));
+        const colorVal = ease(clamp01((ms - COLOR_FROM) / COLOR));
+        renderDrawFrame(s, pw, ph, radiusPx, drawVal, colorVal);
+        if (ms < TOTAL) {
+          requestAnimationFrame(frame);
+          return;
+        }
+        // 最後のコマは写真そのものと同じ見た目。<img> を出してから次のコマで canvas を外す
+        finished(el);
+        requestAnimationFrame(() => {
+          el.classList.remove('is-painting');
+          canvas.remove();
+          done();
+        });
+      };
+      requestAnimationFrame(frame);
+    });
+
   const play = (el: HTMLElement) => {
-    if (!gl) {
+    if (!probeOk || stageFailed) {
       state.set(el, 'done');
-      return reveal(el);
+      seen.unobserve(el);
+      finished(el);
+      return;
     }
     state.set(el, 'queued');
     queue = queue.then(() => {
-      // 順番が来たときに画面から外れていたら描かずに待つ（また見えたら描く）
       if (!isInView(el)) {
         state.set(el, 'waiting');
         watch(el);
@@ -327,39 +459,35 @@ export function initPencilReveal(root: ParentNode = document) {
     });
   };
 
-  // 見えている間、スクロールが落ち着くのを待つ
   const watch = (el: HTMLElement) => {
     if (timers.has(el) || state.get(el) !== 'waiting') return;
     const check = () => {
       timers.delete(el);
       if (state.get(el) !== 'waiting') return;
-      if (!isInView(el)) return; // 外れた。次に見えたら seen が呼び直す
+      if (!isInView(el)) return;
       if (isCalm()) play(el);
       else timers.set(el, window.setTimeout(check, 100));
     };
-    timers.set(el, window.setTimeout(check, 150));
+    timers.set(el, window.setTimeout(check, 120));
   };
 
-  if (gl) {
-    // 読み込みが終わって手が空いたら、WebGL を用意しておく
-    const warm = () => idle(() => getStage(), 1500);
+  if (probeOk) {
+    const warm = () => idle(() => getStage(), 1200);
     if (document.readyState === 'complete') warm();
     else window.addEventListener('load', warm, { once: true });
   }
 
-  // 近づいたら準備しておく
   const near = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
         if (!e.isIntersecting) continue;
         near.unobserve(e.target);
-        if (gl) prepare(e.target as HTMLElement);
+        if (probeOk) prepareImage(e.target as HTMLElement);
       }
     },
     { rootMargin: '60% 0px 60% 0px' },
   );
-  // 3割ほど見えたら、落ち着くのを待って描きはじめる。
-  // ページを開いた時点ですでに通り過ぎている（上にある）ものは、描かずにそのまま表示する
+
   const initial = new Set<HTMLElement>(shots);
   const seen = new IntersectionObserver(
     (entries) => {
@@ -381,6 +509,7 @@ export function initPencilReveal(root: ParentNode = document) {
     },
     { threshold: 0.3 },
   );
+
   shots.forEach((el) => {
     near.observe(el);
     seen.observe(el);

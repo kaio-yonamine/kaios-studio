@@ -7,7 +7,8 @@
 // スクロールで扉へ近づくと扉が内側へ開く（setDoor）。
 //
 // 建物は部屋（scene.ts）を包む箱: 左の壁 x=-2.6、右の壁 x=2.7、奥の壁 z=-2、正面（扉のある面）z=2.6、
-// 壁の高さ 3.0m。扉は正面の中央（幅 1.0m、高さ 2.15m）。Blender 側の寸法もこれに合わせてある。
+// 壁の高さ 3.0m。扉は正面の中央（幅 1.0m、高さ 2.15m）。Blender 側の寸法もこれに合わせてある（寸法は config.ts）。
+
 import {
   CanvasTexture,
   DoubleSide,
@@ -20,36 +21,35 @@ import {
   SRGBColorSpace,
   Texture,
 } from 'three';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LOGO, LOGO_INK } from '../../data/logo';
-import { SIGN_W } from './sign';
+import { DOOR, ROOM, SIGN } from './config';
 
-export const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
-export const DOOR = { w: 1.0, h: 2.15 };
-/** 看板の文字（ロゴ）の枠（中心と幅・高さ、m）。扉の右の看板（0.78×0.48m）の表面のすぐ前。cottage.py の SX・SZ・TEXT_W と揃える */
-export const SIGN = {
-  x: 1.33,
-  y: 1.62,
-  z: 2.7615,
-  w: SIGN_W,
-  h: (SIGN_W * LOGO.h) / LOGO.w,
-};
+export { DOOR, ROOM, SIGN };
 
 /** PC 用（正面 4096px）と、スマホ用（正面 2048px） */
-export const EXTERIOR_SRC = { full: '/atelier/exterior.glb', light: '/atelier/exterior-sm.glb' };
+export const EXTERIOR_SRC = { full: '/atelier/exterior.glb', light: '/atelier/exterior-sm.glb' } as const;
 
 const cache = new Map<string, Promise<GLTF>>();
-/** 読み込みを先に始めておく（オープニングの間に呼ぶ） */
-export function preloadExterior(src: string) {
+
+/** glTF の読み込みを先に始めておく（失敗した Promise はキャッシュに残さない） */
+export function preloadExterior(src: string): Promise<GLTF> {
   let p = cache.get(src);
   if (!p) {
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
-    p = loader.loadAsync(src);
+    p = loader.loadAsync(src).catch((err) => {
+      cache.delete(src);
+      throw err;
+    });
     cache.set(src, p);
   }
   return p;
+}
+
+export function evictCachedGltf(src: string) {
+  cache.delete(src);
 }
 
 export interface Exterior {
@@ -61,9 +61,10 @@ export interface Exterior {
   dispose: () => void;
 }
 
-/** 看板のロゴを描いた画像（形は LOGO: Kaio's の塗り・細い線・STUDIO） */
-function signTexture() {
-  const W = 2048;
+/** 看板のロゴを描いた画像（端末に応じて解像度を調整し、モバイルの VRAM 消費を抑える） */
+// 形は LOGO（Kaio's の塗り・細い線・STUDIO）
+function signTexture(light: boolean) {
+  const W = light ? 1024 : 2048;
   const k = W / LOGO.w;
   const c = document.createElement('canvas');
   c.width = W;
@@ -83,11 +84,11 @@ function signTexture() {
   ctx.fillRect(x0, y - h / 2, x1 - x0, h);
   const t = new CanvasTexture(c);
   t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = light ? 4 : 8;
   return t;
 }
 
-export function buildExterior(opts: { src: string }): Exterior {
+export function buildExterior(opts: { src: string; light?: boolean }): Exterior {
   const group = new Group();
   const disposables: { dispose: () => void }[] = [];
   const track = <T extends { dispose: () => void }>(o: T) => {
@@ -95,10 +96,11 @@ export function buildExterior(opts: { src: string }): Exterior {
     return o;
   };
   let door: Object3D | null = null;
+  let lastDoorOpen = -1;
 
   // 看板の文字（外観の読み込みを待たずに置く。オープニングの筆の文字はこの位置に重ねて描かれる）
   {
-    const tex = track(signTexture());
+    const tex = track(signTexture(!!opts.light));
     const text = new Mesh(
       track(new PlaneGeometry(SIGN.w, SIGN.h)),
       track(new MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false })),
@@ -112,10 +114,13 @@ export function buildExterior(opts: { src: string }): Exterior {
     group,
     ready: Promise.resolve(),
     setDoor(open: number) {
+      if (!door || open === lastDoorOpen) return;
+      lastDoorOpen = open;
       // 内側へ開く（蝶番は左）
-      if (door) door.rotation.y = open * 1.75;
+      door.rotation.y = open * 1.75;
     },
     dispose() {
+      evictCachedGltf(opts.src);
       for (const d of disposables) d.dispose();
     },
   };
@@ -157,6 +162,7 @@ export function buildExterior(opts: { src: string }): Exterior {
         }
       }
       door = root.getObjectByName('Door') ?? null;
+      if (door && lastDoorOpen >= 0) door.rotation.y = lastDoorOpen * 1.75;
       group.add(root);
     })
     .catch((err) => {

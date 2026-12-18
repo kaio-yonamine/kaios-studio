@@ -1,18 +1,24 @@
 ---
-import BaseLayout from '../../layouts/BaseLayout.astro';
-import SiteHeader from '../../components/SiteHeader.astro';
 import ContactPanel from '../../components/ContactPanel.astro';
 import PencilShot from '../../components/PencilShot.astro';
-import { works, type Work } from '../../data/works';
+import SiteHeader from '../../components/SiteHeader.astro';
+import { getPublishedWorks, type Work } from '../../data/works';
+import BaseLayout from '../../layouts/BaseLayout.astro';
 
 export function getStaticPaths() {
-  return works.map((work) => ({ params: { slug: work.slug }, props: { work } }));
+  return getPublishedWorks().map((work) => ({ params: { slug: work.slug }, props: { work } }));
 }
 
 const { work } = Astro.props as { work: Work };
+const ctaLabel = work.ctaLabel ?? '今すぐ使う';
 ---
 
-<BaseLayout title={`${work.name} | Works | Kaio's studio`} description={work.summary} painted>
+<BaseLayout
+  title={`${work.name} | Works | Kaio's studio`}
+  description={work.summary}
+  ogImage={work.cover.src}
+  painted
+>
   <SiteHeader />
   <main class="work">
     <section class="work__hero">
@@ -22,18 +28,13 @@ const { work } = Astro.props as { work: Work };
         <p class="work__summary">{work.summary}</p>
         <p class="work__kind">{work.kind}</p>
         <div class="work__cta">
-          <a class="cta" href={work.url} target="_blank" rel="noopener">
-            今すぐ使う<span class="cta__arrow" aria-hidden="true">↗</span>
+          <a class="cta" href={work.url} target="_blank" rel="noopener noreferrer">
+            {ctaLabel}<span class="cta__arrow" aria-hidden="true">↗</span>
           </a>
           <p class="work__note">{work.note}</p>
         </div>
       </div>
-      <PencilShot
-        src={work.cover.src}
-        alt={work.cover.alt}
-        eager
-        class="work__cover"
-      />
+      <PencilShot shot={work.cover} eager class="work__cover" />
     </section>
 
     <section class="work__section" aria-labelledby="problem-title">
@@ -49,11 +50,7 @@ const { work } = Astro.props as { work: Work };
         {
           work.usages.map((u, i) => (
             <li class="usage">
-              <PencilShot
-                src={u.shot.src}
-                alt={u.shot.alt}
-                class="usage__shot"
-              />
+              <PencilShot shot={u.shot} class="usage__shot" />
               <div class="usage__text">
                 <span class="usage__num" aria-hidden="true">
                   {String(i + 1).padStart(2, '0')}
@@ -69,8 +66,8 @@ const { work } = Astro.props as { work: Work };
 
     <section class="work__end">
       <p class="work__end-name">{work.name}</p>
-      <a class="cta" href={work.url} target="_blank" rel="noopener">
-        今すぐ使う<span class="cta__arrow" aria-hidden="true">↗</span>
+      <a class="cta" href={work.url} target="_blank" rel="noopener noreferrer">
+        {ctaLabel}<span class="cta__arrow" aria-hidden="true">↗</span>
       </a>
     </section>
   </main>

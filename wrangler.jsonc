@@ -13,5 +13,9 @@
   },
   // お問い合わせメールの送信。宛先は Worker シークレット CONTACT_TO で指定する
   "send_email": [{ "name": "EMAIL" }],
-  "observability": { "enabled": true }
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
+  }
 }

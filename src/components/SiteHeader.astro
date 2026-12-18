@@ -1,14 +1,10 @@
 ---
-import Logo from './Logo.astro';
 // サイトヘッダー。オープニングの絵の具が白に馴染みはじめた時点（html.is-paint-settled）で、
-// 絵の具に重ねて
 // 左から順に文字がせり上がり、下の細い線が左から引かれて現れる。
+import { SITE } from '../config/site';
+import Logo from './Logo.astro';
 
-const links = [
-  { href: '/works/', label: 'Works' },
-  { href: '/#about', label: 'About' },
-  { href: '#contact', label: 'Contact' },
-];
+const links = SITE.navLinks;
 const path = Astro.url.pathname;
 const isCurrent = (href: string) => href.startsWith('/') && !href.includes('#') && path.startsWith(href);
 ---
@@ -55,11 +51,20 @@ const isCurrent = (href: string) => href.startsWith('/') && !href.includes('#') 
   const nav = header?.querySelector<HTMLElement>('.site-header__nav');
 
   if (header && toggle && label && nav) {
+    const root = document.documentElement;
+    const syncMainInert = (menuOpen: boolean) => {
+      const main = document.querySelector('main');
+      if (main instanceof HTMLElement) {
+        main.inert = menuOpen || root.classList.contains('is-contact-open');
+      }
+    };
+
     const setOpen = (open: boolean) => {
       header.classList.toggle('is-open', open);
       toggle.setAttribute('aria-expanded', String(open));
       label.textContent = open ? 'Close' : 'Menu';
-      document.documentElement.classList.toggle('is-menu-open', open);
+      root.classList.toggle('is-menu-open', open);
+      syncMainInert(open);
     };
 
     toggle.addEventListener('click', () => setOpen(!header.classList.contains('is-open')));

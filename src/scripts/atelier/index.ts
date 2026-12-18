@@ -3,6 +3,13 @@
 // カメラが引くと小屋が現れ、扉をくぐって部屋の中へ入っていく。
 // カメラは「止まる場所（stop）」を順にめぐる。stop の前後はスクロールしても少しの間とどまり、
 // その間に説明の文字を読めるようにする。表示は目標へなめらかに追いつかせ、急に動かさない。
+//
+// 軽さとなめらかさのための設計:
+// - 完全オンデマンド描画ループ: カメラ・揺れが目標に収束したら requestAnimationFrame を完全停止（アイドル時 CPU/GPU 0%）
+// - スクロール・マウス移動・リサイズ・タブ復帰・非同期テクスチャ読込完了で即座にループを再開
+// - Contact パネルや非表示タブの間は 3D 描画を休止
+// - ホバーの Raycaster 判定はフレームあたり最大1回・Works 付近のみに制限し、毎フレームの配列生成もゼロにする
+
 import {
   CatmullRomCurve3,
   Color,
@@ -16,23 +23,27 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { buildAtelier, INTERIOR_SRC, layoutWorks, preloadInterior, type PinnedWork } from './scene';
-import { EXTERIOR_SRC, ROOM, SIGN, preloadExterior } from './exterior';
-import { SIGN_BOARD } from './sign';
+import {
+  ROOM,
+  SIGN,
+  cameraFovFor,
+  isLightDevice,
+  isPortraitViewport,
+  signCameraDistance,
+  webglAvailable,
+  type ScreenRect,
+} from './config';
+import { EXTERIOR_SRC, preloadExterior } from './exterior';
+import { INTERIOR_SRC, buildAtelier, layoutWorks, preloadInterior, type PinnedWork } from './scene';
 
-/** スマホなど、影と解像度を抑える端末か */
-function isLight() {
-  const coarse = window.matchMedia('(pointer: coarse)').matches;
-  return coarse || Math.min(window.innerWidth, window.innerHeight) < 600;
-}
+export { webglAvailable };
 
 /** 外観と室内の glTF の読み込みを先に始める（オープニングの間に呼ぶ） */
 export function preloadAtelier() {
-  const light = isLight();
-  return Promise.all([
-    preloadExterior(light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full),
-    preloadInterior(light ? INTERIOR_SRC.light : INTERIOR_SRC.full),
-  ]).catch(() => undefined);
+  const light = isLightDevice();
+  const extSrc = light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full;
+  const intSrc = light ? INTERIOR_SRC.light : INTERIOR_SRC.full;
+  return Promise.all([preloadExterior(extSrc), preloadInterior(intSrc)]).catch(() => undefined);
 }
 
 type V3 = [number, number, number];
@@ -64,28 +75,24 @@ function worksStop(count: number, fov: number, aspect: number, portrait: boolean
 }
 
 /**
- * 看板の文字が画面に大きく収まる場所。文字の枠が横は画面の 62%、縦は 55% に収まる近さ。
- * オープニングで看板の枠まで描くので、板の全体も横 88%・縦 76% に収まるようにする
+ * 看板の文字が画面に大きく収まる場所。距離の決め方は config.ts の signCameraDistance（文字の枠が横 62%・縦 55%、
+ * オープニングで看板の枠まで描くので板の全体も横 88%・縦 76% に収まる近さ）。
+ * config.ts の initialSignRect も同じ式を使い、Three.js を読む前から筆の文字をこの位置に重ねる
  */
 function signStop(fov: number, aspect: number): Stop {
-  const tanV = Math.tan(((fov / 2) * Math.PI) / 180);
-  const tanH = tanV * aspect;
-  const d = Math.max(
-    SIGN.w / (2 * 0.62 * tanH),
-    SIGN.h / (2 * 0.55 * tanV),
-    SIGN_BOARD.w / (2 * 0.88 * tanH),
-    SIGN_BOARD.h / (2 * 0.76 * tanV),
-  );
+  const d = signCameraDistance(fov, aspect);
   return { id: 'sign', pos: [SIGN.x, SIGN.y, SIGN.z + d], look: [SIGN.x, SIGN.y, SIGN.z] };
+}
+
+interface Key extends Stop {
+  stop?: boolean;
 }
 
 /**
  * カメラの道順。stop: true の点で止まり（文字を出す）、その間の点は通り過ぎるだけ。
  * 看板の文字 → 引いて小屋の全体（左手前から） → 扉へ近づく → 扉をくぐる → 部屋全体 → 壁の作品 → イーゼル → 棚の封筒。
+ * stop の並びは config.ts の ATELIER_STOPS（HTML の目印 /#about など）と揃える
  */
-interface Key extends Stop {
-  stop?: boolean;
-}
 function keysFor(portrait: boolean, works: Stop, sign: Stop): Key[] {
   const door = ROOM.z1;
   if (!portrait) {
@@ -175,67 +182,88 @@ export function pathParam(p: number, n: number) {
 export interface AtelierOptions {
   canvas: HTMLCanvasElement;
   getProgress: () => number;
-  title: string;
   /**
-   * 毎コマ、看板の文字の枠が画面のどこに見えるか（CSS の px）と、道順の位置（0 が看板の前）を知らせる。
-   * オープニングの筆の文字を、この枠にぴったり重ねて描くのに使う
+   * 看板の文字の枠が画面のどこに見えるか（CSS px）と、道順の位置（0 が看板の前）を知らせる。
+   * オープニングの筆の文字を、この枠にぴったり重ねて描くのに使う（重なりが見える間だけ呼ぶ）
    */
-  onSign?: (rect: { x: number; y: number; w: number; h: number }, param: number, ready: boolean) => void;
+  onSign?: (rect: ScreenRect, param: number, ready: boolean) => void;
   works: PinnedWork[];
-  onStop?: (index: number, nearness: number[]) => void;
+  onStop?: (index: number, nearness: readonly number[]) => void;
   /** 外観と室内が読み込めたとき */
   onIntroDone?: () => void;
   /** 最初のコマを描いたとき（キャンバスを見せてよい） */
   onReady?: () => void;
   /** 動きを抑える設定: カメラは移動させず、いちばん近い場所へ切り替えるだけにする */
   reduceMotion?: boolean;
-}
-
-export function webglAvailable() {
-  try {
-    return !!document.createElement('canvas').getContext('webgl2');
-  } catch {
-    return false;
-  }
+  /** URL ハッシュ指定などで最初から室内を優先するとき */
+  prioritizeRoom?: boolean;
 }
 
 export function startAtelier(opts: AtelierOptions) {
+  const rootEl = document.documentElement;
   const coarse = window.matchMedia('(pointer: coarse)').matches;
-  const light = isLight(); // スマホなど: 画像と解像度を抑える
+  const light = isLightDevice();
 
-  const renderer = new WebGLRenderer({ canvas: opts.canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new WebGLRenderer({
+    canvas: opts.canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.5 : 2));
 
   const scene = new Scene();
-  // 背景の写真の上の端より上（真上の空）は、空の色で埋める
   const bg = new Color(0xb9d3ef);
+  // 背景の写真の上の端より上（真上の空）は、空の色で埋める
   scene.background = bg;
-  const fog = new Fog(bg, 40, 90);
-  scene.fog = fog;
+  scene.fog = new Fog(bg, 40, 90);
 
   // 外観も室内も光と影を画像に焼き込んであるので、照明は置かない
 
+  let dirty = true;
+  let raf = 0;
+  let disposed = false;
+  let last = performance.now();
+
+  const isOverlayBlocking = () => rootEl.classList.contains('is-contact-open');
+
+  const wake = () => {
+    if (disposed || raf !== 0 || document.hidden || isOverlayBlocking()) return;
+    last = performance.now();
+    raf = requestAnimationFrame(frame);
+  };
+
+  const invalidate = () => {
+    dirty = true;
+    wake();
+  };
+
   const atelier = buildAtelier({
-    title: opts.title,
     works: opts.works,
     exteriorSrc: light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full,
     interiorSrc: light ? INTERIOR_SRC.light : INTERIOR_SRC.full,
+    light,
+    prioritizeRoom: opts.prioritizeRoom,
+    onInvalidate: invalidate,
   });
-  // 外観が読み込めるまでは、オープニングの白い画面を外さない
-  let exteriorReady = false;
+
+  // 外観と室内が読み込めるまでは、オープニングの白い画面を外さない
+  let assetsReady = false;
   atelier.ready.then(() => {
-    exteriorReady = true;
-    dirty = true;
+    if (disposed) return;
+    assetsReady = true;
     opts.onIntroDone?.();
+    invalidate();
   });
   scene.add(atelier.root);
 
   const camera = new PerspectiveCamera(38, 1, 0.02, 80);
   let keys: Key[] = [];
   let stops: Stop[] = [];
+  let nearBuf: number[] = [];
   let toKey: (s: number) => number = (s) => s;
   let doorKey = 1;
+  let worksStopIndex = 3;
   let posCurve: CatmullRomCurve3;
   let lookCurve: CatmullRomCurve3;
   // 大きさはキャンバスの見た目の大きさ（CSS で画面のいちばん大きい高さ 100lvh に固定）から取る。
@@ -243,165 +271,250 @@ export function startAtelier(opts: AtelierOptions) {
   // それに合わせると縦横比が変わって家や部屋が伸び縮みして見えるため
   let sizeW = 0;
   let sizeH = 0;
+  let signOverlaySettled = false;
+
   const resize = () => {
     const w = opts.canvas.clientWidth || window.innerWidth;
     const h = opts.canvas.clientHeight || window.innerHeight;
     if (w === sizeW && h === sizeH) return;
     sizeW = w;
     sizeH = h;
-    const portrait = w / h < 0.9;
+    const portrait = isPortraitViewport(w, h);
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.fov = portrait ? 52 : 38;
+    camera.aspect = w / Math.max(1, h);
+    camera.fov = cameraFovFor(w, h);
     camera.updateProjectionMatrix();
-    keys = keysFor(portrait, worksStop(opts.works.length, camera.fov, camera.aspect, portrait), signStop(camera.fov, camera.aspect));
+    keys = keysFor(
+      portrait,
+      worksStop(opts.works.length, camera.fov, camera.aspect, portrait),
+      signStop(camera.fov, camera.aspect),
+    );
     stops = keys.filter((k) => k.stop);
+    nearBuf = new Array(stops.length).fill(0);
     toKey = keyParamTable(keys);
     doorKey = keys.findIndex((k) => k.id === 'approach');
+    worksStopIndex = stops.findIndex((s) => s.id === 'works');
     posCurve = new CatmullRomCurve3(keys.map((s) => new Vector3(...s.pos)), false, 'centripetal');
     lookCurve = new CatmullRomCurve3(keys.map((s) => new Vector3(...s.look)), false, 'centripetal');
-    dirty = true;
+    signOverlaySettled = false;
+    invalidate();
   };
-  let dirty = true;
   resize();
-  window.addEventListener('resize', resize, { passive: true });
 
-  // マウスの位置で、ほんの少しだけ見回す（PC のみ）
-  const pointer = { x: 0, y: 0 };
+  // マウスの位置でわずかに見回す & Works の前のホバー当たり判定（PC のみ、フレームごとに最大1回）
+  const pointer = { x: 0, y: 0, clientX: -1, clientY: -1, overCanvas: false };
   const sway = { x: 0, y: 0 };
-  if (!coarse) {
-    window.addEventListener(
-      'pointermove',
-      (e) => {
-        pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
-        pointer.y = (e.clientY / window.innerHeight) * 2 - 1;
-      },
-      { passive: true },
-    );
-  }
+  let pointerDirty = false;
 
-  // 壁に貼った作品は、押すとその作品のページへ（作品の前に来ているときだけ）
   const ray = new Raycaster();
   const ndc = new Vector2();
-  const hitWork = (e: PointerEvent | MouseEvent): string | null => {
-    if (Math.abs(cur - stops.findIndex((s) => s.id === 'works')) > 0.3) return null;
-    const r = opts.canvas.getBoundingClientRect();
-    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  const hitWorkAt = (clientX: number, clientY: number): string | null => {
+    if (Math.abs(cur - worksStopIndex) > 0.3 || sizeW <= 0 || sizeH <= 0) return null;
+    ndc.set((clientX / sizeW) * 2 - 1, -(clientY / sizeH) * 2 + 1);
     ray.setFromCamera(ndc, camera);
     const hit = ray.intersectObjects(atelier.pinned, true)[0];
     let o: Object3D | null = hit?.object ?? null;
     while (o && !o.userData.href) o = o.parent;
     return (o?.userData.href as string | undefined) ?? null;
   };
-  opts.canvas.addEventListener('click', (e) => {
-    const href = hitWork(e);
+
+  // 壁に貼った作品は、押すとその作品のページへ（作品の前に来ているときだけ）
+  const onCanvasClick = (e: MouseEvent) => {
+    const href = hitWorkAt(e.clientX, e.clientY);
     if (href) location.href = href;
+  };
+  opts.canvas.addEventListener('click', onCanvasClick);
+
+  const onPointerMove = (e: PointerEvent) => {
+    if (isOverlayBlocking() || rootEl.classList.contains('is-menu-open')) return;
+    pointer.x = (e.clientX / Math.max(1, sizeW)) * 2 - 1;
+    pointer.y = (e.clientY / Math.max(1, sizeH)) * 2 - 1;
+    pointer.clientX = e.clientX;
+    pointer.clientY = e.clientY;
+    pointer.overCanvas = e.target === opts.canvas;
+    pointerDirty = true;
+    // 看板の前（cur <= 0.15）では揺れ量が 0 のため、不要な WebGL 再描画を起こさない
+    if (!opts.reduceMotion && cur > 0.15) {
+      wake();
+    } else {
+      sway.x = pointer.x;
+      sway.y = pointer.y;
+    }
+  };
+
+  const onScroll = () => wake();
+  const onVisibilityChange = () => {
+    if (!document.hidden) invalidate();
+  };
+
+  // Contact パネルが閉じたときに未反映の変更があれば再開する
+  const classObserver = new MutationObserver(() => {
+    if (!isOverlayBlocking() && dirty) wake();
   });
+  classObserver.observe(rootEl, { attributes: true, attributeFilter: ['class'] });
+
+  window.addEventListener('resize', resize, { passive: true });
+  window.addEventListener('scroll', onScroll, { passive: true });
+  document.addEventListener('visibilitychange', onVisibilityChange);
   if (!coarse) {
-    window.addEventListener(
-      'pointermove',
-      (e) => {
-        if (e.target === opts.canvas) opts.canvas.style.cursor = hitWork(e) ? 'pointer' : '';
-      },
-      { passive: true },
-    );
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
   }
 
   let cur = pathParam(opts.getProgress(), stops.length);
+  if (opts.reduceMotion) cur = Math.round(cur);
+
   const pos = new Vector3();
   const look = new Vector3();
   const right = new Vector3();
   const up = new Vector3();
-  let last = performance.now();
-  let raf = 0;
+  const corner = new Vector3();
+  const signRect: ScreenRect = { x: 0, y: 0, w: 0, h: 0 };
   let quiet = 0;
   let ready = false;
   let wasReady = false;
-  const corner = new Vector3();
-  const signRect = { x: 0, y: 0, w: 0, h: 0 };
-  if (opts.reduceMotion) cur = Math.round(cur);
+  let lastCursor = '';
 
-  function frame() {
-    const now = performance.now();
-    const dt = Math.min(0.05, (now - last) / 1000);
+  function frame(now: number) {
+    raf = 0;
+    if (disposed || document.hidden || isOverlayBlocking()) return;
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
     last = now;
+
     const n = stops.length;
-    const target = pathParam(opts.getProgress(), n);
-    const k = 1 - Math.exp(-dt * FOLLOW);
+    const target = opts.reduceMotion ? Math.round(pathParam(opts.getProgress(), n)) : pathParam(opts.getProgress(), n);
     const prev = cur;
-    if (opts.reduceMotion) cur = Math.round(target);
-    else cur += (target - cur) * k;
-    if (Math.abs(target - cur) < 1e-4) cur = target;
+    if (opts.reduceMotion) {
+      cur = target;
+    } else {
+      cur += (target - cur) * (1 - Math.exp(-dt * FOLLOW));
+      if (Math.abs(target - cur) < 1e-4) cur = target;
+    }
+
+    // 看板の前（筆で文字を書いている間）は揺らさない。筆の文字を 3D の看板の文字にぴったり重ねるため
+    const swayAmt = opts.reduceMotion ? 0 : 0.06 * smooth(clamp01((cur - 0.15) / 0.5));
     const sx = sway.x;
     const sy = sway.y;
-    sway.x += (pointer.x - sway.x) * (1 - Math.exp(-dt * 2.5));
-    sway.y += (pointer.y - sway.y) * (1 - Math.exp(-dt * 2.5));
+    if (swayAmt > 0) {
+      const sk = 1 - Math.exp(-dt * 2.5);
+      sway.x += (pointer.x - sway.x) * sk;
+      sway.y += (pointer.y - sway.y) * sk;
+      if (Math.abs(pointer.x - sway.x) < 1e-4) sway.x = pointer.x;
+      if (Math.abs(pointer.y - sway.y) < 1e-4) sway.y = pointer.y;
+    } else {
+      sway.x = pointer.x;
+      sway.y = pointer.y;
+    }
 
-    const readyNow = exteriorReady && ready;
-    const moving = readyNow !== wasReady || cur !== prev || Math.abs(sway.x - sx) > 1e-4 || Math.abs(sway.y - sy) > 1e-4 || dirty;
-    quiet = moving ? 0 : quiet + dt;
-    // 止まって 0.5 秒たったら描き直さない（電池と処理を節約）
-    if (quiet < 0.5) {
+    const readyNow = assetsReady && ready;
+    const swayMoved = swayAmt > 0 && (Math.abs(sway.x - sx) > 1e-4 || Math.abs(sway.y - sy) > 1e-4);
+    const needRender = !ready || readyNow !== wasReady || cur !== prev || swayMoved || dirty;
+
+    if (needRender) {
       const kp = toKey(cur);
-      const u = kp / (keys.length - 1);
+      const u = kp / Math.max(1, keys.length - 1);
       posCurve.getPoint(u, pos);
       lookCurve.getPoint(u, look);
-      // 扉へ近づいていく途中から扉が内側へ開きはじめ、くぐる手前で開ききる
+
+      // 扉へ近づく途中から内側へ開きはじめ、くぐる手前で開ききる
       atelier.setDoor(smooth(clamp01((kp - doorKey + 0.45) / 0.95)));
       // 部屋の全体が見える場所（room）まで来たら外観は隠す（窓の外は写真の板が見せる）。
-      // それより手前では、足もとに扉の敷居や外の床が見えるので残しておく
+      // それより手前では、足もとに扉の敷居や外の床が見えるので残しておく。
+      // 逆に扉をくぐるまでは、窓の外の大きな写真の板（約 17m×11m）を隠して描く量を減らす
       atelier.setOutside(kp < doorKey + 2.9);
+      atelier.setWindowView(kp > doorKey);
+
       camera.position.copy(pos);
       camera.lookAt(look);
-      // 看板の前（筆で文字を書いている間）は揺らさない。文字を画面の文字にぴったり重ねるため
-      const swayAmt = opts.reduceMotion ? 0 : 0.06 * smooth(clamp01((cur - 0.15) / 0.5));
-      right.setFromMatrixColumn(camera.matrixWorld, 0);
-      up.setFromMatrixColumn(camera.matrixWorld, 1);
-      camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
-      camera.lookAt(look);
-      atelier.update(now / 1000);
+      if (swayAmt > 1e-5) {
+        right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+        up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+        camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
+        camera.lookAt(look);
+      }
+
       renderer.render(scene, camera);
       dirty = false;
-      // 看板の文字の枠（左上と右下）を画面の座標へ
-      camera.updateMatrixWorld();
-      corner.set(SIGN.x - SIGN.w / 2, SIGN.y + SIGN.h / 2, SIGN.z).project(camera);
-      const x0 = ((corner.x + 1) / 2) * sizeW;
-      const y0 = ((1 - corner.y) / 2) * sizeH;
-      corner.set(SIGN.x + SIGN.w / 2, SIGN.y - SIGN.h / 2, SIGN.z).project(camera);
-      signRect.x = x0;
-      signRect.y = y0;
-      signRect.w = ((corner.x + 1) / 2) * sizeW - x0;
-      signRect.h = ((1 - corner.y) / 2) * sizeH - y0;
+
+      // オープニングの看板オーバーレイが見えている範囲（cur <= 0.35）だけ画面座標への投影を行う
+      if (opts.onSign && (!signOverlaySettled || cur <= 0.35 || readyNow !== wasReady)) {
+        // 看板の文字の枠（左上と右下）を画面の座標へ
+        camera.updateMatrixWorld();
+        corner.set(SIGN.x - SIGN.w / 2, SIGN.y + SIGN.h / 2, SIGN.z).project(camera);
+        const x0 = ((corner.x + 1) / 2) * sizeW;
+        const y0 = ((1 - corner.y) / 2) * sizeH;
+        corner.set(SIGN.x + SIGN.w / 2, SIGN.y - SIGN.h / 2, SIGN.z).project(camera);
+        signRect.x = x0;
+        signRect.y = y0;
+        signRect.w = ((corner.x + 1) / 2) * sizeW - x0;
+        signRect.h = ((1 - corner.y) / 2) * sizeH - y0;
+        opts.onSign(signRect, cur, readyNow);
+        signOverlaySettled = readyNow && cur > 0.35;
+      }
+
       wasReady = readyNow;
-      opts.onSign?.(signRect, cur, readyNow);
       if (!ready) {
         ready = true;
+        // 初回フレーム完了後に readyNow を再評価できるよう次フレームも1回回す
+        dirty = true;
         opts.onReady?.();
       }
     }
-    // どの stop の近くにいるか（文字の出し入れに使う）
-    if (opts.onStop) {
-      const near = stops.map((_, i) => clamp01(1 - Math.abs(cur - i) / 0.35));
-      opts.onStop(Math.round(cur), near);
+
+    // ホバー時のカーソル更新（PC のみ、フレームあたり最大1回）
+    if (!coarse && (pointerDirty || cur !== prev)) {
+      pointerDirty = false;
+      const nextCursor = pointer.overCanvas && hitWorkAt(pointer.clientX, pointer.clientY) ? 'pointer' : '';
+      if (nextCursor !== lastCursor) {
+        lastCursor = nextCursor;
+        opts.canvas.style.cursor = nextCursor;
+      }
     }
-    raf = requestAnimationFrame(frame);
+
+    // どの stop の近くにいるか（再利用配列で GC 負荷ゼロ）
+    if (opts.onStop) {
+      for (let i = 0; i < stops.length; i++) {
+        nearBuf[i] = clamp01(1 - Math.abs(cur - i) / 0.35);
+      }
+      opts.onStop(Math.round(cur), nearBuf);
+    }
+
+    const stillMoving =
+      dirty ||
+      Math.abs(target - cur) > 1e-4 ||
+      (swayAmt > 0 && (Math.abs(pointer.x - sway.x) > 1e-3 || Math.abs(pointer.y - sway.y) > 1e-3));
+
+    // 止まったら少し（0.12 秒）だけ回して止める。次はスクロール・マウス・リサイズ・画像の読み込み完了で wake() が起こす
+    quiet = stillMoving ? 0 : quiet + dt;
+    if (stillMoving || quiet < 0.12) {
+      raf = requestAnimationFrame(frame);
+    }
   }
-  raf = requestAnimationFrame(frame);
+
+  wake();
 
   const api = {
     renderNow() {
-      dirty = true;
+      invalidate();
     },
     get param() {
       return cur;
     },
     dispose() {
-      cancelAnimationFrame(raf);
+      disposed = true;
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      classObserver.disconnect();
       window.removeEventListener('resize', resize);
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (!coarse) window.removeEventListener('pointermove', onPointerMove);
+      opts.canvas.removeEventListener('click', onCanvasClick);
       atelier.dispose();
       renderer.dispose();
     },
   };
+
   if (new URLSearchParams(location.search).has('atelier-debug')) {
     (window as unknown as { __atelier: unknown }).__atelier = api;
   }

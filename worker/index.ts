@@ -1,72 +1,48 @@
 // サイト全体の Worker。静的アセット（Astro のビルド結果）はそのまま配信し、
-// /api/contact だけをここで処理して、お問い合わせ内容をメールで届ける。
+// /api/* のエンドポイントをここで処理する。
 //
 // 必要な設定（Cloudflare 側で行い、リポジトリには書かない）:
 // - CONTACT_TO: 受信先アドレス（Email Routing で認証済みの宛先）。Worker のシークレット。
 // - TURNSTILE_SECRET: Turnstile のシークレットキー。Worker のシークレット。
 
-interface Env {
-  ASSETS: Fetcher;
-  EMAIL: SendEmail;
-  CONTACT_TO: string;
-  CONTACT_FROM?: string;
-  TURNSTILE_SECRET: string;
-}
+import { SITE } from '../src/config/site';
+import {
+  CONTACT_MAX_BODY_BYTES,
+  oneLine,
+  validateContactValues,
+  type ContactApiResponse,
+  type ContactFieldErrors,
+  type ContactFields,
+} from '../src/shared/contact';
 
-const LIMITS = { name: 100, email: 254, phone: 30, message: 5000 } as const;
-const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
-const PHONE_RE = /^[0-9+\-() 　]{6,30}$/;
-
-type Fields = { name: string; email: string; phone: string; message: string };
-type FieldErrors = Partial<Record<keyof Fields, string>>;
-
-const json = (body: unknown, status = 200) =>
+const json = (body: ContactApiResponse, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
   });
 
-// 改行や制御文字を落として1行の値にする（ヘッダー注入の防止も兼ねる）
-const oneLine = (v: unknown) =>
-  String(v ?? '')
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .trim();
+const logError = (event: string, detail: Record<string, unknown>) => {
+  console.error(JSON.stringify({ level: 'error', event, ...detail }));
+};
 
-const multiLine = (v: unknown) =>
-  String(v ?? '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
-    .trim();
-
-export function validate(form: FormData): { fields: Fields; errors: FieldErrors } {
-  const fields: Fields = {
-    name: oneLine(form.get('name')),
-    email: oneLine(form.get('email')),
-    phone: oneLine(form.get('phone')),
-    message: multiLine(form.get('message')),
-  };
-  const errors: FieldErrors = {};
-
-  if (!fields.name) errors.name = 'お名前を入力してください。';
-  else if (fields.name.length > LIMITS.name) errors.name = `${LIMITS.name}文字以内で入力してください。`;
-
-  if (!fields.email) errors.email = 'メールアドレスを入力してください。';
-  else if (fields.email.length > LIMITS.email || !EMAIL_RE.test(fields.email))
-    errors.email = 'メールアドレスの形式をご確認ください。';
-
-  if (fields.phone && !PHONE_RE.test(fields.phone)) errors.phone = '電話番号の形式をご確認ください。';
-
-  if (!fields.message) errors.message = 'お問い合わせ内容を入力してください。';
-  else if (fields.message.length > LIMITS.message)
-    errors.message = `${LIMITS.message}文字以内で入力してください。`;
-
-  return { fields, errors };
+export function validate(form: FormData): { fields: ContactFields; errors: ContactFieldErrors } {
+  return validateContactValues({
+    name: form.get('name'),
+    email: form.get('email'),
+    phone: form.get('phone'),
+    message: form.get('message'),
+  });
 }
 
 // Cloudflare 公式のテスト用シークレット（常に成功）。ローカル確認用で、本番では使わない
 const TEST_SECRET = '1x0000000000000000000000000000000AA';
+const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+const TURNSTILE_TIMEOUT_MS = 5000;
 
-async function verifyTurnstile(token: string, secret: string, ip: string | null) {
+async function verifyTurnstile(token: string, secret: string, ip: string | null): Promise<boolean> {
   if (!token || !secret) return false;
   // テスト用キーで発行されるダミートークンは、外部へ問い合わせずに通す
   if (secret === TEST_SECRET && token === 'XXXX.DUMMY.TOKEN.XXXX') return true;
@@ -75,17 +51,36 @@ async function verifyTurnstile(token: string, secret: string, ip: string | null)
   body.append('response', token);
   if (ip) body.append('remoteip', ip);
   try {
-    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body });
+    const res = await fetch(TURNSTILE_VERIFY_URL, {
+      method: 'POST',
+      body,
+      signal: AbortSignal.timeout(TURNSTILE_TIMEOUT_MS),
+    });
     if (!res.ok) return false;
-    const data = (await res.json()) as { success: boolean };
+    const data = (await res.json()) as { success?: boolean };
     return data.success === true;
   } catch (err) {
-    console.error('contact: turnstile verify failed', String(err));
+    logError('contact.turnstile_verify_failed', { error: err instanceof Error ? err.message : String(err) });
     return false;
   }
 }
 
-function buildText(f: Fields, meta: { ip: string | null; ua: string | null }) {
+/** 同一オリジンからのリクエストか検査する（Origin: null などの不正 URL で例外を投げないよう安全に判定） */
+function isSameOriginRequest(request: Request, requestHost: string): boolean {
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === requestHost;
+  } catch {
+    return false;
+  }
+}
+
+function buildText(f: ContactFields, meta: { ip: string | null; ua: string | null }) {
   return [
     'kaios.studio のお問い合わせフォームから送信がありました。',
     '',
@@ -105,13 +100,21 @@ function buildText(f: Fields, meta: { ip: string | null; ua: string | null }) {
   ].join('\n');
 }
 
-async function handleContact(request: Request, env: Env) {
+type RouteHandler = (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
+
+async function handleContact(request: Request, env: Env): Promise<Response> {
   if (request.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405);
 
+  const reqUrl = new URL(request.url);
   // 他サイトからの送信を拒否する
-  const origin = request.headers.get('origin');
-  if (origin && new URL(origin).host !== new URL(request.url).host) {
+  if (!isSameOriginRequest(request, reqUrl.host)) {
     return json({ ok: false, error: 'forbidden' }, 403);
+  }
+
+  // 過大な multipart ボディによるメモリ枯渇を防ぐ
+  const contentLength = Number(request.headers.get('content-length') ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > CONTACT_MAX_BODY_BYTES) {
+    return json({ ok: false, error: 'payload_too_large' }, 413);
   }
 
   let form: FormData;
@@ -125,7 +128,7 @@ async function handleContact(request: Request, env: Env) {
   if (oneLine(form.get('website'))) return json({ ok: true });
 
   const { fields, errors } = validate(form);
-  if (Object.keys(errors).length) return json({ ok: false, error: 'invalid', fields: errors }, 422);
+  if (Object.keys(errors).length > 0) return json({ ok: false, error: 'invalid', fields: errors }, 422);
 
   const ip = request.headers.get('cf-connecting-ip');
   const human = await verifyTurnstile(oneLine(form.get('cf-turnstile-response')), env.TURNSTILE_SECRET, ip);
@@ -133,24 +136,36 @@ async function handleContact(request: Request, env: Env) {
 
   try {
     await env.EMAIL.send({
-      from: { email: env.CONTACT_FROM || 'contact@kaios.studio', name: "Kaio's studio" },
+      from: { email: env.CONTACT_FROM || SITE.emailFrom, name: SITE.name },
       to: env.CONTACT_TO,
       replyTo: { email: fields.email, name: fields.name },
       subject: `【お問い合わせ】${fields.name} 様`,
       text: buildText(fields, { ip, ua: request.headers.get('user-agent') }),
     });
   } catch (err) {
-    console.error('contact: send failed', (err as { code?: string }).code, String(err));
+    logError('contact.send_failed', {
+      code: (err as { code?: string }).code,
+      error: err instanceof Error ? err.message : String(err),
+    });
     return json({ ok: false, error: 'send_failed' }, 502);
   }
 
   return json({ ok: true });
 }
 
+/** API ルート表。今後の API 追加時はここにパスとハンドラを登録する */
+const API_ROUTES: Record<string, RouteHandler> = {
+  '/api/contact': handleContact,
+};
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/contact') return handleContact(request, env);
+    if (url.pathname.startsWith('/api/')) {
+      const handler = API_ROUTES[url.pathname];
+      if (!handler) return json({ ok: false, error: 'not_found' }, 404);
+      return handler(request, env, ctx);
+    }
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<Env>;

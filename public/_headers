@@ -1,0 +1,23 @@
+# 静的アセットのヘッダー（Workers Static Assets が読む）。
+# 長期キャッシュ（immutable）は、中身が変わるとファイル名も変わるものだけに付ける:
+# - /_astro/* はビルドのたびにファイル名へハッシュが入る
+# - /fonts/* は差し替えない前提（差し替えるときはファイル名を変える）
+# /atelier/*（glb・肖像画・窓の外の写真）と /works/* の画面写真はファイル名が固定で、Blender で作り直して
+# 同じ名前で上書きすることが多い。長くキャッシュすると再訪問者に古いモデルが出続けるので、ここでは何も付けず、
+# Cloudflare 標準（max-age=0, must-revalidate + ETag）に任せる。変わっていなければ 304 で数百バイトの確認だけで済む。
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+# workers.dev の URL は kaios.studio と同じ中身なので、検索結果に二重に載らないようにする
+https://:subdomain.workers.dev/*
+  X-Robots-Tag: noindex
+
+https://:version.:subdomain.workers.dev/*
+  X-Robots-Tag: noindex
+
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable

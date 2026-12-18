@@ -1,8 +1,8 @@
 ---
 // Works のカード一覧。Works ページとホームの両方で使う。
 // 画面写真は画面に入ると鉛筆のデッサンで描き出され（PencilShot）、マウスを乗せると紙のように持ち上がる。
+import { getPublishedWorks } from '../data/works';
 import PencilShot from './PencilShot.astro';
-import { works } from '../data/works';
 
 interface Props {
   /** 見出しの階層（ページの構成に合わせる） */
@@ -13,15 +13,16 @@ interface Props {
 
 const { headingLevel = 2, eager = true } = Astro.props;
 const Heading = `h${headingLevel}` as 'h2' | 'h3';
+const publishedWorks = getPublishedWorks();
 ---
 
 <ul class="works__list">
   {
-    works.map((work, i) => (
+    publishedWorks.map((work, i) => (
       <li class="work-card">
         <a class="work-card__link" href={`/works/${work.slug}/`}>
           <div class="work-card__paper" data-paper>
-            <PencilShot src={work.cover.src} alt={work.cover.alt} eager={eager && i < 2} />
+            <PencilShot shot={work.cover} eager={eager && i < 2} />
           </div>
           <div class="work-card__body">
             <Heading class="work-card__name">{work.name}</Heading>
@@ -42,17 +43,37 @@ const Heading = `h${headingLevel}` as 'h2' | 'h3';
 
   // ホバー: 画面写真が紙のようにページから持ち上がって影が落ち、マウスに合わせてわずかに傾く。
   // マウスで操作する環境だけ。値は毎コマ少しずつ目標に近づけ、急に動かないようにする。
+  // マウス移動ごとの getBoundingClientRect() 計測（強制同期レイアウト）を避けるため、矩形はホバー開始時にキャッシュする。
   const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (canHover && !reduce) {
     const TILT_X = 3; // 上下の傾き（度）
     const TILT_Y = 4; // 左右の傾き（度）
+    let layoutGeneration = 0;
+    const bumpLayout = () => {
+      layoutGeneration += 1;
+    };
+    window.addEventListener('scroll', bumpLayout, { passive: true });
+    window.addEventListener('resize', bumpLayout, { passive: true });
+
     document.querySelectorAll<HTMLElement>('.work-card__link').forEach((link) => {
       const paper = link.querySelector<HTMLElement>('[data-paper]');
       if (!paper) return;
       const cur = { rx: 0, ry: 0, lift: 0 };
       const target = { rx: 0, ry: 0, lift: 0 };
+      let cachedRect: DOMRect | null = null;
+      let rectGen = -1;
       let raf = 0;
+
+      const getRect = () => {
+        if (!cachedRect || rectGen !== layoutGeneration) {
+          // transform されていない親要素側または静止基準で測り、自身の傾きによる自己フィードバック揺れも防ぐ
+          cachedRect = paper.getBoundingClientRect();
+          rectGen = layoutGeneration;
+        }
+        return cachedRect;
+      };
+
       const tick = () => {
         let moving = false;
         for (const k of ['rx', 'ry', 'lift'] as const) {
@@ -60,21 +81,37 @@ const Heading = `h${headingLevel}` as 'h2' | 'h3';
           if (Math.abs(target[k] - cur[k]) > 0.001) moving = true;
           else cur[k] = target[k];
         }
+        if (!moving && cur.lift === 0 && cur.rx === 0 && cur.ry === 0) {
+          paper.style.transform = '';
+          paper.style.setProperty('--lift', '0');
+          paper.style.willChange = 'auto';
+          raf = 0;
+          return;
+        }
         paper.style.transform =
           `perspective(1000px) translate3d(0, ${(-8 * cur.lift).toFixed(2)}px, 0) ` +
           `rotateX(${cur.rx.toFixed(3)}deg) rotateY(${cur.ry.toFixed(3)}deg) scale(${(1 + 0.015 * cur.lift).toFixed(4)})`;
         paper.style.setProperty('--lift', cur.lift.toFixed(3));
         raf = moving ? requestAnimationFrame(tick) : 0;
+        if (!raf) paper.style.willChange = 'auto';
       };
+
       const kick = () => {
-        if (!raf) raf = requestAnimationFrame(tick);
+        if (!raf) {
+          paper.style.willChange = 'transform';
+          raf = requestAnimationFrame(tick);
+        }
       };
+
       link.addEventListener('pointerenter', () => {
+        cachedRect = paper.getBoundingClientRect();
+        rectGen = layoutGeneration;
         target.lift = 1;
         kick();
       });
       link.addEventListener('pointermove', (e) => {
-        const r = paper.getBoundingClientRect();
+        const r = getRect();
+        if (!r.width || !r.height) return;
         const nx = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
         const ny = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
         target.rx = -ny * TILT_X;
@@ -109,7 +146,6 @@ const Heading = `h${headingLevel}` as 'h2' | 'h3';
     position: relative;
     max-width: 22rem;
     transform-origin: 50% 50%;
-    will-change: transform;
   }
   /* 持ち上がったときに下へ落ちる影。影そのものは描き直さず、濃さだけを変える */
   .work-card__paper::before {
