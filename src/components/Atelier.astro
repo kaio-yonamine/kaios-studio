@@ -22,7 +22,8 @@ const pinnedWorksJson = JSON.stringify(
 );
 // 文字の枠に載せるのは新しい順に3件まで（すべての作品は壁に並び、一覧は Works ページで見られる）
 const recent = getRecentWorks(3);
-const anchors = ATELIER_STOPS.filter((s): s is typeof s & { anchorId: string } => Boolean(s.anchorId));
+// 看板の場所（index 0）は、筆で書く区間の終わりとして下の .atelier__snap-write が受け持つ
+const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
 ---
 
 <div class="atelier" data-atelier data-works={pinnedWorksJson}>
@@ -39,8 +40,15 @@ const anchors = ATELIER_STOPS.filter((s): s is typeof s & { anchorId: string } =
     data-atelier-track
     style={`--stops: ${ATELIER_STOP_COUNT}; --write: ${ATELIER_WRITE_SCREENS}`}
   >
-    <!-- ヘッダーの /#about などで、その場所までスクロールして移るための目印 -->
-    {anchors.map((a) => <span class="atelier__anchor" id={a.anchorId} style={`--i: ${a.index}`} />)}
+    <!-- 筆で書く区間（ここは止めずに自由にスクロールでき、終わりが看板の前で止まる場所になる） -->
+    <span class="atelier__snap-write" aria-hidden="true"></span>
+    <!-- カメラが止まる場所ごとの目印。スクロールがここでピタッと止まり、勢いよくスクロールしても通り過ぎない。
+         id のあるものは、ヘッダーの /#about などでその場所まで移るのにも使う -->
+    {
+      snapStops.map((s) => (
+        <span class="atelier__anchor" id={s.anchorId} style={`--i: ${s.index}`} aria-hidden="true" />
+      ))
+    }
   </div>
 
   <div class="atelier__panels">
@@ -372,6 +380,34 @@ const anchors = ATELIER_STOPS.filter((s): s is typeof s & { anchorId: string } =
     left: 0;
     top: calc(var(--write) * 100vh + var(--i) * 125vh);
     top: calc(var(--write) * 100svh + var(--i) * 125svh);
+  }
+
+  /* ---- 止まる場所でスクロールを止める（scroll snap） ----
+     カメラが止まる場所（部屋全体・Works・About・Contact など）でスクロールがピタッと止まる。
+     scroll-snap-stop: always で、勢いよくスクロールしても次の場所を飛ばさない（1回のスクロールで1場面ずつ進む）。
+     筆で書く区間は、画面より背の高い目印（.atelier__snap-write）で覆う。目印が画面を覆っている間は
+     どこでも止まってよい位置になるので、オープニングは今まで通り自由にスクロールでき、その終わり（看板の前）で止まる */
+  :global(html.is-atelier) {
+    scroll-snap-type: y mandatory;
+  }
+  :global(html.is-atelier) .atelier__anchor {
+    width: 1px;
+    height: 1px;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+  .atelier__snap-write {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: calc(var(--write) * 100vh + 100vh);
+    /* スマホでブラウザの下のバーが隠れて画面が大きく（100lvh）なっても、書き終えた位置で画面を覆いきるように */
+    height: calc(var(--write) * 100svh + 100lvh);
+    pointer-events: none;
+  }
+  :global(html.is-atelier) .atelier__snap-write {
+    scroll-snap-align: start;
   }
 
   /* オープニングの白い画面と筆の文字（キャンバスの上、文字の枠の下） */
