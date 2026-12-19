@@ -490,6 +490,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
 
   /* 最初の場所（白い紙）でのスクロール案内 */
   :global(html.is-atelier) .atelier__panel--hint {
+    display: block;
     left: 50%;
     right: auto;
     width: auto;
@@ -531,10 +532,6 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     letter-spacing: 0.04em;
     white-space: nowrap;
   }
-  .atelier__hint-label--touch,
-  .atelier__hint-chevrons--up {
-    display: none;
-  }
   .atelier__hint-chevrons {
     display: flex;
     flex-direction: column;
@@ -545,6 +542,10 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
   }
   .atelier__hint-chevrons--up {
     margin-bottom: -0.35rem;
+  }
+  .atelier__hint-label--touch,
+  .atelier__hint-chevrons--up {
+    display: none;
   }
   .atelier__hint-chevrons svg {
     display: block;
