@@ -1,8 +1,10 @@
 Kaio's studio — 3D credits
 
-"The David Statue" (3D model) by brianj.seely
-https://sketchfab.com/brianj.seely — via https://doi.org/10.5281/zenodo.10235180
-License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
-Changes: scaled to 2 m, surface replaced with a plaster material, lighting baked.
+"David (Michelangelo)" (3D scan) by Scan the World
+https://commons.wikimedia.org/wiki/File:David_(Michelangelo).stl
+License: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+Changes: scaled to 2 m, hidden base underside culled, decimated for WebGL (PC/mobile tiers),
+re-unwrapped, antique plaster material applied, and lighting baked (in public/atelier/interior*.glb).
+The adapted David statue mesh and its baked texture are shared under CC BY-SA 4.0.
 
 Textures, HDRI and furniture models: Poly Haven (https://polyhaven.com/), CC0.

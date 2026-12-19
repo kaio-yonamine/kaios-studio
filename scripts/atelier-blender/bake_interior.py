@@ -2,7 +2,7 @@
 # 画像は写真と同じ見え方（AgX・露出）で保存するので、サイト側は画像を貼るだけでよい。
 #   Blender -b --python bake_interior.py
 #   QUICK=1 で試し焼き（画像 1/4・少ないサンプル）
-import bpy, os, sys, time
+import bpy, math, os, sys, time
 
 QUICK = bool(os.environ.get('QUICK'))
 OUT = '/tmp/blend/out'
@@ -182,7 +182,10 @@ for g, objs in groups.items():
     select_only(objs, next((o for o in objs if not o.name.startswith(FLAT_UV)), objs[0]))
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
-    bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.002, scale_to_bounds=False)
+    if g == 'Statue':
+        bpy.ops.uv.smart_project(angle_limit=1.22, island_margin=0.0012, scale_to_bounds=False)
+    else:
+        bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.002, scale_to_bounds=False)
     # 薄い紙（封筒・はがき・名札の絵）は smart_project が真横から写して潰すことがあるので、紙の面に沿って自分で写す
     bpy.ops.object.mode_set(mode='OBJECT')
     for o in objs:
@@ -190,7 +193,24 @@ for g, objs in groups.items():
             flat_uv(o)
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
-    bpy.ops.uv.pack_islands(margin=0.006, rotate=True)
+    if g == 'Statue':
+        bpy.ops.uv.pack_islands(margin=0.0012, rotate=True, shape_method='CONCAVE')
+        # 耳の奥など急な窪みで自己交差した島だけを段階的に再展開し、重なりによるノイズを防ぐ
+        for step_angle in (30, 10, 1):
+            bpy.ops.mesh.select_all(action='DESELECT')
+            bpy.ops.uv.select_all(action='DESELECT')
+            bpy.ops.uv.select_overlap()
+            bpy.ops.object.mode_set(mode='OBJECT')
+            if not any(p.select for o in objs for p in o.data.polygons):
+                bpy.ops.object.mode_set(mode='EDIT')
+                break
+            bpy.ops.object.mode_set(mode='EDIT')
+            # 重なっている面だけを再展開し、大きな滑らか UV 島と高いテクスチャ占有率を維持する
+            bpy.ops.uv.smart_project(angle_limit=math.radians(step_angle), island_margin=0.0012, scale_to_bounds=False)
+            bpy.ops.mesh.select_all(action='SELECT')
+            bpy.ops.uv.pack_islands(margin=0.0012, rotate=True, shape_method='CONCAVE')
+    else:
+        bpy.ops.uv.pack_islands(margin=0.006, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
 
 for n, im in _held:
@@ -227,6 +247,8 @@ for g, objs in groups.items():
         nt.links.new(uvn.outputs['UV'], n.inputs['Vector'])
         nt.nodes.active = n
     scene.cycles.samples = SAMPLES[g]
+    # ダビデ像はつや消し石膏なので glossy パスを外し、どの角度からも不自然にテカらないように焼く
+    scene.render.bake.use_pass_glossy = g != 'Statue'
     select_only(objs)
     bpy.ops.object.bake(type="COMBINED", use_clear=True, margin=16)
     img.filepath_raw = f'{OUT}/in_{g}.exr'
