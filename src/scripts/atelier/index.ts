@@ -263,6 +263,7 @@ export function startAtelier(opts: AtelierOptions) {
   let nearBuf: number[] = [];
   let toKey: (s: number) => number = (s) => s;
   let doorKey = 1;
+  let roomStopIndex = 2;
   let worksStopIndex = 3;
   let posCurve: CatmullRomCurve3;
   let lookCurve: CatmullRomCurve3;
@@ -293,6 +294,7 @@ export function startAtelier(opts: AtelierOptions) {
     nearBuf = new Array(stops.length).fill(0);
     toKey = keyParamTable(keys);
     doorKey = keys.findIndex((k) => k.id === 'approach');
+    roomStopIndex = stops.findIndex((s) => s.id === 'room');
     worksStopIndex = stops.findIndex((s) => s.id === 'works');
     posCurve = new CatmullRomCurve3(keys.map((s) => new Vector3(...s.pos)), false, 'centripetal');
     lookCurve = new CatmullRomCurve3(keys.map((s) => new Vector3(...s.look)), false, 'centripetal');
@@ -318,12 +320,145 @@ export function startAtelier(opts: AtelierOptions) {
     return (o?.userData.href as string | undefined) ?? null;
   };
 
-  // 壁に貼った作品は、押すとその作品のページへ（作品の前に来ているときだけ）
+  // 壁に貼った作品は、押すとその作品のページへ（作品の前に来ているときだけ。見回しドラッグ直後の誤タップは弾く）
+  let suppressClickUntil = 0;
   const onCanvasClick = (e: MouseEvent) => {
+    if (performance.now() < suppressClickUntil) return;
     const href = hitWorkAt(e.clientX, e.clientY);
     if (href) location.href = href;
   };
   opts.canvas.addEventListener('click', onCanvasClick);
+
+  // ---- 室内の横スワイプ／ドラッグ見回し（左右 ±45° ＝ 正面 90°、離すとゆっくり正面へ戻る） ----
+  const MAX_PAN_YAW = Math.PI / 4;
+  const PAN_FOLLOW_DRAG = 14;
+  const PAN_FOLLOW_RETURN = 3.6;
+  const clampYaw = (v: number) => Math.max(-MAX_PAN_YAW, Math.min(MAX_PAN_YAW, v));
+  const canPanInRoom = () =>
+    !opts.reduceMotion &&
+    cur >= roomStopIndex - 0.35 &&
+    !isOverlayBlocking() &&
+    !rootEl.classList.contains('is-menu-open');
+
+  let panTargetYaw = 0;
+  let panYaw = 0;
+  let panDragging = false;
+
+  // タッチ操作: 最初の数 px で横移動が優勢なときだけ見回しに入り、縦スクロール（シーン移動）を邪魔しない
+  let touchMode: 'none' | 'undecided' | 'pan' | 'scroll' = 'none';
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchBaseYaw = 0;
+
+  const isInteractiveTarget = (el: EventTarget | null) =>
+    el instanceof Element && !!el.closest('a, button, input, textarea, .site-header, .contact');
+
+  const onTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1 || !canPanInRoom() || isInteractiveTarget(e.target)) {
+      touchMode = 'none';
+      return;
+    }
+    const t = e.touches[0];
+    // 画面の左右端 20px 以内はブラウザの「戻る／進む」スワイプに譲る
+    if (t.clientX < 20 || t.clientX > sizeW - 20) {
+      touchMode = 'none';
+      return;
+    }
+    touchMode = 'undecided';
+    touchStartX = t.clientX;
+    touchStartY = t.clientY;
+    touchBaseYaw = panYaw;
+  };
+
+  const onTouchMove = (e: TouchEvent) => {
+    if (touchMode === 'none' || touchMode === 'scroll' || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchStartX;
+    const dy = t.clientY - touchStartY;
+    if (touchMode === 'undecided') {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        touchMode = 'pan';
+        panDragging = true;
+        touchStartX = t.clientX;
+        touchBaseYaw = panYaw;
+      } else {
+        touchMode = 'scroll';
+        return;
+      }
+    }
+    if (touchMode === 'pan') {
+      e.preventDefault();
+      const panScale = Math.max(160, Math.min(sizeW, 560) * 0.45);
+      panTargetYaw = clampYaw(touchBaseYaw + ((t.clientX - touchStartX) / panScale) * MAX_PAN_YAW);
+      wake();
+    }
+  };
+
+  const onTouchEnd = () => {
+    if (touchMode === 'pan') {
+      panDragging = false;
+      panTargetYaw = 0;
+      suppressClickUntil = performance.now() + 250;
+      wake();
+    }
+    touchMode = 'none';
+  };
+
+  // PC マウスドラッグでも同様に室内を左右 ±45° 見回せるようにする
+  let mouseDown = false;
+  let mouseDragged = false;
+  let mouseStartX = 0;
+  let mouseBaseYaw = 0;
+
+  const onMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0 || !canPanInRoom()) return;
+    mouseDown = true;
+    mouseDragged = false;
+    mouseStartX = e.clientX;
+    mouseBaseYaw = panYaw;
+  };
+
+  const onMouseMove = (e: MouseEvent) => {
+    if (!mouseDown) return;
+    const dx = e.clientX - mouseStartX;
+    if (!mouseDragged && Math.abs(dx) >= 6) {
+      mouseDragged = true;
+      panDragging = true;
+      lastCursor = 'grabbing';
+      opts.canvas.style.cursor = 'grabbing';
+    }
+    if (mouseDragged) {
+      const panScale = Math.max(240, Math.min(sizeW, 720) * 0.45);
+      panTargetYaw = clampYaw(mouseBaseYaw + (dx / panScale) * MAX_PAN_YAW);
+      wake();
+    }
+  };
+
+  const onMouseUp = () => {
+    if (!mouseDown) return;
+    mouseDown = false;
+    if (mouseDragged) {
+      mouseDragged = false;
+      panDragging = false;
+      panTargetYaw = 0;
+      suppressClickUntil = performance.now() + 250;
+      lastCursor = '';
+      opts.canvas.style.cursor = '';
+      wake();
+    }
+  };
+
+  window.addEventListener('touchstart', onTouchStart, { passive: true });
+  window.addEventListener('touchmove', onTouchMove, { passive: false });
+  window.addEventListener('touchend', onTouchEnd, { passive: true });
+  window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+  if (!coarse) {
+    opts.canvas.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    window.addEventListener('mouseup', onMouseUp, { passive: true });
+    window.addEventListener('blur', onMouseUp);
+  }
 
   const onPointerMove = (e: PointerEvent) => {
     if (isOverlayBlocking() || rootEl.classList.contains('is-menu-open')) return;
@@ -367,6 +502,8 @@ export function startAtelier(opts: AtelierOptions) {
   const look = new Vector3();
   const right = new Vector3();
   const up = new Vector3();
+  const panTarget = new Vector3();
+  const WORLD_UP = new Vector3(0, 1, 0);
   const corner = new Vector3();
   const signRect: ScreenRect = { x: 0, y: 0, w: 0, h: 0 };
   let quiet = 0;
@@ -406,9 +543,17 @@ export function startAtelier(opts: AtelierOptions) {
       sway.y = pointer.y;
     }
 
+    const inRoomPan = !opts.reduceMotion && cur >= roomStopIndex - 0.35;
+    if (!inRoomPan) panTargetYaw = 0;
+    const prevPan = panYaw;
+    const panFollow = panDragging ? PAN_FOLLOW_DRAG : PAN_FOLLOW_RETURN;
+    panYaw += (panTargetYaw - panYaw) * (1 - Math.exp(-dt * panFollow));
+    if (Math.abs(panTargetYaw - panYaw) < 1e-4) panYaw = panTargetYaw;
+
     const readyNow = assetsReady && ready;
     const swayMoved = swayAmt > 0 && (Math.abs(sway.x - sx) > 1e-4 || Math.abs(sway.y - sy) > 1e-4);
-    const needRender = !ready || readyNow !== wasReady || cur !== prev || swayMoved || dirty;
+    const panMoved = Math.abs(panYaw - prevPan) > 1e-4;
+    const needRender = !ready || readyNow !== wasReady || cur !== prev || swayMoved || panMoved || dirty;
 
     if (needRender) {
       const kp = toKey(cur);
@@ -431,6 +576,11 @@ export function startAtelier(opts: AtelierOptions) {
         up.set(0, 1, 0).applyQuaternion(camera.quaternion);
         camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
         camera.lookAt(look);
+      }
+      // 室内の横スワイプ見回し: ワールド上方向（Y軸）まわりに視線方向を回転させ、壁の垂直を傾けずに見渡す
+      if (Math.abs(panYaw) > 1e-4) {
+        panTarget.copy(look).sub(camera.position).applyAxisAngle(WORLD_UP, panYaw).add(camera.position);
+        camera.lookAt(panTarget);
       }
 
       renderer.render(scene, camera);
@@ -462,7 +612,7 @@ export function startAtelier(opts: AtelierOptions) {
     }
 
     // ホバー時のカーソル更新（PC のみ、フレームあたり最大1回）
-    if (!coarse && (pointerDirty || cur !== prev)) {
+    if (!coarse && !panDragging && (pointerDirty || cur !== prev)) {
       pointerDirty = false;
       const nextCursor = pointer.overCanvas && hitWorkAt(pointer.clientX, pointer.clientY) ? 'pointer' : '';
       if (nextCursor !== lastCursor) {
@@ -482,6 +632,7 @@ export function startAtelier(opts: AtelierOptions) {
     const stillMoving =
       dirty ||
       Math.abs(target - cur) > 1e-4 ||
+      Math.abs(panTargetYaw - panYaw) > 1e-4 ||
       (swayAmt > 0 && (Math.abs(pointer.x - sway.x) > 1e-3 || Math.abs(pointer.y - sway.y) > 1e-3));
 
     // 止まったら少し（0.12 秒）だけ回して止める。次はスクロール・マウス・リサイズ・画像の読み込み完了で wake() が起こす
@@ -508,7 +659,17 @@ export function startAtelier(opts: AtelierOptions) {
       window.removeEventListener('resize', resize);
       window.removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      if (!coarse) window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+      if (!coarse) {
+        window.removeEventListener('pointermove', onPointerMove);
+        opts.canvas.removeEventListener('mousedown', onMouseDown);
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        window.removeEventListener('blur', onMouseUp);
+      }
       opts.canvas.removeEventListener('click', onCanvasClick);
       atelier.dispose();
       renderer.dispose();
