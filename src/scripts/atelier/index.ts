@@ -329,16 +329,14 @@ export function startAtelier(opts: AtelierOptions) {
   };
   opts.canvas.addEventListener('click', onCanvasClick);
 
-  // ---- 室内の横スワイプ／ドラッグ見回し（左右 ±45° ＝ 正面 90°、離すとゆっくり正面へ戻る） ----
+  // ---- Atelier（部屋全体）での横スワイプ／ドラッグ見回し（左右 ±45° ＝ 正面 90°、離すとゆっくり正面へ戻る） ----
   const MAX_PAN_YAW = Math.PI / 4;
   const PAN_FOLLOW_DRAG = 14;
   const PAN_FOLLOW_RETURN = 3.6;
   const clampYaw = (v: number) => Math.max(-MAX_PAN_YAW, Math.min(MAX_PAN_YAW, v));
-  const canPanInRoom = () =>
-    !opts.reduceMotion &&
-    cur >= roomStopIndex - 0.35 &&
-    !isOverlayBlocking() &&
-    !rootEl.classList.contains('is-menu-open');
+  const isAtAtelier = () => !opts.reduceMotion && Math.abs(cur - roomStopIndex) <= 0.35;
+  const canPanAtAtelier = () =>
+    isAtAtelier() && !isOverlayBlocking() && !rootEl.classList.contains('is-menu-open');
 
   let panTargetYaw = 0;
   let panYaw = 0;
@@ -354,7 +352,7 @@ export function startAtelier(opts: AtelierOptions) {
     el instanceof Element && !!el.closest('a, button, input, textarea, .site-header, .contact');
 
   const onTouchStart = (e: TouchEvent) => {
-    if (e.touches.length !== 1 || !canPanInRoom() || isInteractiveTarget(e.target)) {
+    if (e.touches.length !== 1 || !canPanAtAtelier() || isInteractiveTarget(e.target)) {
       touchMode = 'none';
       return;
     }
@@ -412,7 +410,7 @@ export function startAtelier(opts: AtelierOptions) {
   let mouseBaseYaw = 0;
 
   const onMouseDown = (e: MouseEvent) => {
-    if (e.button !== 0 || !canPanInRoom()) return;
+    if (e.button !== 0 || !canPanAtAtelier()) return;
     mouseDown = true;
     mouseDragged = false;
     mouseStartX = e.clientX;
@@ -543,8 +541,7 @@ export function startAtelier(opts: AtelierOptions) {
       sway.y = pointer.y;
     }
 
-    const inRoomPan = !opts.reduceMotion && cur >= roomStopIndex - 0.35;
-    if (!inRoomPan) panTargetYaw = 0;
+    if (!isAtAtelier()) panTargetYaw = 0;
     const prevPan = panYaw;
     const panFollow = panDragging ? PAN_FOLLOW_DRAG : PAN_FOLLOW_RETURN;
     panYaw += (panTargetYaw - panYaw) * (1 - Math.exp(-dt * panFollow));
