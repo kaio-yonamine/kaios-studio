@@ -3,7 +3,7 @@
 // 白い面が上から下へ引かれて現れる。ヘッダー（ロゴ・ナビ）は表示したまま動かさない。中の文字はヘッダーと同じく下からせり上がり、入力欄の線は左から引かれる。
 // 送信先は Worker の /api/contact（worker/index.ts）。入力検証ルールは src/shared/contact.ts でサーバーと一元共有する。
 import { TURNSTILE_SITE_KEY } from '../config/contact';
-import { CONTACT_LIMITS } from '../shared/contact';
+import { CONTACT_LIMITS, CONTACT_PHOTO_LIMITS } from '../shared/contact';
 ---
 
 <div
@@ -45,7 +45,7 @@ import { CONTACT_LIMITS } from '../shared/contact';
       </p>
     </div>
 
-    <form class="contact__form" action="/api/contact" method="post" novalidate>
+    <form class="contact__form" action="/api/contact" method="post" enctype="multipart/form-data" novalidate>
       <div class="field" style="--i: 3">
         <label for="contact-name">Name<span class="field__ja">お名前</span><em>必須</em></label>
         <input
@@ -96,6 +96,31 @@ import { CONTACT_LIMITS } from '../shared/contact';
         <p class="field__error" id="contact-message-error" aria-live="polite"></p>
       </div>
 
+      <div class="field field--photos" style="--i: 7">
+        <label for="contact-photos">Photos<span class="field__ja">写真添付</span><em>任意</em></label>
+        <div class="photos__drop" data-photo-drop>
+          <input
+            id="contact-photos"
+            class="photos__input"
+            name="photos"
+            type="file"
+            accept={CONTACT_PHOTO_LIMITS.accept}
+            multiple
+            data-photo-input
+          />
+          <button class="photos__pick" type="button" data-photo-pick>
+            <span class="photos__pick-label">写真を選ぶ</span>
+            <span class="photos__hint">
+              またはここにドロップ（JPEG・PNG・WebP・GIF / 最大{CONTACT_PHOTO_LIMITS.maxCount}枚・1枚5MB・合計10MB）
+            </span>
+          </button>
+        </div>
+        <ul class="photos__list" data-photo-list hidden></ul>
+        <p class="photos__meta" data-photo-meta hidden></p>
+        <span class="field__line" aria-hidden="true"></span>
+        <p class="field__error" id="contact-photos-error" aria-live="polite"></p>
+      </div>
+
       <!-- ボット対策の見えない入力欄 -->
       <div class="contact__trap" aria-hidden="true">
         <label>Website<input name="website" type="text" tabindex="-1" autocomplete="off" /></label>
@@ -103,7 +128,7 @@ import { CONTACT_LIMITS } from '../shared/contact';
 
       <div class="contact__turnstile" data-turnstile></div>
 
-      <div class="contact__actions" style="--i: 7">
+      <div class="contact__actions" style="--i: 8">
         <button class="contact__submit" type="submit">
           <span class="contact__submit-label">Send</span>
           <span class="contact__arrow" aria-hidden="true"></span>
@@ -122,7 +147,10 @@ import { CONTACT_LIMITS } from '../shared/contact';
 <script>
   import {
     CONTACT_FIELD_NAMES,
+    CONTACT_PHOTO_LIMITS,
+    formatBytes,
     validateContactField,
+    validateContactPhotos,
     type ContactApiResponse,
     type ContactFieldName,
   } from '../shared/contact';
@@ -277,6 +305,7 @@ import { CONTACT_LIMITS } from '../shared/contact';
         // 送信後に閉じたら、次に開いたときは空のフォームから始める
         if (!done.hidden) {
           form.reset();
+          clearPhotos();
           form.hidden = false;
           done.hidden = true;
           if (widgetId !== undefined) window.turnstile?.reset(widgetId);
@@ -307,20 +336,129 @@ import { CONTACT_LIMITS } from '../shared/contact';
       window.setTimeout(open, 400);
     }
 
+    // --- 写真添付（元画像のまま送信。複数回に分けた選択や個別削除・ドラッグ＆ドロップに対応） ---
+    const photoDrop = form.querySelector<HTMLElement>('[data-photo-drop]');
+    const photoInput = form.querySelector<HTMLInputElement>('[data-photo-input]');
+    const photoPick = form.querySelector<HTMLButtonElement>('[data-photo-pick]');
+    const photoList = form.querySelector<HTMLUListElement>('[data-photo-list]');
+    const photoMeta = form.querySelector<HTMLElement>('[data-photo-meta]');
+    const selectedPhotos: Array<{ file: File; url: string }> = [];
+
+    const setError = (name: string, text: string) => {
+      const target =
+        name === 'photos'
+          ? (photoPick ?? photoInput)
+          : (form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | null);
+      const out = panel.querySelector<HTMLElement>(`#contact-${name}-error`);
+      if (!target || !out) return;
+      out.textContent = text;
+      target.closest('.field')?.classList.toggle('is-invalid', !!text);
+      target.setAttribute('aria-invalid', String(!!text));
+      if (text) target.setAttribute('aria-describedby', out.id);
+      else target.removeAttribute('aria-describedby');
+    };
+
+    const renderPhotos = () => {
+      if (!photoList || !photoMeta) return;
+      photoList.textContent = '';
+      if (!selectedPhotos.length) {
+        photoList.hidden = true;
+        photoMeta.hidden = true;
+        photoMeta.textContent = '';
+        return;
+      }
+      let totalBytes = 0;
+      selectedPhotos.forEach((item, idx) => {
+        totalBytes += item.file.size;
+        const li = document.createElement('li');
+        li.className = 'photos__item';
+
+        const img = document.createElement('img');
+        img.src = item.url;
+        img.alt = item.file.name;
+        img.decoding = 'async';
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'photos__remove';
+        removeBtn.setAttribute('aria-label', `${item.file.name} を削除`);
+        removeBtn.textContent = '×';
+        removeBtn.addEventListener('click', () => {
+          const [removed] = selectedPhotos.splice(idx, 1);
+          if (removed) URL.revokeObjectURL(removed.url);
+          setError('photos', validateContactPhotos(selectedPhotos.map((p) => p.file)));
+          renderPhotos();
+        });
+
+        const caption = document.createElement('span');
+        caption.className = 'photos__size';
+        caption.textContent = formatBytes(item.file.size);
+
+        li.append(img, removeBtn, caption);
+        photoList.append(li);
+      });
+      photoList.hidden = false;
+      photoMeta.hidden = false;
+      photoMeta.textContent = `${selectedPhotos.length} / ${CONTACT_PHOTO_LIMITS.maxCount} 枚（合計 ${formatBytes(totalBytes)}）`;
+    };
+
+    const clearPhotos = () => {
+      while (selectedPhotos.length) {
+        const item = selectedPhotos.pop();
+        if (item) URL.revokeObjectURL(item.url);
+      }
+      if (photoInput) photoInput.value = '';
+      setError('photos', '');
+      renderPhotos();
+    };
+
+    const addPhotoFiles = (incoming: FileList | File[]) => {
+      const added = Array.from(incoming).filter((f) => f.size > 0 || f.name !== '');
+      if (!added.length) return;
+      const nextFiles = [...selectedPhotos.map((p) => p.file), ...added];
+      const err = validateContactPhotos(nextFiles);
+      if (err) {
+        setError('photos', err);
+        return;
+      }
+      for (const file of added) {
+        selectedPhotos.push({ file, url: URL.createObjectURL(file) });
+      }
+      setError('photos', '');
+      renderPhotos();
+    };
+
+    photoPick?.addEventListener('click', () => photoInput?.click());
+    photoInput?.addEventListener('change', () => {
+      if (photoInput.files?.length) addPhotoFiles(photoInput.files);
+      // 同じファイルを選び直したときも change が発火するよう毎回空に戻す
+      photoInput.value = '';
+    });
+    if (photoDrop) {
+      let dragDepth = 0;
+      photoDrop.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragDepth += 1;
+        photoDrop.classList.add('is-dragover');
+      });
+      photoDrop.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      photoDrop.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) photoDrop.classList.remove('is-dragover');
+      });
+      photoDrop.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        photoDrop.classList.remove('is-dragover');
+        if (e.dataTransfer?.files?.length) addPhotoFiles(e.dataTransfer.files);
+      });
+    }
+
     // --- 入力チェック（src/shared/contact.ts でサーバーと同一基準） ---
     const isFieldName = (v: string): v is ContactFieldName =>
       (CONTACT_FIELD_NAMES as readonly string[]).includes(v);
-
-    const setError = (name: string, text: string) => {
-      const input = form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | null;
-      const out = panel.querySelector<HTMLElement>(`#contact-${name}-error`);
-      if (!input || !out) return;
-      out.textContent = text;
-      input.closest('.field')?.classList.toggle('is-invalid', !!text);
-      input.setAttribute('aria-invalid', String(!!text));
-      if (text) input.setAttribute('aria-describedby', out.id);
-      else input.removeAttribute('aria-describedby');
-    };
 
     const validate = () => {
       let firstInvalid: HTMLElement | null = null;
@@ -330,6 +468,9 @@ import { CONTACT_LIMITS } from '../shared/contact';
         setError(name, text);
         if (text && !firstInvalid) firstInvalid = input;
       }
+      const photoErr = validateContactPhotos(selectedPhotos.map((p) => p.file));
+      setError('photos', photoErr);
+      if (photoErr && !firstInvalid) firstInvalid = photoPick ?? photoInput;
       return firstInvalid;
     };
 
@@ -357,6 +498,10 @@ import { CONTACT_LIMITS } from '../shared/contact';
       try {
         const token = await getToken();
         const data = new FormData(form);
+        data.delete('photos');
+        for (const item of selectedPhotos) {
+          data.append('photos', item.file, item.file.name);
+        }
         data.set('cf-turnstile-response', token);
         const res = await fetch(form.action, { method: 'POST', body: data });
         const body = (await res.json().catch(() => ({ ok: false }))) as Partial<ContactApiResponse> & {
@@ -760,6 +905,105 @@ import { CONTACT_LIMITS } from '../shared/contact';
   .contact button:focus-visible {
     outline: 1px solid currentColor;
     outline-offset: 6px;
+  }
+
+  /* 写真添付欄（他の入力欄と同じ細い下線ベースに馴染ませる） */
+  .photos__input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .photos__drop {
+    padding: 0.75rem 0 0.85rem;
+    border-bottom: 1px solid rgb(17 17 17 / 0.16);
+    transition: background-color 0.3s var(--ease);
+  }
+  .photos__drop.is-dragover {
+    background: rgb(17 17 17 / 0.04);
+  }
+  .photos__pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem 1rem;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .photos__pick-label {
+    font-size: 0.9375rem;
+    border-bottom: 1px solid currentColor;
+    padding-bottom: 1px;
+  }
+  .photos__hint {
+    font-size: 0.75rem;
+    line-height: 1.6;
+    opacity: 0.52;
+  }
+  .photos__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr));
+    gap: 0.75rem;
+    margin: 0.9rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .photos__list :global(.photos__item) {
+    position: relative;
+    aspect-ratio: 1;
+    overflow: hidden;
+    background: rgb(17 17 17 / 0.04);
+    box-shadow: 0 0 0 1px rgb(17 17 17 / 0.1);
+  }
+  .photos__list :global(.photos__item img) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .photos__list :global(.photos__remove) {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: rgb(17 17 17 / 0.72);
+    color: #fff;
+    font-size: 0.875rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .photos__list :global(.photos__remove:hover) {
+    background: #111;
+  }
+  .photos__list :global(.photos__size) {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0.15rem 0.35rem;
+    background: rgb(17 17 17 / 0.62);
+    color: #fff;
+    font-size: 0.6875rem;
+    text-align: right;
+  }
+  .photos__meta {
+    margin: 0.6rem 0 0;
+    font-size: 0.75rem;
+    opacity: 0.6;
   }
 
   @media (max-width: 767px) {
