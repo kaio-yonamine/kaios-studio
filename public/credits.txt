@@ -7,4 +7,4 @@ Changes: scaled to 2 m, hidden base underside culled, decimated for WebGL (PC/mo
 re-unwrapped, antique plaster material applied, and lighting baked (in public/atelier/interior*.glb).
 The adapted David statue mesh and its baked texture are shared under CC BY-SA 4.0.
 
-Textures, HDRI and furniture models: Poly Haven (https://polyhaven.com/), CC0.
+Textures, HDRI, foliage, rocks and furniture models: Poly Haven (https://polyhaven.com/), CC0.

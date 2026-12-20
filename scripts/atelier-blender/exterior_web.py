@@ -1,11 +1,12 @@
-# 写真風の外観を、サイトでその場で描ける形にする（atelier.blend → out/exterior.glb）
-# 建物は光と質感を画像に焼き込み、地面は真上から撮った写真を貼り、遠くの空と森はぐるりと撮った 1 枚の背景、
-# 近くの木は立てた板（ビルボード）、植え込み・花・柵・看板は形のまま焼き込む。
+# 写真風の外観を、サイトでその場で描ける形にする（atelier.blend → out/exterior-web.glb）
+# 建物（Front / Roof / Rest / Door / Sign）・柵と石畳（Yard）・イングリッシュガーデン植栽
+# （Plants_Hero / Plants_Border / Plants_Shrubs）はそれぞれ高解像度で光と影を焼き込み、
+# 地面は真上から撮った写真、遠くの空と森はぐるりと撮ったパノラマ背景、近くの木は立て板にする。
 #   STEP=renders  地面・背景・木の板の画像を描く
-#   STEP=bake     建物と鉢植え・花を焼き込む（→ web/ext_baked.blend）
+#   STEP=bake     建物・屋根・柵・石畳・植栽を焼き込む（→ web/ext_baked.blend）
 #   STEP=export   glTF に書き出す（OUT・TEXSCALE）
 #   QUICK=1 で試し（画像 1/4・少ないサンプル）
-import bpy, bmesh, math, os, sys, time
+import bpy, bmesh, json, math, os, sys, time
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -18,12 +19,12 @@ Q = 4 if QUICK else 1
 # サイトの道順の、外から家を眺める場所（左手前）。近くの木の板はここへ向ける
 P = Vector((-6.4, -9.6, 1.3))  # three の (-6.4, 1.3, 9.6)
 HOUSE = Vector((0.05, -0.3))
-NEAR = 14.0  # 建物からこの距離より近い木は板にし、遠い木は背景に入れる
-GROUND = (-12.0, 12.0, -12.0, 10.0)  # 地面（草）の範囲 x0, x1, y0, y1（Blender）
-# 背景: C からぐるりと撮った景色（正距円筒）。サイトでは、空と森は半径 BACK_R の円筒、地面は地面の高さの面に貼る
+NEAR = 14.0  # 建物からこの距離より近い木は板にし、遠い木・林縁低木は背景に入れる
+GROUND = (-13.0, 13.0, -13.0, 11.0)  # 地面（草・花壇・影）の範囲 x0, x1, y0, y1（Blender）
+# 背景: C からぐるりと撮った景色（正距円筒）
 C = Vector((-2.5, -8.0, 1.6))
-BACK_R = 40.0
-LAT = (-24.0, 66.0)  # 撮る上下の範囲（度）
+BACK_R = 44.0
+LAT = (-24.0, 66.0)
 BACK_RES = (8192 // Q, int(8192 * (LAT[1] - LAT[0]) / 360) // Q)
 GLEVEL = -0.42  # 地面の高さ（cottage.py の G）
 
@@ -42,6 +43,7 @@ def open_scene(path):
         s.cycles.device = 'CPU'
     s.view_settings.exposure = 0.0
     s.cycles.use_denoising = True
+    s.cycles.transparent_max_bounces = 24
     s.render.resolution_percentage = 100
     s.render.image_settings.file_format = 'PNG'
     return s
@@ -49,12 +51,15 @@ def open_scene(path):
 
 def classify(scene):
     insts = [o for o in scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection]
-    trees = [o for o in insts if 'tree' in o.instance_collection.name]
-    near = [o for o in trees if (Vector((o.location.x, o.location.y)) - HOUSE).length < NEAR]
-    plants = [o for o in insts if o.users_collection[0].name == 'Front']
-    building = [o for c in ('Front', 'Rest', 'Door', 'Sign', 'Yard', 'Plants') for o in bpy.data.collections[c].objects if o.type == 'MESH']
+    rest_insts = [o for o in insts if o.users_collection and o.users_collection[0].name == 'Rest']
+    near = [o for o in rest_insts if 'tree' in o.instance_collection.name and (Vector((o.location.x, o.location.y)) - HOUSE).length < NEAR]
+    far = [o for o in rest_insts if o not in near]
+    plant_insts = [o for o in insts if o.users_collection and o.users_collection[0].name == 'Plants']
+    yard_insts = [o for o in insts if o.users_collection and o.users_collection[0].name == 'Yard']
+    cols = [c for c in ('Front', 'Roof', 'Rest', 'Door', 'Sign', 'Yard', 'Plants') if c in bpy.data.collections]
+    building = [o for c in cols for o in bpy.data.collections[c].objects if o.type == 'MESH']
     ground = [o for o in bpy.data.collections['Ground'].objects]
-    return insts, trees, near, plants, building, ground
+    return insts, near, far, plant_insts, yard_insts, building, ground
 
 
 def camera(scene, name, loc, look=None, rot=None, ortho=None, hfov=None):
@@ -89,23 +94,136 @@ def render(scene, path, w, h, samples, transparent=False):
     print('RENDERED', path, round(time.time() - t, 1), 's', flush=True)
 
 
+def select_only(objs, active=None):
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+    if objs or active:
+        bpy.context.view_layer.objects.active = active or objs[0]
+
+
+def pin_source_uvs(o):
+    """元の UVMap を参照している glTF マテリアル（Vector 未接続の Image Texture 等）が、
+    ベイク用 UV 'bake' をアクティブにしても元の UV を読み続けるよう明示接続する。
+    """
+    orig_uv = next((u.name for u in o.data.uv_layers if u.name != 'bake'), None)
+    if not orig_uv:
+        return
+    o.data.uv_layers[orig_uv].active_render = True
+    for s in o.material_slots:
+        m = s.material
+        if not m or not m.use_nodes:
+            continue
+        nt = m.node_tree
+        src_uv = None
+        for nd in list(nt.nodes):
+            if nd.type == 'TEX_IMAGE' and nd.name != 'bake_target' and not nd.inputs['Vector'].is_linked:
+                if src_uv is None:
+                    src_uv = nt.nodes.new('ShaderNodeUVMap')
+                    src_uv.uv_map = orig_uv
+                nt.links.new(src_uv.outputs['UV'], nd.inputs['Vector'])
+            elif nd.type == 'NORMAL_MAP' and not nd.uv_map:
+                nd.uv_map = orig_uv
+
+
+def realize_instances(inst_list, decimate_map=None):
+    """コレクションインスタンスを実メッシュ化し、種類に応じたデシメートと法線整理を行う"""
+    if not inst_list:
+        return []
+    out_names = []
+    for inst in inst_list:
+        cname = inst.instance_collection.name
+        select_only([inst])
+        before = set(bpy.data.objects)
+        bpy.ops.object.duplicates_make_real()
+        created = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
+        inst.hide_render = True
+        if not created:
+            continue
+        select_only(created)
+        bpy.ops.object.make_single_user(object=True, obdata=True, material=False)
+        bpy.ops.object.convert(target='MESH')
+        created = [o for o in bpy.context.selected_objects if o.type == 'MESH']
+        ratio = 1.0
+        if decimate_map:
+            for key, r in decimate_map.items():
+                if key in cname:
+                    ratio = r
+                    break
+        for o in created:
+            o['src_col'] = cname
+            if ratio < 0.99 and len(o.data.polygons) > 300:
+                select_only([o])
+                dec = o.modifiers.new('dec', 'DECIMATE')
+                dec.ratio = ratio
+                bpy.ops.object.modifier_apply(modifier='dec')
+            # デシメート後の破損したカスタム分割法線をクリアして滑らかに整える（苔石の黒三角を防止）
+            if 'rock_moss' in cname or 'planter_pot' in cname:
+                select_only([o])
+                try:
+                    bpy.ops.mesh.customdata_custom_splitnormals_clear()
+                except Exception:
+                    pass
+                for poly in o.data.polygons:
+                    poly.use_smooth = True
+            out_names.append(o.name)
+    return out_names
+
+
+def unwrap_zero_overlap(o, angle_deg=66, margin=0.0016, repair=True, shape='CONCAVE'):
+    """滑らかな UV 展開＋重なった面だけを再展開してオーバーラップをゼロにする"""
+    select_only([o])
+    me = o.data
+    uv = me.uv_layers.get('bake') or me.uv_layers.new(name='bake')
+    me.uv_layers.active = uv
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.smart_project(angle_limit=math.radians(angle_deg), island_margin=margin, scale_to_bounds=False)
+    bpy.ops.uv.pack_islands(margin=margin, rotate=True, shape_method=shape)
+    if repair:
+        for step_a in (30, 10, 1):
+            bpy.ops.mesh.select_all(action='DESELECT')
+            bpy.ops.uv.select_all(action='DESELECT')
+            bpy.ops.uv.select_overlap()
+            bpy.ops.object.mode_set(mode='OBJECT')
+            ov = sum(1 for p in me.polygons if p.select)
+            if ov == 0:
+                break
+            bpy.ops.object.mode_set(mode='EDIT')
+            bpy.ops.uv.smart_project(angle_limit=math.radians(step_a), island_margin=margin, scale_to_bounds=False)
+            bpy.ops.mesh.select_all(action='SELECT')
+            bpy.ops.uv.pack_islands(margin=margin, rotate=True, shape_method=shape)
+        else:
+            bpy.ops.object.mode_set(mode='OBJECT')
+    else:
+        bpy.ops.object.mode_set(mode='OBJECT')
+
+
 # =====================================================================
 if STEP == 'renders':
     scene = open_scene('/tmp/blend/atelier.blend')
-    insts, trees, near, plants, building, ground = classify(scene)
+    insts, near, far, plant_insts, yard_insts, building, ground = classify(scene)
     bpy.data.collections['Interior'].hide_render = True
-    print('trees', len(trees), 'near', len(near), 'plants', len(plants))
+    print('near_trees', len(near), 'far_trees', len(far), 'plant_insts', len(plant_insts), 'yard_insts', len(yard_insts))
 
     def cam_vis(objs, v):
         for o in objs:
             o.visible_camera = v
 
-    # ---- 地面: 真上から（建物・木・鉢は写さず、影だけ落とす） ----
+    # ---- 地面: 真上から（建物・木・花・柵・石畳は写さず、影だけ落とす） ----
     cam_vis(building + insts, False)
+    # 遠景丘陵は真上カメラには写さない
+    hills = bpy.data.objects.get('distant_hills')
+    if hills:
+        hills.visible_camera = False
     x0, x1, y0, y1 = GROUND
     camera(scene, 'cam_ground', ((x0 + x1) / 2, (y0 + y1) / 2, 40), rot=(0, 0, 0), ortho=x1 - x0)
-    render(scene, f'{W}/ground.png', 4096 // Q, 4096 // Q, 16 if QUICK else 64)
-    # 縁を透かして、背景の地面へなじませる
+    render(scene, f'{W}/ground.png', 4096 // Q, 4096 // Q, 16 if QUICK else 96)
+    if hills:
+        hills.visible_camera = True
+
+    # 縁を滑らかに透かして、背景の地面へなじませる
     img = bpy.data.images.load(f'{W}/ground.png')
     n = img.size[0]
     a = np.empty(n * n * 4, np.float32)
@@ -113,7 +231,7 @@ if STEP == 'renders':
     a = a.reshape(n, n, 4)
     u = (np.arange(n) + 0.5) / n
     edge = np.minimum(np.minimum(u, 1 - u)[None, :], np.minimum(u, 1 - u)[:, None]) * (x1 - x0)
-    fade = np.clip(edge / 2.0, 0, 1)
+    fade = np.clip(edge / 2.4, 0, 1)
     a[..., 3] = fade * fade * (3 - 2 * fade)
     ga = bpy.data.images.new('ground_a', n, n, alpha=True)
     ga.pixels.foreach_set(a.ravel())
@@ -121,9 +239,9 @@ if STEP == 'renders':
     ga.file_format = 'PNG'
     ga.save()
 
-    # ---- 背景: 最初の場所から奥を見た景色（近くの物は写さない） ----
+    # ---- 背景: 最初の場所から 360 度ぐるりと撮った空・遠景丘陵・遠くの森 ----
     cam_vis(insts, True)
-    cam_vis(building + near + plants, False)
+    cam_vis(building + near + plant_insts + yard_insts, False)
     cam_vis(ground, True)
     cb = camera(scene, 'cam_back', C, rot=(math.pi / 2, 0, 0))
     cb.data.type = 'PANO'
@@ -132,9 +250,9 @@ if STEP == 'renders':
     cb.data.latitude_max = math.radians(LAT[1])
     cb.data.longitude_min = -math.pi
     cb.data.longitude_max = math.pi
-    render(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 64)
+    render(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 80)
 
-    # ---- 近くの木: 形違いごとに、正面から撮った板の画像 ----
+    # ---- 近くの木: 形違いごとに正面から撮った高精細アルファ板（根元スカートをカットして接地を綺麗に） ----
     keep = {o.name: o.hide_render for o in scene.objects}
     srcs = {o.name for c in bpy.data.collections if c.name.startswith('src') for o in c.all_objects}
     for o in scene.objects:
@@ -151,67 +269,55 @@ if STEP == 'renders':
         pts = [o.matrix_world @ Vector(b) - c.instance_offset for o in c.all_objects if o.type == 'MESH' for b in o.bound_box]
         lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
         hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+        # 松・モミの根元の広がる土スカート部分を下端 2.4% 切り落として、芝生に幹だけが自然に生えるようにする
+        if 'pine_tree' in v or 'fir_tree' in v:
+            lo.z += (hi.z - lo.z) * 0.024
         bw, bh = hi.x - lo.x, hi.z - lo.z
         c['bb'] = (lo.x, lo.z, bw, bh)
-        res_h = 1024 // Q
+        res_h = 1280 // Q
         res_w = max(64, int(res_h * bw / bh))
         camera(scene, 'cam_bb', ((lo.x + hi.x) / 2, lo.y - 50, (lo.z + hi.z) / 2), rot=(math.pi / 2, 0, 0), ortho=max(bw, bh))
-        render(scene, f'{W}/bb_{v}.png', res_w, res_h, 16 if QUICK else 48, transparent=True)
+        render(scene, f'{W}/bb_{v}.png', res_w, res_h, 16 if QUICK else 64, transparent=True)
         bpy.data.objects.remove(e, do_unlink=True)
         print('BB', v, [round(x, 2) for x in c['bb']], flush=True)
     for o in scene.objects:
         if o.name in keep:
             o.hide_render = keep[o.name]
-    # 板の大きさの記録を残す
-    import json
     json.dump({v: list(bpy.data.collections[v]['bb']) for v in variants}, open(f'{W}/bb.json', 'w'))
     print('RENDERS OK')
 
 # =====================================================================
 elif STEP == 'bake':
     scene = open_scene('/tmp/blend/atelier.blend')
-    insts, trees, near, plants, building, ground = classify(scene)
+    insts, near, far, plant_insts, yard_insts, building, ground = classify(scene)
     bpy.data.collections['Interior'].hide_render = True
-    # 遠くの木と草は、焼き込みを遅くするだけなので外す（近くの木の影は残す）
-    for o in trees:
-        if o not in near:
-            o.hide_render = True
-    if 'grass_scatter' in bpy.data.objects:
-        bpy.data.objects['grass_scatter'].hide_render = True
-
-    def select_only(objs, active=None):
-        for o in bpy.context.view_layer.objects:
-            o.select_set(False)
-        for o in objs:
-            o.select_set(True)
-        bpy.context.view_layer.objects.active = active or objs[0]
-
-    # 鉢植え・花・草を形にする
-    select_only(plants)
-    before = set(bpy.data.objects)
-    bpy.ops.object.duplicates_make_real()
-    real = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
-    for o in plants:
+    # 遠くの木と林縁低木は焼き込みを遅くするだけなので外す（近くの木の影は残す）
+    for o in far:
         o.hide_render = True
-    select_only(real)
-    bpy.ops.object.make_single_user(object=True, obdata=True, material=False)
-    bpy.ops.object.convert(target='MESH')
-    real_names = {o.name for o in bpy.context.selected_objects if o.type == 'MESH'}
-    # Poly Haven の植え込みは細かすぎるので、面の数を減らす（焼き込むので見た目はほぼ変わらない）
-    for n in real_names:
-        o = bpy.data.objects[n]
-        select_only([o])
-        dec = o.modifiers.new('dec', 'DECIMATE')
-        dec.ratio = 0.25
-        bpy.ops.object.modifier_apply(modifier='dec')
-    real_names |= {o.name for o in bpy.data.collections['Plants'].objects if o.type == 'MESH'}
+
+    # 1) Yard のインスタンス（苔石・素焼き鉢）を実メッシュ化
+    yard_real = realize_instances(yard_insts, decimate_map={'rock_moss': 0.35, 'planter_pot': 0.85})
+    # 2) カスタム植栽（紫陽花・ラベンダー・デルフィニウム・ギボウシ・アイビー＆バラ）を先に記録してからインスタンス展開
+    hero_plant_names = [o.name for o in bpy.data.collections['Plants'].objects if o.type == 'MESH' and not o.hide_render]
+    plant_real = realize_instances(plant_insts, decimate_map={
+        'shrub_02': 0.34, 'shrub_03': 0.65, 'shrub_04': 0.38,
+        'fern_02': 0.55, 'periwinkle': 0.55, 'flower_': 0.55,
+        'weed_plant': 0.55, 'grass_medium': 0.75,
+    })
+    hero_set = set(hero_plant_names)
+    plant_real = [n for n in plant_real if n not in hero_set]
+    border_plant_names = [n for n in plant_real if not any(k in bpy.data.objects[n].get('src_col', '') for k in ('shrub_02', 'shrub_03', 'shrub_04'))]
+    shrub_plant_names = [n for n in plant_real if n not in border_plant_names]
     bpy.context.view_layer.update()
 
-    def members(col):
-        return [o for o in bpy.data.collections[col].objects if o.type == 'MESH' and not o.hide_render and o.name not in real_names and o.name != 'Plants']
+    all_real_set = set(yard_real) | set(plant_real)
 
-    def join(objs, name):
-        objs = [o for o in objs if o.type == 'MESH']
+    def members(cname):
+        return [o for o in bpy.data.collections[cname].objects
+                if o.type == 'MESH' and not o.hide_render and o.name not in all_real_set]
+
+    def join_objs(objs, name):
+        objs = [o for o in objs if o and o.type == 'MESH']
         select_only(objs)
         bpy.ops.object.convert(target='MESH')
         if len(objs) > 1:
@@ -221,39 +327,49 @@ elif STEP == 'bake':
         return o.name
 
     groups = {
-        'Plants': join([bpy.data.objects[n] for n in real_names], 'Plants'),
-        'Front': join(members('Front'), 'Front'),
-        'Rest': join(members('Rest'), 'Rest'),
+        'Plants_Hero': join_objs([bpy.data.objects[n] for n in hero_plant_names], 'Plants_Hero'),
+        'Plants_Border': join_objs([bpy.data.objects[n] for n in border_plant_names], 'Plants_Border'),
+        'Plants_Shrubs': join_objs([bpy.data.objects[n] for n in shrub_plant_names], 'Plants_Shrubs'),
+        'Front': join_objs(members('Front'), 'Front'),
+        'Roof': join_objs(members('Roof'), 'Roof'),
+        'Rest': join_objs(members('Rest'), 'Rest'),
         'Door': 'Door',
-        'Sign': join(members('Sign'), 'Sign'),
-        'Yard': join(members('Yard'), 'Yard'),
+        'Sign': join_objs(members('Sign'), 'Sign'),
+        'Yard': join_objs(members('Yard') + [bpy.data.objects[n] for n in yard_real], 'Yard'),
     }
-    print('GROUPS', groups, flush=True)
+    print('GROUPS', {g: len(bpy.data.objects[n].data.polygons) for g, n in groups.items()}, flush=True)
     groups = {g: bpy.data.objects[n] for g, n in groups.items()}
-    # 鉢植えと花は細かすぎるので、面の数を減らす（焼き込むので見た目はほぼ変わらない）
-    pl = groups['Plants']
-    for a in list(pl.data.color_attributes):
-        pl.data.color_attributes.remove(a)
-    SIZES = {'Front': 4096, 'Rest': 4096, 'Door': 1024, 'Plants': 2048, 'Sign': 1024, 'Yard': 2048}
-    SAMPLES = {'Front': 96, 'Rest': 96, 'Door': 128, 'Plants': 64, 'Sign': 128, 'Yard': 64}
-    if QUICK:
-        SIZES = {k: v // 4 for k, v in SIZES.items()}
-        SAMPLES = {k: 16 for k in SAMPLES}
-    for g, o in groups.items():
-        select_only([o])
-        uv = o.data.uv_layers.get('bake') or o.data.uv_layers.new(name='bake')
-        o.data.uv_layers.active = uv
-        bpy.ops.object.mode_set(mode='EDIT')
-        bpy.ops.mesh.select_all(action='SELECT')
-        bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.003, scale_to_bounds=False)
-        bpy.ops.uv.pack_islands(margin=0.004, rotate=True)
-        bpy.ops.object.mode_set(mode='OBJECT')
-        o['bake_group'] = g
 
-    scene.render.bake.margin = 16
+    SIZES = {
+        'Front': 4096, 'Roof': 4096, 'Rest': 4096, 'Yard': 4096,
+        'Door': 2048, 'Sign': 1024,
+        'Plants_Hero': 4096, 'Plants_Border': 4096, 'Plants_Shrubs': 4096,
+    }
+    SAMPLES = {
+        'Front': 128, 'Roof': 128, 'Rest': 112, 'Yard': 112,
+        'Door': 128, 'Sign': 128,
+        'Plants_Hero': 96, 'Plants_Border': 64, 'Plants_Shrubs': 64,
+    }
+    if QUICK:
+        SIZES = {k: max(512, v // 4) for k, v in SIZES.items()}
+        SAMPLES = {k: 16 for k in SAMPLES}
+
+    # UV 展開（元の UVMap を全マテリアルに明示固定してからベイク UV を作成する）
+    for g, o in groups.items():
+        pin_source_uvs(o)
+        t_u = time.time()
+        is_plant = g.startswith('Plants_')
+        unwrap_zero_overlap(o, angle_deg=66, margin=0.0015 if not is_plant else 0.0012,
+                            repair=not is_plant, shape='CONVEX' if is_plant else 'CONCAVE')
+        o['bake_group'] = g
+        print(f'UV {g}: {len(o.data.polygons)} tris ({round(time.time()-t_u, 1)}s)', flush=True)
+
+    scene.render.bake.margin_type = 'EXTEND'
     scene.render.bake.use_pass_direct = True
     scene.render.bake.use_pass_indirect = True
     scene.cycles.max_bounces = 6
+    scene.cycles.diffuse_bounces = 4
+    scene.cycles.sample_clamp_indirect = 8.0
     scene.cycles.use_denoising = False
 
     def target(o, img):
@@ -270,65 +386,77 @@ elif STEP == 'bake':
             nt.links.new(u.outputs['UV'], n.inputs['Vector'])
             nt.nodes.active = n
 
+    only = {s.strip() for s in os.environ.get('ONLY_GROUPS', '').split(',') if s.strip()}
     for g, o in groups.items():
+        if only and g not in only:
+            continue
         t = time.time()
-        # 扉の内側や敷居は部屋の明かりで照らす（扉をくぐるときに見える）
-        bpy.data.collections['Interior'].hide_render = g == 'Plants'
+        is_plant = g.startswith('Plants_')
+        # 扉や正面・窓まわりの焼き込みには室内の明かりを生かす
+        bpy.data.collections['Interior'].hide_render = is_plant
         img = bpy.data.images.new(f'ext_{g}', SIZES[g], SIZES[g], alpha=False, float_buffer=True)
         target(o, img)
         scene.cycles.samples = SAMPLES[g]
+        scene.render.bake.margin = 10 if is_plant else 16
         select_only([o])
-        bpy.ops.object.bake(type='COMBINED', use_clear=True, margin=16)
+        bpy.ops.object.bake(type='COMBINED', use_clear=True, margin=scene.render.bake.margin)
         img.save_render(f'{W}/ext_{g}.png', scene=scene)
-        print('BAKED', g, round(time.time() - t, 1), 's', flush=True)
+        print('BAKED', g, SIZES[g], f'{SAMPLES[g]}spp', round(time.time() - t, 1), 's', flush=True)
 
     bpy.data.collections['Interior'].hide_render = True
-    # 鉢植え・花の透け（葉の形）を別の画像に焼き、色の画像に重ねる
-    o = groups['Plants']
-    for s in o.material_slots:
-        m = s.material
-        if not m:
+    # 各植物グループの透過アルファ（葉・花弁の正確な輪郭）を別パスで焼き、RGBA 画像に合成する
+    plant_groups = ('Plants_Hero', 'Plants_Border', 'Plants_Shrubs')
+    for g in plant_groups:
+        if only and g not in only:
             continue
-        nt = m.node_tree
-        out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
-        bsdf = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
-        em = nt.nodes.new('ShaderNodeEmission')
-        if bsdf and bsdf.inputs['Alpha'].is_linked:
-            nt.links.new(bsdf.inputs['Alpha'].links[0].from_socket, em.inputs['Color'])
-        else:
-            em.inputs['Color'].default_value = (1, 1, 1, 1)
-        nt.links.new(em.outputs['Emission'], out.inputs['Surface'])
-    alpha = bpy.data.images.new('ext_Plants_alpha', SIZES['Plants'], SIZES['Plants'], alpha=False, float_buffer=False)
-    alpha.colorspace_settings.name = 'Non-Color'
-    target(o, alpha)
-    scene.cycles.samples = 4
-    select_only([o])
-    bpy.ops.object.bake(type='EMIT', use_clear=True, margin=4)
-    col = bpy.data.images.load(f'{W}/ext_Plants.png')
-    n = col.size[0]
-    c = np.empty(n * n * 4, np.float32)
-    col.pixels.foreach_get(c)
-    al = np.empty(n * n * 4, np.float32)
-    alpha.pixels.foreach_get(al)
-    c = c.reshape(-1, 4)
-    c[:, 3] = al.reshape(-1, 4)[:, 0]
-    out = bpy.data.images.new('plants_rgba', n, n, alpha=True)
-    out.pixels.foreach_set(c.ravel())
-    out.filepath_raw = f'{W}/ext_Plants_rgba.png'
-    out.file_format = 'PNG'
-    out.save()
+        o = groups[g]
+        for s in o.material_slots:
+            m = s.material
+            if not m or m.get('_alpha_switched'):
+                continue
+            nt = m.node_tree
+            out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
+            bsdf = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+            em = nt.nodes.new('ShaderNodeEmission')
+            if bsdf and bsdf.inputs['Alpha'].is_linked:
+                nt.links.new(bsdf.inputs['Alpha'].links[0].from_socket, em.inputs['Color'])
+            else:
+                em.inputs['Color'].default_value = (1, 1, 1, 1)
+            nt.links.new(em.outputs['Emission'], out.inputs['Surface'])
+            m['_alpha_switched'] = True
+        alpha = bpy.data.images.new(f'ext_{g}_alpha', SIZES[g], SIZES[g], alpha=False, float_buffer=False)
+        alpha.colorspace_settings.name = 'Non-Color'
+        target(o, alpha)
+        scene.cycles.samples = 4
+        select_only([o])
+        bpy.ops.object.bake(type='EMIT', use_clear=True, margin=2)
+        col = bpy.data.images.load(f'{W}/ext_{g}.png')
+        n = col.size[0]
+        c = np.empty(n * n * 4, np.float32)
+        col.pixels.foreach_get(c)
+        al = np.empty(n * n * 4, np.float32)
+        alpha.pixels.foreach_get(al)
+        c = c.reshape(-1, 4)
+        c[:, 3] = al.reshape(-1, 4)[:, 0]
+        out_img = bpy.data.images.new(f'{g}_rgba', n, n, alpha=True)
+        out_img.pixels.foreach_set(c.ravel())
+        out_img.filepath_raw = f'{W}/ext_{g}_rgba.png'
+        out_img.file_format = 'PNG'
+        out_img.save()
+        print('ALPHA OK', g, flush=True)
+
     bpy.ops.wm.save_as_mainfile(filepath=f'{W}/ext_baked.blend')
     print('BAKE OK')
 
 # =====================================================================
 elif STEP == 'export':
-    import json
     out_path = os.environ.get('OUT', '/tmp/blend/out/exterior-web.glb')
     scale = float(os.environ.get('TEXSCALE', '1'))
+    webp_q = int(os.environ.get('WEBP_Q', '86'))
     scene = open_scene(f'{W}/ext_baked.blend')
     keep = []
 
-    def load(path, alpha=False):
+    def load(path):
         img = bpy.data.images.load(path, check_existing=False)
         if scale != 1:
             img.scale(max(64, int(img.size[0] * scale)), max(64, int(img.size[1] * scale)))
@@ -346,14 +474,19 @@ elif STEP == 'export':
             nt.links.new(t.outputs['Alpha'], p.inputs['Alpha'])
         return m
 
-    for g in ('Front', 'Rest', 'Door', 'Plants', 'Sign', 'Yard'):
+    GROUPS_OUT = ('Front', 'Roof', 'Rest', 'Door', 'Sign', 'Yard', 'Plants_Hero', 'Plants_Border', 'Plants_Shrubs')
+    for g in GROUPS_OUT:
         o = bpy.data.objects[g]
-        img = load(f'{W}/ext_Plants_rgba.png' if g == 'Plants' else f'{W}/ext_{g}.png')
+        is_plant = g.startswith('Plants_')
+        img = load(f'{W}/ext_{g}_rgba.png' if is_plant else f'{W}/ext_{g}.png')
         for uv in [u for u in o.data.uv_layers if u.name != 'bake']:
             o.data.uv_layers.remove(uv)
         o.data.uv_layers[0].name = 'UVMap'
+        # 焼き込み済みなのでシェーダー用の頂点カラー（piece_tint / leaf_tint）をすべて外す
+        for ca in list(o.data.color_attributes):
+            o.data.color_attributes.remove(ca)
         o.data.materials.clear()
-        o.data.materials.append(mat(f'web_{g}', img, alpha=g == 'Plants'))
+        o.data.materials.append(mat(f'web_{g}', img, alpha=is_plant))
         keep.append(o)
 
     def quad(name, corners, uvs, m):
@@ -375,12 +508,17 @@ elif STEP == 'export':
         if n in bpy.data.objects:
             bpy.data.objects[n].name = n + '_src'
     UV4 = ((0, 0), (1, 0), (1, 1), (0, 1))
-    # 地面
+    # 地面（4096 RGBA は WebP でも 4MB になるため、PC 2048px・スマホ 1536px へ最適化）
     x0, x1, y0, y1 = GROUND
     gz = GLEVEL + 0.002
+    g_img = bpy.data.images.load(f'{W}/ground_a.png', check_existing=False)
+    g_sz = 2048 if scale >= 1 else 1536
+    if g_img.size[0] > g_sz:
+        g_img.scale(g_sz, g_sz)
     quad('Ground', ((x0, y0, gz), (x1, y0, gz), (x1, y1, gz), (x0, y1, gz)), UV4,
-         mat('web_Ground', load(f'{W}/ground_a.png'), alpha=True))
-    # 背景: 正距円筒の画像の格子を、空と森は円筒（半径 BACK_R）、地面は地面の高さへ置く（C から見ると撮ったとおりに見える）
+         mat('web_Ground', g_img, alpha=True))
+
+    # 背景パノラマ（空＋丘陵＋遠くの森）
     NU, NV = 128, 48
     bm = bmesh.new()
     uvl = bm.loops.layers.uv.new('UVMap')
@@ -389,7 +527,6 @@ elif STEP == 'export':
         lat = math.radians(LAT[0] + (LAT[1] - LAT[0]) * j / NV)
         row = []
         for i in range(NU + 1):
-            # Blender のパノラマ: 経度 0 がカメラの正面（ここでは +y）、経度が増えると右（+x）へ回る
             lon = -math.pi + 2 * math.pi * i / NU
             d = Vector((math.sin(lon) * math.cos(lat), math.cos(lon) * math.cos(lat), math.sin(lat)))
             hz = math.hypot(d.x, d.y)
@@ -411,7 +548,8 @@ elif STEP == 'export':
     bo = bpy.data.objects.new('Backdrop', me)
     scene.collection.objects.link(bo)
     keep.append(bo)
-    # 近くの木（最初の場所の方を向けて立てる）
+
+    # 近くの木（立て板）
     bb = json.load(open(f'{W}/bb.json'))
     tmats = {v: mat(f'web_{v}', load(f'{W}/bb_{v}.png'), alpha=True) for v in bb}
     insts = [o for o in scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection and o.instance_collection.name in bb]
@@ -421,7 +559,6 @@ elif STEP == 'export':
             continue
         lx, lz, w, h = bb[o.instance_collection.name]
         s = o.scale.x
-        # 板の横軸: P から木への向きに直交
         d = Vector((o.location.x - P.x, o.location.y - P.y, 0)).normalized()
         ax = Vector((d.y, -d.x, 0))
         if ax.x < 0:
@@ -429,13 +566,13 @@ elif STEP == 'export':
         base = o.location
         a0 = base + ax * (lx * s)
         a1 = base + ax * ((lx + w) * s)
-        z0 = base.z + lz * s
-        z1 = z0 + h * s
+        z0 = max(GLEVEL - 0.04, base.z + lz * s)
+        z1 = base.z + (lz + h) * s
         quad(f'Tree{k:02d}', ((a0.x, a0.y, z0), (a1.x, a1.y, z0), (a1.x, a1.y, z1), (a0.x, a0.y, z1)), UV4, tmats[o.instance_collection.name])
         k += 1
     print('TREES', k)
-    # 扉は、蝶番の位置に置いた空の親「Door」の下に入れる。glTF を軽くするとき（量子化）、形を持つ節の原点は
-    # 形の中心へ移されるので、そのままでは扉が真ん中を軸に回ってしまう
+
+    # 扉の蝶番親ノードを維持（量子化で回転軸がずれないように）
     d = bpy.data.objects['Door']
     d.name = 'DoorMesh'
     hinge = bpy.data.objects.new('Door', None)
@@ -444,11 +581,13 @@ elif STEP == 'export':
     d.parent = hinge
     d.matrix_parent_inverse = hinge.matrix_world.inverted()
     keep.append(hinge)
+
     for o in bpy.context.view_layer.objects:
         o.select_set(o in keep)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=out_path, export_format='GLB', use_selection=True, export_apply=True,
         export_draco_mesh_compression_enable=False,
-        export_image_format='WEBP', export_image_quality=85, export_normals=False, export_materials='EXPORT',
+        export_image_format='WEBP', export_image_quality=webp_q, export_normals=False, export_materials='EXPORT',
         export_yup=True)
     print('EXPORTED', out_path, os.path.getsize(out_path))

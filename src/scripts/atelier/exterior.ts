@@ -149,7 +149,11 @@ export function buildExterior(opts: { src: string; light?: boolean }): Exterior 
             fog: false,
           }),
         );
-        if (src.map) track(src.map);
+        if (src.map) {
+          // 杉シングル・スレート屋根・石畳など斜めから見る面がぼやけないよう異方性フィルタを有効化
+          src.map.anisotropy = opts.light ? 4 : 8;
+          track(src.map);
+        }
         src.dispose();
         m.material = mat;
         track(m.geometry);

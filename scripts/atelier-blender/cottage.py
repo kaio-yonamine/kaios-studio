@@ -1,14 +1,18 @@
-# アトリエの外観を、写真のような小屋として作る（→ /tmp/blend/photo.blend）
-# 杉の板（シングル）張りの外壁、グレーのアスファルトの屋根、屋根の上の塔と風見鶏、横長のドーマー窓、
-# 白い扉と左右のランタン、扉の右の看板と郵便受け、紫陽花の鉢、木の階段、石畳、柵、植え込みと木々。
-# 部屋（interior.py）の箱を包むので、壁・扉・左の窓の位置は部屋に合わせる（座標は README の約束どおり）。
+# アトリエの外観を、工芸的な木造コテージとイングリッシュガーデンとして作る（→ /tmp/blend/photo.blend）
+# - 1枚ずつ厚みと反りを持つ 3D 杉シングル外壁＋自然石積みの基礎（腰回り）
+# - 1枚ずつ重なる 3D 天然スレート屋根＋棟瓦＋水切り板金＋軒先の化粧垂木＋半丸雨樋と縦樋
+# - 緑青を帯びた銅の縦ハゼ葺きキューポラ＋鍛鉄の風見鶏＋修復済みのドーマー妻壁
+# - 割木（ほぞ穴差し込み）の左柵＋笠木・釘頭・板ごとの反りを持つ右板塀
+# - 3D 乱張り石畳＋コテージ石プランター＋小花の集まりで作る紫陽花・ラベンダー・デルフィニウム・
+#   斑入りギボウシ・つるアイビー＆バラ・Poly Haven CC0 のシダ・低木・苔石・草花
+# 部屋の寸法（interior.py）と看板・扉の座標（config.ts）を厳密に保つ。
 #   Blender -b --python cottage.py
-# 質感の多く（外壁の板、屋根、敷石、土）はノードで作る。空・芝・木・植え込みは Poly Haven（CC0）。
 import bpy, bmesh, math, os, random, sys
 import numpy as np
 from mathutils import Matrix, Vector
 
 ASSETS = os.environ.get('ASSETS', os.path.expanduser('~/開発/atelier-assets/ph'))
+BOTANICAL = os.environ.get('BOTANICAL', '/tmp/blend/botanical')
 REPO = os.environ.get('REPO', os.path.expanduser('~/開発/kaios-studio'))
 HDRI = os.environ.get('HDRI', 'kloofendal_48d_partly_cloudy_puresky')
 OUT = os.environ.get('OUT', '/tmp/blend/photo.blend')
@@ -18,31 +22,31 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
 # ---------------- 寸法（Blender。three の (x, y, z) = Blender の (x, -z, y)） ----------------
-X0, X1 = -2.6, 2.7  # 部屋の内側
+# 室内の箱・扉・左の窓・看板の位置は interior.py / src/scripts/atelier/config.ts と厳密に一致させる
+X0, X1 = -2.6, 2.7
 YFi, YBi = -2.6, 2.0
-H = 3.0  # 部屋の天井（壁の上端）
-T = 0.12  # 壁の厚み
+H = 3.0
+T = 0.12
 XL, XR = X0 - T, X1 + T
 YF, YB = YFi - T, YBi + T
 CX = (X0 + X1) / 2
-YM = (YF + YB) / 2  # 棟の位置
-G = -0.42  # 地面の高さ（室内の床は 0）
+YM = (YF + YB) / 2
+G = -0.42
 DW, DH = 1.0, 2.15
 DL, DR = CX - DW / 2, CX + DW / 2
-# 左の窓（interior.py の窓と同じ）。three の z=-0.6 → Blender の y=0.6
 WIN_Y, WIN_Z, WIN_W, WIN_H = 0.6, 1.62, 1.2, 1.55
 PITCH = math.radians(40)
 TANP = math.tan(PITCH)
-RT = 0.13  # 屋根の厚み（鉛直方向ではなく面に垂直）
-OV = 0.34  # 軒の出（水平）
-RAKE = 0.24  # けらばの出
-RIDGE = H + 0.02 + (YM - YF) * TANP  # 屋根の下面の棟の高さ
-# 看板（扉の右）
+RT = 0.13
+OV = 0.36
+RAKE = 0.26
+RIDGE = H + 0.02 + (YM - YF) * TANP
+# 看板（扉の右。Three.js の SIGN と 0.0mm で一致）
 SX, SZ = DR + 0.78, 1.62
 SIGN_W, SIGN_H, SIGN_R = 0.78, 0.48, 0.065
 SIGN_D = 0.026
-SIGN_Y = YF - 0.014  # 看板の裏面
-TEXT_W = 0.64  # ロゴの枠の幅（site の看板のロゴと同じ）
+SIGN_Y = YF - 0.014
+TEXT_W = 0.64
 
 # ---------------- コレクション ----------------
 def col(name, parent=None):
@@ -53,8 +57,8 @@ def col(name, parent=None):
     return c
 
 
-GROUPS = {g: col(g) for g in ('Front', 'Rest', 'Door', 'Sign', 'Yard', 'Plants', 'Ground', 'Preview')}
-GROUPS['Preview'].hide_render = True  # 確認用（cot_prev.py だけで見せる）
+GROUPS = {g: col(g) for g in ('Front', 'Roof', 'Rest', 'Door', 'Sign', 'Yard', 'Plants', 'Ground', 'Preview')}
+GROUPS['Preview'].hide_render = True
 
 
 def link(o, group):
@@ -64,7 +68,7 @@ def link(o, group):
     return o
 
 
-# ---------------- 質感 ----------------
+# ---------------- 質感ヘルパー ----------------
 def hexc(h, a=1.0):
     h = h.lstrip('#')
     r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
@@ -198,6 +202,11 @@ class NT:
             self.link(normal, nd.inputs['Normal'])
         return nd.outputs['Normal']
 
+    def ao(self, dist=0.14, samples=12, local=False):
+        nd = self.node('ShaderNodeAmbientOcclusion', samples=samples, only_local=local)
+        nd.inputs['Distance'].default_value = dist
+        return nd.outputs['AO']
+
 
 def new_mat(name):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
@@ -217,13 +226,17 @@ def set_in(t, p, name, v):
         t.link(v, p.inputs[name])
 
 
-def plain(name, color, rough=0.5, metal=0.0, bump=0.0, bump_scale=200.0, spec=0.5, coat=0.0, noise_amt=0.0, noise_scale=6.0, color2=None):
+def plain(name, color, rough=0.5, metal=0.0, bump=0.0, bump_scale=200.0, spec=0.45, coat=0.0,
+          noise_amt=0.0, noise_scale=6.0, color2=None, ao_dist=0.12, ao_str=0.35):
     m, t, p = new_mat(name)
     geo = t.node('ShaderNodeNewGeometry')
     c = hexc(color)
     if noise_amt > 0:
         n = t.noise(geo.outputs['Position'], noise_scale, 5)
         c = t.mix(t.maprange(n, 0.5 - noise_amt, 0.5 + noise_amt), hexc(color), hexc(color2 or color))
+    if ao_str > 0:
+        ao = t.maprange(t.ao(ao_dist), 0.15, 0.95, 1.0 - ao_str, 1.0)
+        c = t.mix(1.0, c, t.comb(ao, ao, ao), 'MULTIPLY')
     set_in(t, p, 'Base Color', c)
     p.inputs['Roughness'].default_value = rough
     p.inputs['Metallic'].default_value = metal
@@ -235,122 +248,9 @@ def plain(name, color, rough=0.5, metal=0.0, bump=0.0, bump_scale=200.0, spec=0.
     return m
 
 
-def shingle_wall():
-    """杉のシングル張り: 横に並ぶ段（高さ CH）、段ごとに幅のばらばらな板。板ごとに色を変え、段の下端に影"""
-    m, t, p = new_mat('shingle')
-    CH = 0.165
-    geo = t.node('ShaderNodeNewGeometry')
-    P = t.xyz(geo.outputs['Position'])
-    N = t.xyz(geo.outputs['Normal'])
-    h = t.math('ADD', t.math('MULTIPLY', P[0], t.math('ABSOLUTE', N[1])), t.math('MULTIPLY', P[1], t.math('ABSOLUTE', N[0])))
-    vv = t.math('DIVIDE', P[2], CH)
-    row = t.math('FLOOR', vv)
-    fr = t.math('FRACT', vv)
-    w = t.math('ADD', t.math('MULTIPLY', h, 4.6), t.math('MULTIPLY', row, 7.31))
-    vor = t.voronoi(w=w, scale=1.0, rand=1.0)
-    edge = t.voronoi(w=w, scale=1.0, feature='DISTANCE_TO_EDGE')[0]
-    rc = t.node('ShaderNodeSeparateColor')
-    t.link(vor[1], rc.inputs[0])
-    rnd = rc.outputs[0]
-    rnd2 = rc.outputs[1]
-    col = t.ramp(rnd, [(0.0, '#8c5530'), (0.16, '#b07440'), (0.32, '#c99a66'), (0.48, '#9b6a44'), (0.62, '#7a5236'), (0.78, '#d0a674'), (0.9, '#a77a50'), (1.0, '#8a6a52')])
-    # 木目（縦に流れる筋）と、板ごとの日焼けのむら
-    grain = t.noise(t.comb(t.math('MULTIPLY', h, 90.0), t.math('MULTIPLY', P[2], 4.0), t.math('MULTIPLY', rnd2, 40.0)), 1.0, 6, 0.6)
-    col = t.mix(t.maprange(grain, 0.3, 0.75, 0.0, 1.0), col, t.mix(0.5, col, hexc('#6a4a32'), 'MULTIPLY'))
-    weather = t.noise(geo.outputs['Position'], 0.6, 3)
-    col = t.mix(t.maprange(weather, 0.35, 0.7, 0.0, 0.25), col, hexc('#8d8478'))
-    # 板の隙間と、段の下端（上の段の板が重なるところ）の影
-    gap = t.maprange(edge, 0.0, 0.022, 1.0, 0.0)
-    shade = t.maprange(fr, 0.8, 1.0, 1.0, 0.55)
-    dark = t.math('MULTIPLY', shade, t.math('SUBTRACT', 1.0, t.math('MULTIPLY', gap, 0.65)))
-    col = t.mix(1.0, col, t.comb(dark, dark, dark), 'MULTIPLY')
-    set_in(t, p, 'Base Color', col)
-    p.inputs['Roughness'].default_value = 0.78
-    p.inputs['Specular IOR Level'].default_value = 0.35
-    height = t.math('SUBTRACT', t.math('SUBTRACT', 1.0, fr), t.math('MULTIPLY', gap, 0.6))
-    height = t.math('ADD', height, t.math('MULTIPLY', grain, 0.12))
-    t.link(t.bump(height, 0.55, 0.012), p.inputs['Normal'])
-    return m
-
-
-def asphalt():
-    """アスファルトシングルの屋根: UV（u=棟に沿う, v=軒から斜面に沿う、単位 m）"""
-    m, t, p = new_mat('asphalt')
-    C = 0.143
-    uv = t.node('ShaderNodeUVMap', uv_map='UVMap')
-    U = t.xyz(uv.outputs['UV'])
-    vv = t.math('DIVIDE', U[1], C)
-    row = t.math('FLOOR', vv)
-    fr = t.math('FRACT', vv)
-    w = t.math('ADD', t.math('MULTIPLY', U[0], 2.9), t.math('MULTIPLY', row, 5.17))
-    vor = t.voronoi(w=w, scale=1.0, rand=0.9)
-    edge = t.voronoi(w=w, scale=1.0, feature='DISTANCE_TO_EDGE')[0]
-    rc = t.node('ShaderNodeSeparateColor')
-    t.link(vor[1], rc.inputs[0])
-    col = t.ramp(rc.outputs[0], [(0.0, '#2c2e30'), (0.3, '#3c3e40'), (0.55, '#333537'), (0.8, '#46484a'), (1.0, '#37383a')])
-    gran = t.noise(t.comb(t.math('MULTIPLY', U[0], 1.0), t.math('MULTIPLY', U[1], 1.0), 0.0), 700.0, 2, 0.5)
-    col = t.mix(t.maprange(gran, 0.3, 0.7, 0.0, 1.0), t.mix(0.25, col, hexc('#202122'), 'MULTIPLY'), t.mix(0.18, col, hexc('#8a8c8e'), 'SCREEN'))
-    weather = t.noise(t.comb(U[0], U[1], 0.0), 0.5, 3)
-    col = t.mix(t.maprange(weather, 0.35, 0.7, 0.0, 0.3), col, hexc('#6f6f6c'))
-    gap = t.maprange(edge, 0.0, 0.012, 1.0, 0.0)
-    shade = t.maprange(fr, 0.78, 1.0, 1.0, 0.45)
-    dark = t.math('MULTIPLY', shade, t.math('SUBTRACT', 1.0, t.math('MULTIPLY', gap, 0.6)))
-    col = t.mix(1.0, col, t.comb(dark, dark, dark), 'MULTIPLY')
-    set_in(t, p, 'Base Color', col)
-    p.inputs['Roughness'].default_value = 0.88
-    p.inputs['Specular IOR Level'].default_value = 0.3
-    height = t.math('ADD', t.math('SUBTRACT', 1.0, fr), t.math('MULTIPLY', gran, 0.15))
-    height = t.math('SUBTRACT', height, t.math('MULTIPLY', gap, 0.5))
-    t.link(t.bump(height, 0.6, 0.008), p.inputs['Normal'])
-    return m
-
-
-def pavers():
-    """敷石: 横に流れる段に、長さのばらばらな四角い石。灰色とベージュが混ざる"""
-    m, t, p = new_mat('pavers')
-    RH = 0.205
-    geo = t.node('ShaderNodeNewGeometry')
-    P = t.xyz(geo.outputs['Position'])
-    vv = t.math('DIVIDE', P[1], RH)
-    row = t.math('FLOOR', vv)
-    fr = t.math('FRACT', vv)
-    w = t.math('ADD', t.math('MULTIPLY', P[0], 3.0), t.math('MULTIPLY', row, 3.71))
-    vor = t.voronoi(w=w, scale=1.0, rand=0.85)
-    edge = t.voronoi(w=w, scale=1.0, feature='DISTANCE_TO_EDGE')[0]
-    rc = t.node('ShaderNodeSeparateColor')
-    t.link(vor[1], rc.inputs[0])
-    col = t.ramp(rc.outputs[0], [(0.0, '#8f8a84'), (0.25, '#a9a39a'), (0.45, '#b8ad9b'), (0.62, '#9d978f'), (0.8, '#c3b8a6'), (1.0, '#a59c8e')])
-    speck = t.noise(geo.outputs['Position'], 160.0, 4)
-    col = t.mix(t.maprange(speck, 0.35, 0.7, 0.0, 1.0), t.mix(0.2, col, hexc('#5c5852'), 'MULTIPLY'), col)
-    joint_v = t.maprange(edge, 0.0, 0.035, 1.0, 0.0)
-    joint_h = t.math('MAXIMUM', t.maprange(fr, 0.0, 0.035, 1.0, 0.0), t.maprange(fr, 0.965, 1.0, 0.0, 1.0))
-    joint = t.math('MAXIMUM', joint_v, joint_h)
-    col = t.mix(joint, col, hexc('#5f5a52'))
-    set_in(t, p, 'Base Color', col)
-    p.inputs['Roughness'].default_value = 0.85
-    height = t.math('SUBTRACT', 1.0, joint)
-    height = t.math('ADD', height, t.math('MULTIPLY', speck, 0.1))
-    t.link(t.bump(height, 0.6, 0.006), p.inputs['Normal'])
-    return m
-
-
-def mulch():
-    m, t, p = new_mat('mulch')
-    geo = t.node('ShaderNodeNewGeometry')
-    vor = t.voronoi(vec=geo.outputs['Position'], scale=45.0, dim='3D')
-    rc = t.node('ShaderNodeSeparateColor')
-    t.link(vor[1], rc.inputs[0])
-    col = t.ramp(rc.outputs[0], [(0.0, '#2a1c13'), (0.35, '#3e2a1c'), (0.7, '#55392a'), (1.0, '#33241a')])
-    n = t.noise(geo.outputs['Position'], 6.0, 4)
-    col = t.mix(t.maprange(n, 0.4, 0.65, 0.0, 0.35), col, hexc('#4a4232'))
-    set_in(t, p, 'Base Color', col)
-    p.inputs['Roughness'].default_value = 0.95
-    t.link(t.bump(vor[0], 0.8, 0.02), p.inputs['Normal'])
-    return m
-
-
-def pbr(name, tdir, scale=1.0, tint=None, tint_amt=0.0, rough=None, normal=1.0, coord='Object', blend=0.25, bright=1.0):
-    """Poly Haven の質感をボックス投影で貼る。tint で色を寄せる"""
+def pbr(name, tdir, scale=1.0, tint=None, tint_amt=0.0, rough=None, rough_bias=0.0, normal=1.0,
+        coord='Object', blend=0.25, bright=1.0, ao_dist=0.18, ao_str=0.32, moss_z=None):
+    """Poly Haven PBR 質感。AO と（任意で）地際の苔・湿りを加える"""
     m, t, p = new_mat(name)
     tc = t.node('ShaderNodeTexCoord')
     mp = t.node('ShaderNodeMapping')
@@ -362,17 +262,31 @@ def pbr(name, tdir, scale=1.0, tint=None, tint_amt=0.0, rough=None, normal=1.0, 
     if tint is not None and tint_amt > 0:
         bw = t.node('ShaderNodeRGBToBW')
         t.link(col, bw.inputs[0])
-        lum = t.math('MULTIPLY_ADD', bw.outputs[0], 1.4)
+        lum = t.math('MULTIPLY_ADD', bw.outputs[0], 1.35)
         lum.node.inputs[2].default_value = 0.35
         tinted = t.mix(1.0, t.comb(lum, lum, lum), hexc(tint), 'MULTIPLY')
         col = t.mix(tint_amt, col, tinted)
     if bright != 1.0:
         col = t.mix(1.0, col, (bright, bright, bright, 1), 'MULTIPLY')
+    geo = t.node('ShaderNodeNewGeometry')
+    if moss_z is not None:
+        # 地際（z < moss_z）に柔らかな湿りと苔のニュアンスを乗せる
+        P = t.xyz(geo.outputs['Position'])
+        mn = t.noise(geo.outputs['Position'], 2.4, 5, 0.65)
+        z_pert = t.math('ADD', P[2], t.math('MULTIPLY', t.math('SUBTRACT', mn, 0.5), 0.28))
+        mf = t.maprange(z_pert, moss_z + 0.25, moss_z - 0.12, 0.0, 0.55)
+        col = t.mix(mf, col, hexc('#445234'))
+    if ao_str > 0:
+        ao = t.maprange(t.ao(ao_dist), 0.15, 0.95, 1.0 - ao_str, 1.0)
+        col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
     set_in(t, p, 'Base Color', col)
     if rough is not None:
         p.inputs['Roughness'].default_value = rough
     elif os.path.exists(f'{d}/Rough.jpg'):
-        t.link(t.img(f'{d}/Rough.jpg', v, 'Non-Color', 'BOX', blend).outputs['Color'], p.inputs['Roughness'])
+        r_out = t.img(f'{d}/Rough.jpg', v, 'Non-Color', 'BOX', blend).outputs['Color']
+        if rough_bias != 0.0:
+            r_out = t.math('ADD', r_out, rough_bias, clamp=True)
+        t.link(r_out, p.inputs['Roughness'])
     if normal > 0 and os.path.exists(f'{d}/nor_gl.jpg'):
         nm = t.node('ShaderNodeNormalMap')
         nm.inputs['Strength'].default_value = normal
@@ -381,12 +295,261 @@ def pbr(name, tdir, scale=1.0, tint=None, tint_amt=0.0, rough=None, normal=1.0, 
     return m
 
 
+def weathered_cedar_shingle_mat():
+    """実形状 3D 杉シングル用の落ち着いた経年杉マテリアル:
+    Poly Haven の杉板木目（縦木目）と風化板を混ぜ、派手なオレンジを抑えた自然な経年杉色にする。
+    """
+    m, t, p = new_mat('shingle_3d')
+    uv = t.node('ShaderNodeUVMap', uv_map='UVMap')
+    d_ced = f'{ASSETS}/tex/japanese_cedar_planks'
+    d_wth = f'{ASSETS}/tex/weathered_planks'
+    c_ced = t.img(f'{d_ced}/Diffuse.jpg', uv.outputs['UV']).outputs['Color']
+    c_wth = t.img(f'{d_wth}/Diffuse.jpg', uv.outputs['UV']).outputs['Color']
+    # 杉の温かみと風化板の落ち着いた灰褐色を半々に混ぜ、さらに彩度を穏やかに整える
+    col = t.mix(0.48, c_ced, c_wth)
+    hsv = t.node('ShaderNodeHueSaturation')
+    hsv.inputs['Saturation'].default_value = 0.78
+    hsv.inputs['Value'].default_value = 1.06
+    t.link(col, hsv.inputs['Color'])
+    col = hsv.outputs['Color']
+
+    # 板ごとの穏やかな色幅（bmesh 側で各板に付与した頂点カラー 'piece_tint' を参照）
+    attr = t.node('ShaderNodeAttribute', attribute_name='piece_tint')
+    col = t.mix(0.62, col, t.mix(1.0, col, attr.outputs['Color'], 'MULTIPLY'))
+
+    # マクロな日焼け・雨だれ・軒下の陰り
+    geo = t.node('ShaderNodeNewGeometry')
+    P = t.xyz(geo.outputs['Position'])
+    macro = t.noise(t.comb(t.math('MULTIPLY', P[0], 0.8), t.math('MULTIPLY', P[1], 0.8), t.math('MULTIPLY', P[2], 0.35)), 1.0, 4, 0.55)
+    col = t.mix(t.maprange(macro, 0.35, 0.72, 0.0, 0.26), col, hexc('#998e7f'))
+    eave_shade = t.maprange(P[2], 2.35, 2.95, 1.0, 0.78)
+    splash_shade = t.maprange(P[2], -0.20, 0.35, 0.80, 1.0)
+    z_shade = t.math('MULTIPLY', eave_shade, splash_shade)
+    col = t.mix(1.0, col, t.comb(z_shade, z_shade, z_shade), 'MULTIPLY')
+    ao = t.maprange(t.ao(0.08, samples=16), 0.12, 0.92, 0.54, 1.0)
+    col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
+    set_in(t, p, 'Base Color', col)
+
+    r_ced = t.img(f'{d_ced}/Rough.jpg', uv.outputs['UV'], 'Non-Color').outputs['Color']
+    r_val = t.maprange(r_ced, 0.0, 1.0, 0.70, 0.94)
+    t.link(r_val, p.inputs['Roughness'])
+    p.inputs['Specular IOR Level'].default_value = 0.26
+
+    nm = t.node('ShaderNodeNormalMap')
+    nm.inputs['Strength'].default_value = 0.75
+    t.link(t.img(f'{d_ced}/nor_gl.jpg', uv.outputs['UV'], 'Non-Color').outputs['Color'], nm.inputs['Color'])
+    grain = t.noise(t.comb(t.math('MULTIPLY', P[0], 60.0), t.math('MULTIPLY', P[1], 60.0), t.math('MULTIPLY', P[2], 6.0)), 1.0, 5, 0.6)
+    t.link(t.bump(grain, 0.18, 0.003, normal=nm.outputs['Normal']), p.inputs['Normal'])
+    return m
+
+
+def slate_roof_mat():
+    """実形状 3D 天然スレート屋根: 1枚の天然スレート石肌（微小タイル模様が出ない連続岩肌＋深い青灰＋苔）"""
+    m, t, p = new_mat('slate_roof')
+    geo = t.node('ShaderNodeNewGeometry')
+    tc = t.node('ShaderNodeTexCoord')
+    mp = t.node('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (0.45, 0.45, 0.45)
+    t.link(tc.outputs['Object'], mp.inputs['Vector'])
+    # roof_slates_02 のタイル目地が二重に出ないよう、連続岩肌の white_plaster_rough_01＋層状スレート剥離ノイズを使う
+    d = f'{ASSETS}/tex/white_plaster_rough_01'
+    rock = t.img(f'{d}/Diffuse.jpg', mp.outputs['Vector'], proj='BOX', blend=0.25).outputs['Color']
+    # スレート特有の深いブルーチャコールへ色調変換
+    bw = t.node('ShaderNodeRGBToBW')
+    t.link(rock, bw.inputs[0])
+    slate_base = t.ramp(bw.outputs[0], [(0.2, '#252a30'), (0.55, '#3b424a'), (0.85, '#525961')])
+    attr = t.node('ShaderNodeAttribute', attribute_name='piece_tint')
+    col = t.mix(0.75, slate_base, t.mix(1.0, slate_base, attr.outputs['Color'], 'MULTIPLY'))
+
+    # 層状の鉱物すじと控えめな地衣類・苔
+    cleav = t.noise(t.comb(t.math('MULTIPLY', t.xyz(geo.outputs['Position'])[0], 14.0),
+                           t.math('MULTIPLY', t.xyz(geo.outputs['Position'])[1], 4.5),
+                           t.math('MULTIPLY', t.xyz(geo.outputs['Position'])[2], 4.5)), 1.0, 5, 0.65)
+    col = t.mix(t.maprange(cleav, 0.35, 0.72, 0.0, 0.25), col, hexc('#22262b'))
+    lichen = t.noise(geo.outputs['Position'], 1.8, 5, 0.65)
+    col = t.mix(t.maprange(lichen, 0.62, 0.80, 0.0, 0.30), col, hexc('#5c674f'))
+    ao = t.maprange(t.ao(0.10, samples=16), 0.15, 0.92, 0.46, 1.0)
+    col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
+    set_in(t, p, 'Base Color', col)
+
+    p.inputs['Roughness'].default_value = 0.72
+    p.inputs['Specular IOR Level'].default_value = 0.34
+    nm = t.node('ShaderNodeNormalMap')
+    nm.inputs['Strength'].default_value = 0.65
+    t.link(t.img(f'{d}/nor_gl.jpg', mp.outputs['Vector'], 'Non-Color', 'BOX', 0.25).outputs['Color'], nm.inputs['Color'])
+    t.link(t.bump(cleav, 0.22, 0.004, normal=nm.outputs['Normal']), p.inputs['Normal'])
+    return m
+
+
+def painted_trim_mat(name='trim', base='#ede8dc', shade='#dcd5c6', rough=0.52):
+    """手塗り木製トリム: 真っ白なプラスチックではなく、温かみのある生成り塗装・微かな刷毛目・接合部の陰影"""
+    m, t, p = new_mat(name)
+    geo = t.node('ShaderNodeNewGeometry')
+    n_mac = t.noise(geo.outputs['Position'], 2.2, 4, 0.55)
+    col = t.mix(t.maprange(n_mac, 0.3, 0.72, 0.0, 0.5), hexc(base), hexc(shade))
+    ao = t.maprange(t.ao(0.12, samples=14), 0.15, 0.94, 0.64, 1.0)
+    col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
+    # 地際（水切り下端）のわずかな泥跳ね
+    P = t.xyz(geo.outputs['Position'])
+    dirt = t.maprange(P[2], -0.18, -0.35, 0.0, 0.25)
+    col = t.mix(dirt, col, hexc('#7b7060'))
+    set_in(t, p, 'Base Color', col)
+    p.inputs['Roughness'].default_value = rough
+    p.inputs['Specular IOR Level'].default_value = 0.35
+    p.inputs['Coat Weight'].default_value = 0.08
+    # 微細な木目と塗装むら
+    grain = t.noise(t.comb(t.math('MULTIPLY', P[0], 18.0), t.math('MULTIPLY', P[1], 18.0), t.math('MULTIPLY', P[2], 90.0)), 1.0, 5, 0.6)
+    t.link(t.bump(grain, 0.05, 0.002), p.inputs['Normal'])
+    return m
+
+
+def copper_patina_mat():
+    """歳月を経た銅屋根: 温かな赤銅色に、ハゼの窪みと縁から淡い緑青（ろくしょう）が差す"""
+    m, t, p = new_mat('copper_patina')
+    geo = t.node('ShaderNodeNewGeometry')
+    n1 = t.noise(geo.outputs['Position'], 3.5, 6, 0.65)
+    n2 = t.noise(geo.outputs['Position'], 14.0, 4, 0.6)
+    copper = t.mix(t.maprange(n1, 0.3, 0.75, 0.0, 1.0), hexc('#7b4a2e'), hexc('#9e6442'))
+    ao = t.ao(0.12, samples=12)
+    # 窪みと上部寄りに緑青（patina）
+    pat_f = t.math('MULTIPLY', t.maprange(ao, 0.92, 0.45, 0.0, 0.85), t.maprange(n2, 0.32, 0.68, 0.25, 1.0))
+    pat_f = t.math('MAXIMUM', pat_f, t.maprange(n1, 0.62, 0.82, 0.0, 0.55))
+    col = t.mix(pat_f, copper, hexc('#5e8574'))
+    set_in(t, p, 'Base Color', col)
+    t.link(t.maprange(pat_f, 0.0, 0.8, 0.88, 0.22), p.inputs['Metallic'])
+    t.link(t.maprange(pat_f, 0.0, 0.8, 0.36, 0.76), p.inputs['Roughness'])
+    t.link(t.bump(n2, 0.08, 0.002), p.inputs['Normal'])
+    return m
+
+
+def split_rail_mat():
+    """手割り丸太柵: UVMap（丸太の長手方向＝V）に沿って樹皮と風化木目を流す。地際は自然な苔と湿り"""
+    m, t, p = new_mat('split_rail_wood')
+    uv = t.node('ShaderNodeUVMap', uv_map='UVMap')
+    mp = t.node('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (1.0, 1.0, 1.0)
+    t.link(uv.outputs['UV'], mp.inputs['Vector'])
+    v = mp.outputs['Vector']
+    d_b = f'{ASSETS}/tex/bark_brown_02'
+    d_w = f'{ASSETS}/tex/weathered_planks'
+    c_b = t.img(f'{d_b}/Diffuse.jpg', v).outputs['Color']
+    c_w = t.img(f'{d_w}/Diffuse.jpg', v).outputs['Color']
+    geo = t.node('ShaderNodeNewGeometry')
+    n_mix = t.noise(geo.outputs['Position'], 2.2, 4, 0.6)
+    col = t.mix(t.maprange(n_mix, 0.25, 0.75, 0.42, 0.82), c_b, c_w)
+    col = t.mix(0.32, col, hexc('#857b6d'))
+    # 地際の湿りと苔
+    P = t.xyz(geo.outputs['Position'])
+    mn = t.noise(geo.outputs['Position'], 4.2, 5, 0.65)
+    z_m = t.math('ADD', P[2], t.math('MULTIPLY', t.math('SUBTRACT', mn, 0.5), 0.22))
+    mf = t.maprange(z_m, G + 0.30, G - 0.02, 0.0, 0.62)
+    col = t.mix(mf, col, hexc('#485836'))
+    ao = t.maprange(t.ao(0.16, samples=14), 0.15, 0.92, 0.50, 1.0)
+    col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
+    set_in(t, p, 'Base Color', col)
+    p.inputs['Roughness'].default_value = 0.88
+    p.inputs['Specular IOR Level'].default_value = 0.24
+    nm = t.node('ShaderNodeNormalMap')
+    nm.inputs['Strength'].default_value = 0.95
+    t.link(t.img(f'{d_b}/nor_gl.jpg', v, 'Non-Color').outputs['Color'], nm.inputs['Color'])
+    t.link(nm.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def board_fence_mat():
+    """右側の経年木板塀: Poly Haven old_planks_02＋weathered_planks＋板ごとの色幅＋地際の苔"""
+    m, t, p = new_mat('board_fence_wood')
+    uv = t.node('ShaderNodeUVMap', uv_map='UVMap')
+    d_o = f'{ASSETS}/tex/old_planks_02'
+    d_w = f'{ASSETS}/tex/weathered_planks'
+    col = t.mix(0.45, t.img(f'{d_o}/Diffuse.jpg', uv.outputs['UV']).outputs['Color'],
+                t.img(f'{d_w}/Diffuse.jpg', uv.outputs['UV']).outputs['Color'])
+    attr = t.node('ShaderNodeAttribute', attribute_name='piece_tint')
+    col = t.mix(0.60, col, t.mix(1.0, col, attr.outputs['Color'], 'MULTIPLY'))
+    geo = t.node('ShaderNodeNewGeometry')
+    P = t.xyz(geo.outputs['Position'])
+    mn = t.noise(geo.outputs['Position'], 3.2, 5, 0.65)
+    z_m = t.math('ADD', P[2], t.math('MULTIPLY', t.math('SUBTRACT', mn, 0.5), 0.25))
+    mf = t.maprange(z_m, G + 0.38, G + 0.0, 0.0, 0.58)
+    col = t.mix(mf, col, hexc('#465434'))
+    ao = t.maprange(t.ao(0.14, samples=12), 0.15, 0.94, 0.58, 1.0)
+    col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
+    set_in(t, p, 'Base Color', col)
+    t.link(t.maprange(t.img(f'{d_o}/Rough.jpg', uv.outputs['UV'], 'Non-Color').outputs['Color'], 0.0, 1.0, 0.72, 0.94), p.inputs['Roughness'])
+    nm = t.node('ShaderNodeNormalMap')
+    nm.inputs['Strength'].default_value = 0.95
+    t.link(t.img(f'{d_o}/nor_gl.jpg', uv.outputs['UV'], 'Non-Color').outputs['Color'], nm.inputs['Color'])
+    t.link(nm.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def flagstone_mat():
+    """3D 乱張り石畳: 明るく温かなコッツウォルズ砂岩・灰石の色味（目地際にほのかな苔）"""
+    m, t, p = new_mat('flagstone')
+    tc = t.node('ShaderNodeTexCoord')
+    mp = t.node('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (0.58, 0.58, 0.58)
+    t.link(tc.outputs['Object'], mp.inputs['Vector'])
+    v = mp.outputs['Vector']
+    d = f'{ASSETS}/tex/stone_pathway_02'
+    raw = t.img(f'{d}/Diffuse.jpg', v, proj='BOX', blend=0.25).outputs['Color']
+    # 暗めの玄武岩色を明るいコッツウォルズ風ベージュグレーへ引き上げる
+    bw = t.node('ShaderNodeRGBToBW')
+    t.link(raw, bw.inputs[0])
+    stone_col = t.ramp(bw.outputs[0], [(0.08, '#7a746a'), (0.35, '#a89f91'), (0.72, '#c8bfb0')])
+    col = t.mix(0.75, raw, stone_col)
+    attr = t.node('ShaderNodeAttribute', attribute_name='piece_tint')
+    col = t.mix(0.60, col, t.mix(1.0, col, attr.outputs['Color'], 'MULTIPLY'))
+    geo = t.node('ShaderNodeNewGeometry')
+    mn = t.noise(geo.outputs['Position'], 2.4, 4, 0.6)
+    ao = t.ao(0.10, samples=12)
+    edge_moss = t.math('MULTIPLY', t.maprange(ao, 0.82, 0.42, 0.0, 0.52), t.maprange(mn, 0.44, 0.72, 0.0, 1.0))
+    col = t.mix(edge_moss, col, hexc('#4d6036'))
+    ao_d = t.maprange(ao, 0.15, 0.94, 0.58, 1.0)
+    col = t.mix(1.0, col, t.comb(ao_d, ao_d, ao_d), 'MULTIPLY')
+    set_in(t, p, 'Base Color', col)
+    t.link(t.maprange(t.img(f'{d}/Rough.jpg', v, 'Non-Color', 'BOX', 0.25).outputs['Color'], 0.0, 1.0, 0.68, 0.92), p.inputs['Roughness'])
+    nm = t.node('ShaderNodeNormalMap')
+    nm.inputs['Strength'].default_value = 0.75
+    t.link(t.img(f'{d}/nor_gl.jpg', v, 'Non-Color', 'BOX', 0.25).outputs['Color'], nm.inputs['Color'])
+    t.link(nm.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
+def lawn_mat():
+    """芝生: leafy_grass 2K PBR に大きな草原の濃淡・日なたの黄緑・木陰の深い緑を混ぜ、平板な緑面をなくす"""
+    m, t, p = new_mat('lawn')
+    tc = t.node('ShaderNodeTexCoord')
+    mp = t.node('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (0.48, 0.48, 0.48)
+    t.link(tc.outputs['Object'], mp.inputs['Vector'])
+    v = mp.outputs['Vector']
+    d1 = f'{ASSETS}/tex/leafy_grass'
+    d2 = f'{ASSETS}/tex/sparse_grass'
+    c1 = t.img(f'{d1}/Diffuse.jpg', v, proj='BOX', blend=0.25).outputs['Color']
+    c2 = t.img(f'{d2}/Diffuse.jpg', v, proj='BOX', blend=0.25).outputs['Color']
+    geo = t.node('ShaderNodeNewGeometry')
+    patch = t.noise(geo.outputs['Position'], 0.22, 4, 0.6)
+    col = t.mix(t.maprange(patch, 0.35, 0.72, 0.0, 0.55), c1, c2)
+    # 草原らしい自然な色むら（深緑〜柔らかな枯草色）
+    n_col = t.noise(geo.outputs['Position'], 0.09, 3, 0.5)
+    col = t.mix(t.maprange(n_col, 0.3, 0.75, 0.0, 0.32), col, hexc('#5e7a34'))
+    set_in(t, p, 'Base Color', col)
+    p.inputs['Roughness'].default_value = 0.88
+    p.inputs['Specular IOR Level'].default_value = 0.22
+    nm = t.node('ShaderNodeNormalMap')
+    nm.inputs['Strength'].default_value = 0.9
+    t.link(t.img(f'{d1}/nor_gl.jpg', v, 'Non-Color', 'BOX', 0.25).outputs['Color'], nm.inputs['Color'])
+    t.link(nm.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
 def glass(name='glass', clear=False):
     m, t, p = new_mat(name)
-    p.inputs['Base Color'].default_value = (0.02, 0.025, 0.028, 1) if not clear else (0.9, 0.9, 0.88, 1)
-    p.inputs['Roughness'].default_value = 0.03 if not clear else 0.12
+    p.inputs['Base Color'].default_value = (0.02, 0.028, 0.032, 1) if not clear else (0.94, 0.92, 0.88, 1)
+    p.inputs['Roughness'].default_value = 0.035 if not clear else 0.10
     p.inputs['Specular IOR Level'].default_value = 1.0
-    p.inputs['Coat Weight'].default_value = 0.6
+    p.inputs['Coat Weight'].default_value = 0.65
     if clear:
         p.inputs['Transmission Weight'].default_value = 1.0
         p.inputs['IOR'].default_value = 1.45
@@ -401,48 +564,21 @@ def emit(name, color, strength):
     return m
 
 
-def hydrangea_mat():
-    """紫陽花の花房: 小さな花（4 枚の花びら）が集まった、ふくらんだ房。白に少し黄緑"""
-    m, t, p = new_mat('hydrangea')
-    geo = t.node('ShaderNodeNewGeometry')
-    pos = geo.outputs['Position']
-    vor = t.voronoi(vec=pos, scale=110.0, dim='3D')
-    rc = t.node('ShaderNodeSeparateColor')
-    t.link(vor[1], rc.inputs[0])
-    dome = t.maprange(vor[0], 0.0, 0.75, 1.0, 0.0)  # 1 つの花の中心ほど高い
-    lump = t.noise(pos, 22.0, 3)
-    col = t.ramp(rc.outputs[0], [(0.0, '#e8e7d6'), (0.45, '#e2e5cb'), (0.75, '#efeee2'), (1.0, '#d5ddb4')])
-    col = t.mix(t.maprange(dome, 0.0, 0.35, 0.35, 0.0), col, hexc('#a9b585'))
-    col = t.mix(t.maprange(lump, 0.3, 0.62, 0.3, 0.0), col, hexc('#9fae7c'))
-    set_in(t, p, 'Base Color', col)
-    p.inputs['Roughness'].default_value = 0.6
-    p.inputs['Specular IOR Level'].default_value = 0.3
-    p.inputs['Subsurface Weight'].default_value = 0.3
-    p.inputs['Subsurface Radius'].default_value = (0.02, 0.02, 0.015)
-    t.link(t.bump(t.math('ADD', dome, t.math('MULTIPLY', lump, 2.0)), 0.7, 0.012), p.inputs['Normal'])
-    return m
-
-
-def leaf_mat(name, base, vein, rough=0.45, variegate=None):
+def botanical_img_mat(name, fname, rough=0.48, sss=0.22, tint_attr=None):
+    """高精細アルファ付き葉・花弁マテリアル（botanical_textures.py が生成した PNG を使用）"""
     m, t, p = new_mat(name)
     uv = t.node('ShaderNodeUVMap', uv_map='UVMap')
-    U = t.xyz(uv.outputs['UV'])
-    # u: 葉の幅方向（-1..1）、v: 付け根→先（0..1）
-    mid = t.maprange(t.math('ABSOLUTE', U[0]), 0.0, 0.06, 1.0, 0.0)
-    vein_pat = t.math('SINE', t.math('MULTIPLY', t.math('SUBTRACT', U[1], t.math('MULTIPLY', t.math('ABSOLUTE', U[0]), 0.6)), 40.0))
-    side = t.maprange(vein_pat, 0.85, 1.0, 0.0, 0.5)
-    geo = t.node('ShaderNodeNewGeometry')
-    n = t.noise(geo.outputs['Position'], 30.0, 4)
-    col = t.mix(t.maprange(n, 0.3, 0.7, 0.0, 0.6), hexc(base), t.mix(0.35, hexc(base), hexc('#c8d89a'), 'SCREEN'))
-    if variegate:
-        edge = t.maprange(t.math('ABSOLUTE', U[0]), 0.62, 0.8, 0.0, 1.0)
-        col = t.mix(edge, col, hexc(variegate))
-    col = t.mix(t.math('MULTIPLY', t.math('MAXIMUM', mid, side), 0.6), col, hexc(vein))
+    tx = t.img(f'{BOTANICAL}/{fname}', uv.outputs['UV'])
+    col = tx.outputs['Color']
+    if tint_attr:
+        attr = t.node('ShaderNodeAttribute', attribute_name=tint_attr)
+        col = t.mix(0.45, col, t.mix(1.0, col, attr.outputs['Color'], 'MULTIPLY'))
     set_in(t, p, 'Base Color', col)
+    t.link(tx.outputs['Alpha'], p.inputs['Alpha'])
     p.inputs['Roughness'].default_value = rough
     p.inputs['Specular IOR Level'].default_value = 0.35
-    p.inputs['Subsurface Weight'].default_value = 0.15
-    t.link(t.bump(t.math('MAXIMUM', mid, side), -0.4, 0.004), p.inputs['Normal'])
+    p.inputs['Subsurface Weight'].default_value = sss
+    p.inputs['Subsurface Scale'].default_value = 0.008
     m.use_backface_culling = False
     return m
 
@@ -456,7 +592,7 @@ def sign_face_image():
     y = (ys + 0.5) / px_per_m - SIGN_H / 2
 
     def sdf(inset):
-        hw, hh, r = SIGN_W / 2 - inset, SIGN_H / 2 - inset, SIGN_R + inset * 0.2
+        hw, hh = SIGN_W / 2 - inset, SIGN_H / 2 - inset
         dx, dy = np.abs(x) - hw, np.abs(y) - hh
         rect = np.maximum(dx, dy)
         cx, cy = np.abs(x) - (SIGN_W / 2), np.abs(y) - (SIGN_H / 2)
@@ -466,10 +602,8 @@ def sign_face_image():
     rng = np.random.default_rng(3)
     base = np.array(hexc('#efe6d0')[:3])
     img = np.ones((h, w, 3)) * base
-    # 塗りのむら（ごく弱い）と刷毛目（横）
     lo = rng.random((h // 40 + 2, w // 40 + 2))
-    from numpy import kron
-    blot = kron(lo, np.ones((40, 40)))[:h, :w]
+    blot = np.kron(lo, np.ones((40, 40)))[:h, :w]
     k = 9
     for _ in range(2):
         blot = (blot + np.roll(blot, k, 0) + np.roll(blot, -k, 0) + np.roll(blot, k, 1) + np.roll(blot, -k, 1)) / 5
@@ -481,10 +615,9 @@ def sign_face_image():
     ink = np.array(hexc('#3b2b21')[:3])
     a = np.where(line, 1.0, soft)[..., None]
     img = img * (1 - a) + ink * a
-    # 縁の近くは少し暗く（板の面取りの陰）
     edge = np.clip(-sdf(0.0) / 0.01, 0, 1)[..., None]
     img *= 0.88 + 0.12 * edge
-    rgba = np.concatenate([img, np.ones((h, w, 1))], -1)[::-1]  # Blender の画像は下から
+    rgba = np.concatenate([img, np.ones((h, w, 1))], -1)[::-1]
     im = bpy.data.images.new('sign_face', w, h, alpha=False, float_buffer=True)
     im.colorspace_settings.name = 'Linear Rec.709'
     im.pixels.foreach_set(rgba.astype(np.float32).ravel())
@@ -502,42 +635,53 @@ def sign_mat():
     t.link(uv.outputs['UV'], tx.inputs['Vector'])
     t.link(tx.outputs['Color'], p.inputs['Base Color'])
     p.inputs['Roughness'].default_value = 0.42
-    p.inputs['Coat Weight'].default_value = 0.2
+    p.inputs['Coat Weight'].default_value = 0.18
     geo = t.node('ShaderNodeNewGeometry')
     t.link(t.bump(t.noise(geo.outputs['Position'], 400.0, 4), 0.04, 0.001), p.inputs['Normal'])
     return m
 
 
 M = {
-    'shingle': shingle_wall(),
-    'asphalt': asphalt(),
-    'trim': plain('trim', '#f3f1ea', 0.48, bump=0.04, bump_scale=260, noise_amt=0.15, noise_scale=3, color2='#ebe8df'),
-    'door': plain('door_paint', '#f5f4ef', 0.32, bump=0.03, bump_scale=300, coat=0.2),
+    'wall_core': plain('wall_core', '#2c2219', 0.95, ao_str=0.2),  # 杉板の隙間の奥に見える暗い下地
+    'shingle': weathered_cedar_shingle_mat(),
+    'slate': slate_roof_mat(),
+    'trim': painted_trim_mat('trim', '#ede8dc', '#ddd6c7', 0.52),
+    'door': painted_trim_mat('door_paint', '#f1eee6', '#e3dfd4', 0.34),
     'glass': glass(),
     'clear': glass('clear_glass', clear=True),
-    'black': plain('black_metal', '#161616', 0.42, metal=0.7, noise_amt=0.2, noise_scale=40, color2='#232220'),
-    'copper': plain('copper', '#b4643a', 0.32, metal=1.0, noise_amt=0.35, noise_scale=9, color2='#c98252'),
-    'bronze': plain('bronze', '#4e3d2d', 0.38, metal=0.85, noise_amt=0.3, noise_scale=30, color2='#6a5440'),
-    'planter': plain('planter', '#1c1c1c', 0.5, bump=0.05, bump_scale=120, noise_amt=0.2, noise_scale=20, color2='#262626'),
-    'soil': plain('soil', '#2b2018', 0.95, bump=0.4, bump_scale=60, noise_amt=0.4, noise_scale=40, color2='#3b2c20'),
-    'concrete': plain('concrete', '#a19d95', 0.9, bump=0.15, bump_scale=60, noise_amt=0.35, noise_scale=8, color2='#8f8b84'),
-    'bulb': emit('bulb', '#ffcf8a', 18.0),
-    'steps': pbr('steps', 'japanese_cedar_planks', 1.0, '#a8865f', 0.45, normal=0.8, bright=0.95),
-    'fence': pbr('fence', 'weathered_planks', 0.8, '#8c857a', 0.7, normal=1.0),
-    'lawn': pbr('lawn', 'leafy_grass', 0.45, '#5d8f2c', 0.55, normal=1.0, bright=1.05),
-    'pavers': pavers(),
-    'mulch': mulch(),
+    'zinc': plain('zinc_metal', '#282b2e', 0.44, metal=0.82, noise_amt=0.22, noise_scale=22, color2='#3a3e42', ao_dist=0.12, ao_str=0.4),
+    'black': plain('black_metal', '#181818', 0.42, metal=0.78, noise_amt=0.2, noise_scale=35, color2='#282624', ao_dist=0.1, ao_str=0.35),
+    'copper': copper_patina_mat(),
+    'bronze': plain('bronze', '#4d3b2b', 0.36, metal=0.86, noise_amt=0.3, noise_scale=28, color2='#6b543e', ao_dist=0.08, ao_str=0.4),
+    'stone_planter': pbr('stone_planter', 'white_plaster_rough_01', 1.4, '#6d6960', 0.72, rough=0.82, normal=0.75, ao_dist=0.14, ao_str=0.48, moss_z=G + 0.18),
+    'stone_wall': pbr('stone_wall', 'mossy_stone_wall', 0.78, '#958f82', 0.28, normal=1.1, ao_dist=0.18, ao_str=0.42, moss_z=G + 0.22),
+    'soil': pbr('soil', 'leaves_forest_ground', 1.8, '#36281c', 0.55, rough=0.96, normal=0.9),
+    'mulch': pbr('mulch', 'leaves_forest_ground', 0.75, '#4c3927', 0.30, rough=0.95, normal=1.0, ao_dist=0.22, ao_str=0.40),
+    'bulb': emit('bulb', '#ffd394', 20.0),
+    'steps': pbr('steps', 'old_planks_02', 0.9, '#9f7d58', 0.42, normal=0.9, bright=0.92, ao_dist=0.16, ao_str=0.40),
+    'split_rail': split_rail_mat(),
+    'board_fence': board_fence_mat(),
+    'lawn': lawn_mat(),
+    'flagstone': flagstone_mat(),
     'sign_face': sign_mat(),
     'sign_edge': plain('sign_edge', '#3a2b20', 0.5),
-    'hydrangea': hydrangea_mat(),
-    'hleaf': leaf_mat('hydrangea_leaf', '#264d21', '#3f6a32', 0.55),
-    'hosta': leaf_mat('hosta_leaf', '#3f6e33', '#5f8a45', 0.5, variegate='#c7cf8a'),
-    'box_leaf': leaf_mat('boxwood_leaf', '#2b4f22', '#36602b', 0.5),
-    'ink': plain('vane_black', '#121212', 0.5, metal=0.6),
+    'ink': plain('vane_black', '#141414', 0.45, metal=0.72),
+    # 植物用（高精細アルファテクスチャ＋頂点色ライティング対応）
+    'hyd_leaf': botanical_img_mat('hyd_leaf', 'hydrangea_leaf.png', rough=0.44, sss=0.18, tint_attr='leaf_tint'),
+    'hyd_floret': botanical_img_mat('hyd_floret', 'hydrangea_floret.png', rough=0.58, sss=0.35, tint_attr='leaf_tint'),
+    'hosta_leaf': botanical_img_mat('hosta_leaf', 'hosta_leaf.png', rough=0.42, sss=0.16, tint_attr='leaf_tint'),
+    'ivy_leaf': botanical_img_mat('ivy_leaf', 'ivy_leaf.png', rough=0.36, sss=0.12, tint_attr='leaf_tint'),
+    'rose_bloom': botanical_img_mat('rose_bloom', 'rose_bloom.png', rough=0.55, sss=0.32, tint_attr='leaf_tint'),
+    'delph_flower': botanical_img_mat('delph_flower', 'delphinium_flower.png', rough=0.55, sss=0.30, tint_attr='leaf_tint'),
+    'stem_green': plain('stem_green', '#3f5a30', 0.68, bump=0.12, bump_scale=120, ao_str=0.35),
+    'woody_stem': plain('woody_stem', '#544332', 0.85, bump=0.25, bump_scale=100, ao_str=0.40),
+    'lav_leaf': plain('lav_leaf', '#6f8468', 0.72, noise_amt=0.15, noise_scale=40, color2='#889c80', ao_str=0.35),
+    'lav_bloom': plain('lav_bloom', '#7962a8', 0.62, noise_amt=0.22, noise_scale=80, color2='#9b84c8', ao_str=0.32),
+    'box_leaf': plain('box_leaf', '#2d5224', 0.50, noise_amt=0.18, noise_scale=35, color2='#446e34', ao_str=0.42),
 }
 
 
-# ---------------- 形の部品 ----------------
+# ---------------- 形状ヘルパー ----------------
 def mesh_obj(name, bm, mats, group):
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
@@ -562,7 +706,6 @@ def box(name, x0, x1, y0, y1, z0, z1, mat, group='Front', bevel=0.0):
 
 
 def prism(name, pts, z0, z1, mat, group, axis='z'):
-    """多角形（xy）を z0..z1 に押し出す。axis='y' なら多角形を xz に置いて y 方向へ"""
     bm = bmesh.new()
     if axis == 'z':
         vs = [bm.verts.new((x, y, z0)) for x, y in pts]
@@ -618,12 +761,11 @@ def join(objs, name):
     return o
 
 
-def tube(name, pts, r, mat, group):
-    """点を通る細い管（ランタンの腕など）"""
+def tube(name, pts, r, mat, group, res=6):
     cu = bpy.data.curves.new(name, 'CURVE')
     cu.dimensions = '3D'
     cu.bevel_depth = r
-    cu.bevel_resolution = 4
+    cu.bevel_resolution = res
     sp = cu.splines.new('BEZIER')
     sp.bezier_points.add(len(pts) - 1)
     for bp, p in zip(sp.bezier_points, pts):
@@ -640,35 +782,7 @@ def tube(name, pts, r, mat, group):
     return link(mo, group)
 
 
-# ================= 建物 =================
-ZW0 = -0.30  # 外壁の下端（土台の上）
-ZF = 2.84  # 外壁の上端（幕板の下）
-
-
-def wall_pieces(name, rects, axis, plane0, plane1, group):
-    """壁を、開口を避けた長方形の板の集まりとして作る。rects は (a0, a1, z0, z1)。axis='x' なら a は x"""
-    objs = []
-    for i, (a0, a1, z0, z1) in enumerate(rects):
-        if axis == 'x':
-            objs.append(box(f'{name}{i}', a0, a1, plane0, plane1, z0, z1, 'shingle', group))
-        else:
-            objs.append(box(f'{name}{i}', plane0, plane1, a0, a1, z0, z1, 'shingle', group))
-    return join(objs, name)
-
-
-# 正面（扉の穴）
-wall_pieces('wall_front', [(XL, DL, ZW0, H), (DR, XR, ZW0, H), (DL, DR, DH, H), (DL, DR, ZW0, 0.0)], 'x', YF, YF + T, 'Front')
-# 左（窓の穴）。名前は interior.py が参照する
-wy0, wy1 = WIN_Y - WIN_W / 2, WIN_Y + WIN_W / 2
-wz0, wz1 = WIN_Z - WIN_H / 2, WIN_Z + WIN_H / 2
-wall_pieces('wall_left', [(YF, wy0, ZW0, H), (wy1, YB, ZW0, H), (wy0, wy1, wz1, H), (wy0, wy1, ZW0, wz0)], 'y', XL, XL + T, 'Rest')
-wall_pieces('wall_right', [(YF, YB, ZW0, H)], 'y', XR - T, XR, 'Rest')
-wall_pieces('wall_back', [(XL, XR, ZW0, H)], 'x', YB - T, YB, 'Rest')
-
-
 def swap_xy(o):
-    """prism(axis='y') で作った形の x と y を入れ替える（多角形を yz に置き、x 方向へ押し出した形にする）。
-    入れ替えると裏返るので、面の向きを直す"""
     me = o.data
     for v in me.vertices:
         a, b, c = v.co
@@ -682,126 +796,580 @@ def swap_xy(o):
     return o
 
 
-def gable(name, x0, x1, group):
-    pts = [(YF, H), (YB, H), (YM, RIDGE + 0.05)]
-    return swap_xy(prism(name, pts, x0, x1, 'shingle', group, axis='y'))
+# ================= 1. 外壁（下地＋1枚ずつ厚みと反りを持つ 3D 杉シングル） =================
+ZW0 = -0.14  # 外壁の下端（自然石基礎の上の水切り位置）
+ZF = 2.84    # 外壁の上端（幕板の下）
 
 
-gable('gable_left', XL, XL + T, 'Rest')
-gable('gable_right', XR - T, XR, 'Rest')
+def wall_pieces(name, rects, axis, plane0, plane1, group, mat='wall_core'):
+    objs = []
+    for i, (a0, a1, z0, z1) in enumerate(rects):
+        if axis == 'x':
+            objs.append(box(f'{name}{i}', a0, a1, plane0, plane1, z0, z1, mat, group))
+        else:
+            objs.append(box(f'{name}{i}', plane0, plane1, a0, a1, z0, z1, mat, group))
+    return join(objs, name)
 
-# 白い見切り: 角の板、幕板、水切り（下端）、土台
-TR = 0.026  # 見切りの出
+
+# 暗い下地壁（板の隙間の奥から自然な影が覗くように、外面を 2mm だけ内側に引く）
+wall_pieces('wall_front', [(XL, DL, ZW0, H), (DR, XR, ZW0, H), (DL, DR, DH, H), (DL, DR, ZW0, 0.0)], 'x', YF + 0.002, YF + T, 'Front')
+wy0, wy1 = WIN_Y - WIN_W / 2, WIN_Y + WIN_W / 2
+wz0, wz1 = WIN_Z - WIN_H / 2, WIN_Z + WIN_H / 2
+# wall_left は interior.py の boolean cut が参照するため元の名前・範囲を保つ
+wall_pieces('wall_left', [(YF, wy0, ZW0, H), (wy1, YB, ZW0, H), (wy0, wy1, wz1, H), (wy0, wy1, ZW0, wz0)], 'y', XL + 0.002, XL + T, 'Rest')
+wall_pieces('wall_right', [(YF, YB, ZW0, H)], 'y', XR - T, XR - 0.002, 'Rest')
+wall_pieces('wall_back', [(XL, XR, ZW0, H)], 'x', YB - T, YB - 0.002, 'Rest')
+
+
+def gable_core(name, x0, x1, group):
+    pts = [(YF, H), (YB, H), (YM, RIDGE + 0.04)]
+    return swap_xy(prism(name, pts, x0, x1, 'wall_core', group, axis='y'))
+
+
+gable_core('gable_left', XL + 0.002, XL + T, 'Rest')
+gable_core('gable_right', XR - T, XR - 0.002, 'Rest')
+
+# 3D 杉シングル生成: 1枚ずつ幅・厚み・反り・色味・木目 UV オフセットが異なる実形状
+CEDAR_TONES = [
+    (0.84, 0.67, 0.54, 1.0),  # 落ち着いた赤杉
+    (0.95, 0.82, 0.68, 1.0),  # 温かなハニー杉
+    (0.76, 0.66, 0.58, 1.0),  # 日焼けした灰褐色
+    (0.88, 0.75, 0.62, 1.0),  # 自然な中間色
+    (0.70, 0.56, 0.46, 1.0),  # 深い古杉
+    (0.92, 0.85, 0.76, 1.0),  # 銀化し始めた淡い杉
+]
+
+
+def add_tapered_board(bm, uvl, clayer, p00, p10, p11, p01, nrm, t_bot, t_top, uv_off, uv_sc, tone):
+    """下端が厚く(t_bot)上端が薄い(t_top)テーパー板を bmesh に追加"""
+    b00, b10, b11, b01 = p00, p10, p11, p01
+    f00 = p00 + nrm * t_bot
+    f10 = p10 + nrm * t_bot
+    f11 = p11 + nrm * t_top
+    f01 = p01 + nrm * t_top
+    vs = [bm.verts.new(p) for p in (b00, b10, b11, b01, f00, f10, f11, f01)]
+    # 表面・下端（影を落とす重要なエッジ）・左右側面・上端（裏面は壁に密着して見えないため省略して軽量化）
+    fspecs = [
+        (4, 5, 6, 7),  # 表
+        (0, 1, 5, 4),  # 下端（厚み）
+        (1, 2, 6, 5),  # 右側面
+        (3, 0, 4, 7),  # 左側面
+        (7, 6, 2, 3),  # 上端
+    ]
+    w = (p10 - p00).length
+    h = (p01 - p00).length
+    # japanese_cedar_planks は縦木目（14 列の縦板）なので u=幅（1 板の内側 0.048 幅以内に収め横目地を消す）, v=縦木目
+    du = min(0.046, w * uv_sc * 0.22)
+    dv = h * uv_sc
+    uv_face = [
+        (uv_off[0], uv_off[1]),
+        (uv_off[0] + du, uv_off[1]),
+        (uv_off[0] + du, uv_off[1] + dv),
+        (uv_off[0], uv_off[1] + dv),
+    ]
+    for fi, idx in enumerate(fspecs):
+        f = bm.faces.new([vs[i] for i in idx])
+        for li, lp in enumerate(f.loops):
+            lp[clayer] = tone
+            if fi == 0:
+                lp[uvl].uv = uv_face[li]
+            else:
+                lp[uvl].uv = (uv_off[0] + 0.05 * (li % 2), uv_off[1] + 0.05 * (li // 2))
+
+
+def build_shingle_wall(name, axis, plane, out_dir, u_range_fn, z0, z1, holes, group, seed=1, ch=0.165):
+    """1 面ぶんの 3D 杉シングル外壁を組み立てる。
+    axis='x': 面は y=plane（u は x）, axis='y': 面は x=plane（u は y）。
+    out_dir: 外向き法線符号 (-1 or +1)。
+    u_range_fn(z): 高さ z における有効な (u_min, u_max) を返す（妻壁やドーマー側面にもそのまま対応）。
+    holes: 避ける矩形リスト [(u0, u1, hz0, hz1)]。
+    """
+    rnd = random.Random(seed)
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new('UVMap')
+    clayer = bm.loops.layers.color.new('piece_tint')
+    nrm = Vector((0, out_dir, 0)) if axis == 'x' else Vector((out_dir, 0, 0))
+
+    def pt(u, z):
+        return Vector((u, plane, z)) if axis == 'x' else Vector((plane, u, z))
+
+    row = 0
+    z = z0
+    while z < z1 - 0.005:
+        zb = z
+        zt = min(z + ch + 0.008, z1)  # 上の段と 8mm だけ重なる
+        u_lo, u_hi = u_range_fn((zb + zt) * 0.5)
+        u_lo_b, u_hi_b = u_range_fn(zb)
+        u_lo_t, u_hi_t = u_range_fn(zt)
+        if u_hi - u_lo < 0.02:
+            z += ch
+            row += 1
+            continue
+        # この段の有効区間から開口（holes）を差し引く
+        spans = [(min(u_lo_b, u_lo_t), max(u_hi_b, u_hi_t))]
+        for hu0, hu1, hz0, hz1 in holes:
+            if zt <= hz0 or zb >= hz1:
+                continue
+            new_spans = []
+            for sa, sb in spans:
+                if sb <= hu0 or sa >= hu1:
+                    new_spans.append((sa, sb))
+                else:
+                    if sa < hu0:
+                        new_spans.append((sa, hu0))
+                    if sb > hu1:
+                        new_spans.append((hu1, sb))
+            spans = new_spans
+
+        gap = 0.0042  # 板間の本物の隙間 4.2mm
+        for sa, sb in spans:
+            u = sa + (rnd.uniform(0.0, 0.06) if row % 2 else 0.0)
+            if u > sa + 0.015:
+                # 段頭の端板
+                spans_u = [(sa, min(u - gap, sb))]
+            else:
+                u = sa
+                spans_u = []
+            while u < sb - 0.01:
+                w = rnd.uniform(0.115, 0.225)
+                u2 = min(u + w, sb)
+                if sb - u2 < 0.045:
+                    u2 = sb
+                spans_u.append((u, u2 - (gap if u2 < sb else 0.0)))
+                u = u2
+            for ua, ub in spans_u:
+                if ub - ua < 0.012:
+                    continue
+                # 妻壁などの斜め輪郭に合わせて上下 4 隅をクリップ
+                ua_b = max(ua, u_lo_b)
+                ub_b = min(ub, u_hi_b)
+                ua_t = max(ua, u_lo_t)
+                ub_t = min(ub, u_hi_t)
+                if ub_b - ua_b < 0.008 or ub_t - ua_t < 0.008:
+                    continue
+                # 1枚ごとの自然な揺らぎ（下端高さ ±2.5mm、厚みと反りの微妙な差）
+                dz_b = rnd.uniform(-0.0025, 0.0025) if zb > z0 + 0.01 else 0.0
+                t_bot = rnd.uniform(0.0125, 0.0165)
+                t_top = rnd.uniform(0.0035, 0.0055)
+                # コーナー方向へ向きを揃えて面の表が必ず外を向くようにする
+                if (axis == 'x' and out_dir < 0) or (axis == 'y' and out_dir > 0):
+                    p00, p10 = pt(ua_b, zb + dz_b), pt(ub_b, zb + dz_b)
+                    p11, p01 = pt(ub_t, zt), pt(ua_t, zt)
+                else:
+                    p00, p10 = pt(ub_b, zb + dz_b), pt(ua_b, zb + dz_b)
+                    p11, p01 = pt(ua_t, zt), pt(ub_t, zt)
+                tone = rnd.choice(CEDAR_TONES)
+                # 微細な明度ブレ
+                mul = rnd.uniform(0.93, 1.07)
+                tone = (tone[0] * mul, tone[1] * mul, tone[2] * mul, 1.0)
+                # 14 枚の縦板のどこか 1 枚の板幅中央からサンプルし、板の中央に不自然な継ぎ目が出ないようにする
+                plank_i = rnd.randrange(14)
+                uv_off = (plank_i / 14.0 + 0.012, rnd.uniform(0.0, 0.72))
+                add_tapered_board(bm, uvl, clayer, p00, p10, p11, p01, nrm, t_bot, t_top, uv_off, 0.85, tone)
+        z += ch
+        row += 1
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj(name, bm, ['shingle'], group)
+
+
+# 4面の3D杉シングル（コーナー板の内側にきっちり収まる）
+build_shingle_wall('shingle_front', 'x', YF, -1, lambda z: (XL + 0.13, XR - 0.13), ZW0, ZF,
+                   [(DL - 0.11, DR + 0.11, -0.5, DH + 0.15)], 'Front', seed=101)
+build_shingle_wall('shingle_left', 'y', XL, -1, lambda z: (YF + 0.13, YB - 0.13), ZW0, ZF,
+                   [(wy0 - 0.09, wy1 + 0.09, wz0 - 0.05, wz1 + 0.11)], 'Rest', seed=102)
+build_shingle_wall('shingle_right', 'y', XR, 1, lambda z: (YF + 0.13, YB - 0.13), ZW0, ZF, [], 'Rest', seed=103)
+build_shingle_wall('shingle_back', 'x', YB, 1, lambda z: (XL + 0.13, XR - 0.13), ZW0, ZF, [], 'Rest', seed=104)
+
+# 左右の妻壁（三角）の 3D 杉シングル
+def gable_span(z):
+    dz = max(0.0, z - H)
+    half = max(0.0, (YM - YF) - dz / TANP)
+    return (YM - half, YM + half)
+
+
+vent_hole = [(YM - 0.27, YM + 0.27, RIDGE - 0.99, RIDGE - 0.58)]
+build_shingle_wall('shingle_gable_l', 'y', XL, -1, gable_span, H, RIDGE + 0.02, vent_hole, 'Rest', seed=105)
+build_shingle_wall('shingle_gable_r', 'y', XR, 1, gable_span, H, RIDGE + 0.02, vent_hole, 'Rest', seed=106)
+
+
+# ---------------- 自然石積みの基礎（フラットな灰色コンクリート箱を置き換え） ----------------
+def stone_foundation_side(name, axis, plane, out_dir, u0, u1, z0, z1, group, seed=201):
+    """角を面取りした不揃いの自然石ブロックを 2〜3 段積み上げた基礎腰回り"""
+    rnd = random.Random(seed)
+    bm = bmesh.new()
+    # 目地となる少し奥まったモルタル芯
+    core_w = abs(u1 - u0)
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        if axis == 'x':
+            v.co.x = (u0 + u1) / 2 + v.co.x * core_w
+            v.co.y = plane - out_dir * 0.02 + v.co.y * 0.08
+        else:
+            v.co.x = plane - out_dir * 0.02 + v.co.x * 0.08
+            v.co.y = (u0 + u1) / 2 + v.co.y * core_w
+        v.co.z = (z0 + z1) / 2 + v.co.z * (z1 - z0)
+    # 2段の自然石ブロック
+    rows = [(z0, (z0 + z1) * 0.52), ((z0 + z1) * 0.52, z1)]
+    for ri, (za, zb) in enumerate(rows):
+        u = u0
+        while u < u1 - 0.03:
+            w = rnd.uniform(0.24, 0.44)
+            u2 = min(u + w, u1)
+            if u1 - u2 < 0.14:
+                u2 = u1
+            gap = 0.011
+            ua, ub = u + gap * 0.5, u2 - gap * 0.5
+            z_lo, z_hi = za + 0.005, zb - 0.005
+            proj = rnd.uniform(0.016, 0.030)
+            cb = bmesh.new()
+            bmesh.ops.create_cube(cb, size=1.0)
+            for v in cb.verts:
+                if axis == 'x':
+                    v.co.x = (ua + ub) / 2 + v.co.x * (ub - ua)
+                    v.co.y = plane + out_dir * (proj * 0.5) + v.co.y * (proj + 0.03)
+                else:
+                    v.co.x = plane + out_dir * (proj * 0.5) + v.co.x * (proj + 0.03)
+                    v.co.y = (ua + ub) / 2 + v.co.y * (ub - ua)
+                v.co.z = (z_lo + z_hi) / 2 + v.co.z * (z_hi - z_lo)
+            bmesh.ops.bevel(cb, geom=list(cb.edges), offset=0.012, segments=2, affect='EDGES', profile=0.55)
+            # 石らしい微かな揺らぎ
+            for v in cb.verts:
+                v.co += Vector((rnd.uniform(-0.003, 0.003), rnd.uniform(-0.003, 0.003), rnd.uniform(-0.002, 0.002)))
+            me_tmp = bpy.data.meshes.new('st')
+            cb.to_mesh(me_tmp)
+            cb.free()
+            bm.from_mesh(me_tmp)
+            bpy.data.meshes.remove(me_tmp)
+            u = u2
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj(name, bm, ['stone_wall'], group)
+
+
+stone_foundation_side('foundation_front', 'x', YF, -1, XL - 0.02, XR + 0.02, G - 0.05, -0.15, 'Front', seed=201)
+stone_foundation_side('foundation_left', 'y', XL, -1, YF - 0.02, YB + 0.02, G - 0.05, -0.15, 'Rest', seed=202)
+stone_foundation_side('foundation_right', 'y', XR, 1, YF - 0.02, YB + 0.02, G - 0.05, -0.15, 'Rest', seed=203)
+stone_foundation_side('foundation_back', 'x', YB, 1, XL - 0.02, XR + 0.02, G - 0.05, -0.15, 'Rest', seed=204)
+
+# ---------------- 見切り（角板・多段モールディング幕板・水切り棚） ----------------
+TR = 0.032  # 3D シングル（最大 16.5mm）よりしっかり手前に出る見切り
 for (x, sx) in ((XL, 1), (XR, -1)):
     for (y, sy, grp) in ((YF, 1, 'Front'), (YB, -1, 'Rest')):
-        # 正面（または背面）側の板と、側面側の板
-        box('corner', min(x, x + sx * 0.14), max(x, x + sx * 0.14), min(y, y - sy * TR), max(y, y - sy * TR), -0.26, ZF, 'trim', grp, bevel=0.004)
-        box('corner', min(x, x - sx * TR), max(x, x - sx * TR), min(y, y + sy * 0.14), max(y, y + sy * 0.14), -0.26, ZF, 'trim', 'Rest', bevel=0.004)
-box('frieze_front', XL - TR, XR + TR, YF - TR, YF, ZF, H + 0.02, 'trim', 'Front', bevel=0.004)
-box('frieze_back', XL - TR, XR + TR, YB, YB + TR, ZF, H + 0.02, 'trim', 'Rest', bevel=0.004)
-box('frieze_left', XL - TR, XL, YF, YB, ZF, H + 0.02, 'trim', 'Rest', bevel=0.004)
-box('frieze_right', XR, XR + TR, YF, YB, ZF, H + 0.02, 'trim', 'Rest', bevel=0.004)
-box('watertable_front', XL - TR - 0.004, XR + TR + 0.004, YF - TR - 0.004, YF, -0.27, -0.12, 'trim', 'Front', bevel=0.004)
-box('watertable_back', XL - TR - 0.004, XR + TR + 0.004, YB, YB + TR + 0.004, -0.27, -0.12, 'trim', 'Rest', bevel=0.004)
-box('watertable_left', XL - TR - 0.004, XL, YF, YB, -0.27, -0.12, 'trim', 'Rest', bevel=0.004)
-box('watertable_right', XR, XR + TR + 0.004, YF, YB, -0.27, -0.12, 'trim', 'Rest', bevel=0.004)
-# 土台（コンクリート）: 室内の床（0）の下。扉の下は木の敷居
-box('foundation_front', XL + 0.01, XR - 0.01, YF + 0.008, YF + T, G - 0.05, -0.26, 'concrete', 'Front')
-box('foundation_rest', XL + 0.008, XR - 0.008, YF + T, YB - 0.008, G - 0.05, -0.26, 'concrete', 'Rest')
+        box('corner', min(x, x + sx * 0.145), max(x, x + sx * 0.145), min(y, y - sy * TR), max(y, y - sy * TR), -0.15, ZF, 'trim', grp, bevel=0.005)
+        box('corner', min(x, x - sx * TR), max(x, x - sx * TR), min(y, y + sy * 0.145), max(y, y + sy * 0.145), -0.15, ZF, 'trim', 'Rest', bevel=0.005)
+        # コーナーの細帯装飾（上下）
+        box('corner_cap', min(x - sx * TR - 0.006, x + sx * 0.152), max(x - sx * TR - 0.006, x + sx * 0.152),
+            min(y - sy * TR - 0.006, y + sy * 0.152), max(y - sy * TR - 0.006, y + sy * 0.152), ZF - 0.045, ZF, 'trim', grp, bevel=0.004)
+
+# 幕板（下段バンド＋主幕板＋上段モールディング）
+for (x0, x1, y0, y1, grp) in (
+    (XL - TR, XR + TR, YF - TR, YF, 'Front'),
+    (XL - TR, XR + TR, YB, YB + TR, 'Rest'),
+    (XL - TR, XL, YF, YB, 'Rest'),
+    (XR, XR + TR, YF, YB, 'Rest'),
+):
+    box('frieze', x0, x1, y0, y1, ZF, H + 0.03, 'trim', grp, bevel=0.004)
+# 正面と側面の幕板下段の細い見切り縁（影を落とす）
+box('frieze_bead_f', XL - TR - 0.008, XR + TR + 0.008, YF - TR - 0.012, YF - TR + 0.002, ZF - 0.025, ZF + 0.005, 'trim', 'Front', bevel=0.004)
+box('frieze_bead_l', XL - TR - 0.012, XL - TR + 0.002, YF - TR, YB + TR, ZF - 0.025, ZF + 0.005, 'trim', 'Rest', bevel=0.004)
+box('frieze_bead_r', XR + TR - 0.002, XR + TR + 0.012, YF - TR, YB + TR, ZF - 0.025, ZF + 0.005, 'trim', 'Rest', bevel=0.004)
+
+# 水切り棚（石積み基礎と杉シングルの境目: 2段の水切り＋傾斜ドリップエッジ）
+for (x0, x1, y0, y1, grp) in (
+    (XL - TR - 0.012, XR + TR + 0.012, YF - TR - 0.016, YF + 0.004, 'Front'),
+    (XL - TR - 0.012, XR + TR + 0.012, YB - 0.004, YB + TR + 0.016, 'Rest'),
+    (XL - TR - 0.016, XL + 0.004, YF - TR, YB + TR, 'Rest'),
+    (XR - 0.004, XR + TR + 0.016, YF - TR, YB + TR, 'Rest'),
+):
+    box('watertable', x0, x1, y0, y1, -0.17, -0.11, 'trim', grp, bevel=0.006)
+    box('watertable_cap', x0 - 0.006, x1 + 0.006, y0 - 0.006, y1 + 0.006, -0.125, -0.10, 'trim', grp, bevel=0.004)
 
 
-# ---- 屋根（棟は x 方向。前後に下る） ----
-def roof_slab(name, side):
-    """side=-1: 正面側、+1: 奥側。上面に UV（m）を付け、上面はアスファルト、ほかの面は白"""
-    eave_y = (YF - OV) if side < 0 else (YB + OV)
-    z_eave = H + 0.02 - OV * TANP
-    x0, x1 = XL - RAKE, XR + RAKE
-    up = RT / math.cos(PITCH)
-    # 下面 4 点と上面 4 点（棟側は反対側の屋根と突き合わせるため少し越す）
-    over = 0.0
-    yr = YM + side * -over
-    lo = [(x0, eave_y, z_eave), (x1, eave_y, z_eave), (x1, yr, RIDGE), (x0, yr, RIDGE)]
-    hi = [(x, y, z + up) for x, y, z in lo]
-    bm = bmesh.new()
-    V = [bm.verts.new(p) for p in lo + hi]
-    faces = [
-        (4, 5, 6, 7),  # 上
-        (0, 3, 2, 1),  # 下
-        (0, 1, 5, 4),  # 軒先
-        (1, 2, 6, 5),
-        (2, 3, 7, 6),
-        (3, 0, 4, 7),
-    ]
-    F = [bm.faces.new([V[i] for i in f]) for f in faces]
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    uvl = bm.loops.layers.uv.new('UVMap')
-    slope_len = math.hypot(abs(yr - eave_y), RIDGE - z_eave)
-    for f in bm.faces:
-        for lp in f.loops:
-            p = lp.vert.co
-            s = math.hypot(p.y - eave_y, (p.z - up if lp.vert.index >= 4 else p.z) - z_eave)
-            lp[uvl].uv = (p.x, s)
-    F[0].material_index = 0
-    for f in F[1:]:
-        f.material_index = 1
-    return mesh_obj(name, bm, ['asphalt', 'trim'], 'Rest'), up, z_eave
-
-
-roof_f, UPT, Z_EAVE = roof_slab('roof_front', -1)
-roof_b, _, _ = roof_slab('roof_back', 1)
+# ================= 2. 屋根（3D 積層天然スレート・棟瓦・化粧垂木・水切り・雨樋・ドーマー・塔） =================
+UPT = RT / math.cos(PITCH)
+Z_EAVE = H + 0.02 - OV * TANP
+RIDGE_Z = RIDGE + UPT
 
 
 def roof_top(y):
-    """主屋根の上面の高さ（正面側の斜面）"""
+    """主屋根のデッキ上面高さ（正面側の斜面）"""
     return H + 0.02 + (y - YF) * TANP + UPT
 
 
-# 棟包み（屋根と同じ素材の細い帯）
-ridge_z = RIDGE + UPT
-bm = bmesh.new()
-bmesh.ops.create_cube(bm, size=1.0)
-for v in bm.verts:
-    v.co.x = CX + v.co.x * (XR - XL + 2 * RAKE)
-    v.co.y = YM + v.co.y * 0.26
-    v.co.z = ridge_z - 0.03 + (v.co.z + 0.5) * 0.06
-uvl = bm.loops.layers.uv.new('UVMap')
-for f in bm.faces:
-    for lp in f.loops:
-        lp[uvl].uv = (lp.vert.co.x, lp.vert.co.y * 3)
-mesh_obj('ridge_cap', bm, ['asphalt'], 'Rest')
+def roof_deck(name, side):
+    eave_y = (YF - OV) if side < 0 else (YB + OV)
+    x0, x1 = XL - RAKE, XR + RAKE
+    lo = [(x0, eave_y, Z_EAVE), (x1, eave_y, Z_EAVE), (x1, YM, RIDGE), (x0, YM, RIDGE)]
+    hi = [(x, y, z + UPT) for x, y, z in lo]
+    bm = bmesh.new()
+    V = [bm.verts.new(p) for p in lo + hi]
+    F = [bm.faces.new([V[i] for i in f]) for f in ((4, 5, 6, 7), (0, 3, 2, 1), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))]
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    uvl = bm.loops.layers.uv.new('UVMap')
+    for f in bm.faces:
+        for lp in f.loops:
+            p = lp.vert.co
+            s = math.hypot(p.y - eave_y, (p.z - UPT if lp.vert.index >= 4 else p.z) - Z_EAVE)
+            lp[uvl].uv = (p.x * 0.5, s * 0.5)
+    F[0].material_index = 0
+    for f in F[1:]:
+        f.material_index = 1
+    return mesh_obj(name, bm, ['slate', 'trim'], 'Roof')
 
-# 軒先の鼻隠し（白）とけらば（破風板）
+
+roof_deck('roof_deck_f', -1)
+roof_deck('roof_deck_b', 1)
+
+SLATE_TONES = [
+    (0.76, 0.80, 0.86, 1.0),  # ブルーグレーのスレート
+    (0.68, 0.71, 0.75, 1.0),  # 深いチャコール
+    (0.84, 0.85, 0.84, 1.0),  # 明るい風化スレート
+    (0.74, 0.74, 0.70, 1.0),  # わずかに温かみのある灰
+    (0.64, 0.68, 0.66, 1.0),  # わずかに苔を帯びた濃灰
+]
+
+
+def build_slate_slope(name, x0, x1, y_eave, z_eave, slope_len, pitch, side, group='Roof',
+                      course=0.165, tile_w=(0.24, 0.34), seed=301, hole=None):
+    """斜面の上に 1 枚ずつ重なり合う 3D 天然スレート瓦を並べる。
+    side=-1: 正面側（y が増えると上がる）, side=+1: 背面側（y が減ると上がる）。
+    hole: ドーマー下の切り欠き (hx0, hx1, hs0, hs1)（任意）。
+    """
+    rnd = random.Random(seed)
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new('UVMap')
+    clayer = bm.loops.layers.color.new('piece_tint')
+    # 斜面に沿って上がる単位ベクトルと、斜面外向きの法線
+    t_up = Vector((0, -side * math.cos(pitch), math.sin(pitch)))
+    n_out = Vector((0, side * math.sin(pitch), math.cos(pitch)))
+
+    def pt(x, s, lift=0.0):
+        return Vector((x, y_eave, z_eave)) + t_up * s + n_out * lift
+
+    row = 0
+    s = -0.025  # 軒先へ 2.5cm 突き出して水切りを作る
+    while s < slope_len - 0.02:
+        sb = s
+        st = min(s + course + 0.015, slope_len)
+        x = x0 + (rnd.uniform(0.08, 0.16) if row % 2 else 0.0)
+        xs = []
+        if x > x0 + 0.02:
+            xs.append((x0, x - 0.005))
+        else:
+            x = x0
+        while x < x1 - 0.02:
+            w = rnd.uniform(*tile_w)
+            x2 = min(x + w, x1)
+            if x1 - x2 < 0.08:
+                x2 = x1
+            xs.append((x, x2 - (0.005 if x2 < x1 else 0.0)))
+            x = x2
+        for xa, xb in xs:
+            if hole and xa > hole[0] and xb < hole[1] and sb > hole[2] and st < hole[3]:
+                continue
+            ds = rnd.uniform(-0.003, 0.003)
+            t_bot = rnd.uniform(0.013, 0.018)
+            t_top = 0.0035
+            if side < 0:
+                p00, p10 = pt(xa, sb + ds), pt(xb, sb + ds)
+                p11, p01 = pt(xb, st), pt(xa, st)
+            else:
+                p00, p10 = pt(xb, sb + ds), pt(xa, sb + ds)
+                p11, p01 = pt(xa, st), pt(xb, st)
+            tone = rnd.choice(SLATE_TONES)
+            mul = rnd.uniform(0.92, 1.08)
+            tone = (tone[0] * mul, tone[1] * mul, tone[2] * mul, 1.0)
+            uv_off = (rnd.uniform(0.0, 0.7), rnd.uniform(0.0, 0.7))
+            add_tapered_board(bm, uvl, clayer, p00, p10, p11, p01, n_out, t_bot, t_top, uv_off, 0.55, tone)
+        s += course
+        row += 1
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj(name, bm, ['slate'], group)
+
+
+MAIN_SLOPE_LEN = math.hypot(YM - (YF - OV), RIDGE - Z_EAVE)
+build_slate_slope('slate_front', XL - RAKE - 0.01, XR + RAKE + 0.01, YF - OV, Z_EAVE + UPT, MAIN_SLOPE_LEN, PITCH, -1, seed=301)
+build_slate_slope('slate_back', XL - RAKE - 0.01, XR + RAKE + 0.01, YB + OV, Z_EAVE + UPT, MAIN_SLOPE_LEN, PITCH, 1, seed=302)
+
+# 3D 棟瓦（重ね合わせた半丸／山形スレート棟包み）
+def build_ridge_tiles(name, x0, x1, ym, rz, group='Roof'):
+    rnd = random.Random(309)
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new('UVMap')
+    clayer = bm.loops.layers.color.new('piece_tint')
+    tile_l = 0.28
+    half_w = 0.145
+    h_arch = 0.085
+    thick = 0.016
+    x = x0 - 0.02
+    while x < x1 + 0.01:
+        x2 = min(x + tile_l + 0.025, x1 + 0.02)
+        # 5 点アーチ断面（左垂れ → 左肩 → 棟頂 → 右肩 → 右垂れ）
+        prof = [(-half_w, -0.055), (-half_w * 0.55, 0.025), (0.0, h_arch), (half_w * 0.55, 0.025), (half_w, -0.055)]
+        lift_e = 0.014  # 次の瓦に重なる端をわずかに上げる
+        ring0_o = [bm.verts.new((x, ym + py, rz + pz + lift_e)) for py, pz in prof]
+        ring0_i = [bm.verts.new((x, ym + py, rz + pz + lift_e - thick)) for py, pz in prof]
+        ring1_o = [bm.verts.new((x2, ym + py, rz + pz)) for py, pz in prof]
+        ring1_i = [bm.verts.new((x2, ym + py, rz + pz - thick)) for py, pz in prof]
+        tone = rnd.choice(SLATE_TONES)
+        u0 = rnd.uniform(0.0, 0.6)
+        for k in range(len(prof) - 1):
+            for quad in (
+                (ring0_o[k], ring1_o[k], ring1_o[k + 1], ring0_o[k + 1]),
+                (ring0_i[k + 1], ring1_i[k + 1], ring1_i[k], ring0_i[k]),
+            ):
+                f = bm.faces.new(quad)
+                f.smooth = True
+                for li, lp in enumerate(f.loops):
+                    lp[clayer] = tone
+                    lp[uvl].uv = (u0 + (li % 2) * 0.2, k * 0.15 + (li // 2) * 0.15)
+            # 重なり端の小口
+            for cap in (
+                (ring0_o[k], ring0_o[k + 1], ring0_i[k + 1], ring0_i[k]),
+                (ring1_i[k], ring1_i[k + 1], ring1_o[k + 1], ring1_o[k]),
+            ):
+                f = bm.faces.new(cap)
+                for lp in f.loops:
+                    lp[clayer] = tone
+                    lp[uvl].uv = (u0, 0.1)
+        x += tile_l
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj(name, bm, ['slate'], group)
+
+
+build_ridge_tiles('ridge_tiles', XL - RAKE, XR + RAKE, YM, RIDGE_Z + 0.01)
+
+# 軒先の鼻隠し・軒裏・破風板（けらば）＋工芸的な化粧垂木（rafter tails）
 for side, grp in ((-1, 'Front'), (1, 'Rest')):
     ey = (YF - OV) if side < 0 else (YB + OV)
-    y0, y1 = (ey - 0.03, ey) if side < 0 else (ey, ey + 0.03)
-    box('fascia', XL - RAKE - 0.03, XR + RAKE + 0.03, y0, y1, Z_EAVE - 0.12, Z_EAVE + UPT + 0.01, 'trim', grp, bevel=0.004)
-    # 軒裏（下から見える白い面）
-    box('soffit', XL - RAKE, XR + RAKE, min(ey, YF if side < 0 else YB), max(ey, YF if side < 0 else YB), Z_EAVE - 0.12, Z_EAVE - 0.1, 'trim', grp)
-for x0 in (XL - RAKE - 0.035, XR + RAKE):
+    y0, y1 = (ey - 0.032, ey) if side < 0 else (ey, ey + 0.032)
+    box('fascia', XL - RAKE - 0.035, XR + RAKE + 0.035, y0, y1, Z_EAVE - 0.13, Z_EAVE + UPT + 0.008, 'trim', grp, bevel=0.005)
+    # 鼻隠し上端のクラウンモールディングと金属水切りエッジ
+    box('fascia_crown', XL - RAKE - 0.04, XR + RAKE + 0.04, y0 - (0.016 if side < 0 else 0), y1 + (0.016 if side > 0 else 0),
+        Z_EAVE + UPT - 0.032, Z_EAVE + UPT + 0.012, 'trim', grp, bevel=0.004)
+    box('drip_edge', XL - RAKE - 0.038, XR + RAKE + 0.038, y0 - (0.024 if side < 0 else 0), y1 + (0.024 if side > 0 else 0),
+        Z_EAVE + UPT + 0.004, Z_EAVE + UPT + 0.024, 'zinc', 'Roof')
+    # 軒裏（壁までしっかり閉じる）
+    sy0, sy1 = (ey, YF) if side < 0 else (YB, ey)
+    box('soffit', XL - RAKE, XR + RAKE, sy0, sy1, Z_EAVE - 0.125, Z_EAVE - 0.10, 'trim', grp)
+    # 化粧垂木（軒下に等間隔で並ぶ、先を丸く切り欠いた垂木）
+    n_raf = 12
+    for k in range(n_raf):
+        rx = (XL + 0.12) + (XR - XL - 0.24) * k / (n_raf - 1)
+        # 垂木断面: 幅 5.5cm、高さ 11cm、先端が緩く斜めにカットされた工芸形状
+        y_in = YF + 0.01 if side < 0 else YB - 0.01
+        y_out = ey + (0.015 if side < 0 else -0.015)
+        pts = [
+            (y_in, Z_EAVE - 0.10),
+            (y_in, Z_EAVE - 0.21),
+            (y_out - side * 0.09, Z_EAVE - 0.205),
+            (y_out, Z_EAVE - 0.165),
+            (y_out, Z_EAVE - 0.10),
+        ]
+        swap_xy(prism('rafter_tail', pts, rx - 0.026, rx + 0.026, 'trim', grp, axis='y'))
+
+# 破風板（けらば）と軒先のコーニス返し（軒裏がペラペラの板に見えないよう側面を閉じる）
+for x0 in (XL - RAKE - 0.038, XR + RAKE):
     for side in (-1, 1):
         ey = (YF - OV) if side < 0 else (YB + OV)
-        # 斜めの板: 軒から棟まで
-        L = math.hypot(YM - ey, RIDGE - Z_EAVE)
+        L = math.hypot(YM - ey, RIDGE - Z_EAVE) + 0.04
         bm = bmesh.new()
         bmesh.ops.create_cube(bm, size=1.0)
         for v in bm.verts:
-            v.co.x = x0 + 0.0175 + v.co.x * 0.035
+            v.co.x = x0 + 0.019 + v.co.x * 0.038
             v.co.y = v.co.y * L
-            v.co.z = v.co.z * 0.2 + 0.02
+            v.co.z = v.co.z * 0.21 + 0.015
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=0.004, segments=2, affect='EDGES')
         ang = math.atan2(RIDGE - Z_EAVE, (YM - ey))
-        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(ang if side < 0 else ang, 3, 'X'))
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(ang, 3, 'X'))
         mid = Vector((0, (ey + YM) / 2, (Z_EAVE + RIDGE) / 2 + UPT * 0.5))
         bmesh.ops.translate(bm, verts=bm.verts, vec=mid)
-        for f in bm.faces:
-            f.smooth = False
         mesh_obj('rake', bm, ['trim'], 'Front' if (x0 < 0 and side < 0) else 'Rest')
+        # 破風の縁の金属水切り
+        bm2 = bmesh.new()
+        bmesh.ops.create_cube(bm2, size=1.0)
+        for v in bm2.verts:
+            v.co.x = x0 + 0.019 + v.co.x * 0.052
+            v.co.y = v.co.y * L
+            v.co.z = v.co.z * 0.024 + 0.125
+        bmesh.ops.rotate(bm2, verts=bm2.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(ang, 3, 'X'))
+        bmesh.ops.translate(bm2, verts=bm2.verts, vec=mid)
+        mesh_obj('rake_drip', bm2, ['zinc'], 'Roof')
+        # 軒先コーニス返し（妻側の軒下を立体的に閉じる箱）
+        box('eave_return', x0, x0 + 0.038, min(ey, YF if side < 0 else YB), max(ey, YF if side < 0 else YB),
+            Z_EAVE - 0.13, Z_EAVE + 0.05, 'trim', 'Rest', bevel=0.004)
 
-# ---- ドーマー（正面の斜面から立ち上がる、横長の窓の箱） ----
+# ---- 半丸の雨樋（暗亜鉛金属）＋受け金具＋左前コーナーの縦樋＆受け石 ----
+def build_half_round_gutter(name, x0, x1, yg, zg, side):
+    bm = bmesh.new()
+    rad = 0.055
+    thick = 0.006
+    segs = 10
+    prof_o, prof_i = [], []
+    for k in range(segs + 1):
+        a = math.pi + math.pi * k / segs  # 下半円
+        prof_o.append((math.cos(a) * rad, math.sin(a) * rad))
+        prof_i.append((math.cos(a) * (rad - thick), math.sin(a) * (rad - thick)))
+    # 内側巻き縁（ビード）
+    r0o = [bm.verts.new((x0, yg + py, zg + pz)) for py, pz in prof_o]
+    r1o = [bm.verts.new((x1, yg + py, zg + pz)) for py, pz in prof_o]
+    r0i = [bm.verts.new((x0, yg + py, zg + pz)) for py, pz in prof_i]
+    r1i = [bm.verts.new((x1, yg + py, zg + pz)) for py, pz in prof_i]
+    for k in range(segs):
+        bm.faces.new([r0o[k], r1o[k], r1o[k + 1], r0o[k + 1]]).smooth = True
+        bm.faces.new([r0i[k + 1], r1i[k + 1], r1i[k], r0i[k]]).smooth = True
+    # 両端の止め板（エンドキャップ）
+    bm.faces.new(r0o + r0i[::-1])
+    bm.faces.new(r1i + r1o[::-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh_obj(name, bm, ['zinc'], 'Roof')
+    # 受け金具（65cm ごと）
+    nb = max(4, int((x1 - x0) / 0.68))
+    for i in range(nb):
+        bx = x0 + 0.18 + (x1 - x0 - 0.36) * i / (nb - 1)
+        box('gutter_bracket', bx - 0.008, bx + 0.008, min(yg, yg - side * 0.08), max(yg, yg - side * 0.08),
+            zg - rad - 0.012, zg - rad + 0.006, 'zinc', 'Roof')
+        box('gutter_strap', bx - 0.01, bx + 0.01, yg - side * 0.075, yg - side * 0.055,
+            zg - rad - 0.012, zg + 0.03, 'zinc', 'Roof')
+
+
+GUT_Y_F = YF - OV - 0.088
+GUT_Z = Z_EAVE + UPT - 0.025
+build_half_round_gutter('gutter_front', XL - RAKE - 0.04, XR + RAKE + 0.04, GUT_Y_F, GUT_Z, -1)
+build_half_round_gutter('gutter_back', XL - RAKE - 0.04, XR + RAKE + 0.04, YB + OV + 0.088, GUT_Z, 1)
+
+# 左前コーナーの縦樋（集水桝 → S字エルボ → コーナー板に沿う竪管 → 留め金具 → 排水口 → 受け石）
+DX_PIPE = XL - TR - 0.045
+DY_PIPE = YF - TR - 0.042
+# 集水ホッパー
+box('hopper_top', DX_PIPE - 0.065, DX_PIPE + 0.065, GUT_Y_F - 0.06, GUT_Y_F + 0.06, GUT_Z - 0.16, GUT_Z - 0.02, 'zinc', 'Roof', bevel=0.008)
+# S 字エルボ（雨樋から壁コーナーへ優雅に寄せる）
+tube('downspout_elbow', [
+    (DX_PIPE, GUT_Y_F, GUT_Z - 0.15),
+    (DX_PIPE, GUT_Y_F + 0.08, GUT_Z - 0.28),
+    (DX_PIPE, DY_PIPE - 0.06, GUT_Z - 0.38),
+    (DX_PIPE, DY_PIPE, GUT_Z - 0.50),
+], 0.033, 'zinc', 'Roof', res=8)
+# 縦管本体
+cyl('downspout_main', DX_PIPE, DY_PIPE, (G + 0.18 + GUT_Z - 0.50) / 2, 0.032, (GUT_Z - 0.50) - (G + 0.18), 'zinc', 'Roof', 16)
+# 下端のエルボ（外へ逃がす）
+tube('downspout_shoe', [
+    (DX_PIPE, DY_PIPE, G + 0.22),
+    (DX_PIPE, DY_PIPE - 0.04, G + 0.12),
+    (DX_PIPE - 0.09, DY_PIPE - 0.11, G + 0.08),
+], 0.033, 'zinc', 'Roof', res=8)
+# 縦樋を壁へ留める金物バンド（3 箇所）
+for bz in (0.35, 1.35, 2.25):
+    cyl('pipe_strap', DX_PIPE, DY_PIPE, bz, 0.038, 0.028, 'black', 'Roof', 16)
+    box('pipe_tab', DX_PIPE, XL, DY_PIPE, DY_PIPE + 0.05, bz - 0.014, bz + 0.014, 'black', 'Roof')
+# 排水を受ける自然石スプラッシュブロック
+box('splash_stone', DX_PIPE - 0.36, DX_PIPE + 0.06, DY_PIPE - 0.26, DY_PIPE + 0.04, G - 0.02, G + 0.05, 'stone_wall', 'Yard', bevel=0.018)
+
+# ---- ドーマー（正面の屋根から立ち上がる横長ドーマー。妻壁の黒バグを完全修復し 3D 杉張り＋水切り板金） ----
 DX0, DX1 = -1.85, 2.3
-DYF = YF + 0.42  # ドーマーの前の面
-DZ1 = 4.42  # ドーマーの前の面の上端
+DYF = YF + 0.42
+DZ1 = 4.44
 D_PITCH = math.radians(14)
-DOV = 0.22
+DOV = 0.24
 d_base = roof_top(DYF) - 0.04
 
 
@@ -809,12 +1377,11 @@ def dormer_roof_z(y):
     return DZ1 + 0.02 + (y - (DYF - DOV)) * math.tan(D_PITCH)
 
 
-# ドーマーの屋根が主屋根に当たる位置（上面どうし）
 yy = DYF
 while dormer_roof_z(yy) + RT / math.cos(D_PITCH) > roof_top(yy) and yy < YM:
     yy += 0.005
-D_YEND = yy + 0.12  # 主屋根の中へ少し埋める
-# 前の面（白い板）。3 つの窓の穴を避けて板を並べる
+D_YEND = yy + 0.14
+
 DWW, DWH, DWX = 1.08, 0.36, (-1.32, 0.0, 1.32)
 WZc = (d_base + 0.09 + DZ1 - 0.2) / 2
 dcx = (DX0 + DX1) / 2
@@ -824,17 +1391,47 @@ pieces = [box('dormer_face', DX0, DX1, DYF, DYF + 0.1, d_base, WZc - DWH / 2, 't
 for i in range(0, len(xs_), 2):
     pieces.append(box('dormer_face', xs_[i], xs_[i + 1], DYF, DYF + 0.1, WZc - DWH / 2, WZc + DWH / 2, 'trim', 'Front'))
 join(pieces, 'dormer_face')
-# 両側の三角の壁（シングル）
-for x0, x1 in ((DX0, DX0 + 0.1), (DX1 - 0.1, DX1)):
+
+# ドーマー両側の三角の壁（コア＋3D杉シングル＋金属ステップフラッシング）
+def dormer_cheek_span(z):
+    # 下辺は主屋根斜面 roof_top(y)、上辺はドーマー屋根 dormer_roof_z(y)
+    # z に対応する y の範囲を厳密に計算
+    y_hi = min(D_YEND, YF + (z - (H + 0.02 + UPT) + 0.04) / TANP)
+    y_lo = max(DYF, (DYF - DOV) + (z - (DZ1 + 0.02)) / math.tan(D_PITCH)) if z > dormer_roof_z(DYF) else DYF
+    return (y_lo, y_hi)
+
+
+for x_plane, x_in, out_s, sd in ((DX0, DX0 + 0.10, -1, 108), (DX1, DX1 - 0.10, 1, 109)):
     pts = [(DYF, d_base), (D_YEND, roof_top(D_YEND) - 0.05), (D_YEND, dormer_roof_z(D_YEND)), (DYF, DZ1)]
-    swap_xy(prism('dormer_cheek', pts, x0, x1, 'shingle', 'Rest', axis='y'))
-# ドーマーの屋根
-bm = bmesh.new()
-dx0, dx1 = DX0 - 0.16, DX1 + 0.16
+    swap_xy(prism('dormer_cheek_core', pts, min(x_plane, x_in) + (0.002 if out_s < 0 else 0),
+                  max(x_plane, x_in) - (0.002 if out_s > 0 else 0), 'wall_core', 'Roof', axis='y'))
+    build_shingle_wall(f'dormer_shingle_{sd}', 'y', x_plane, out_s, dormer_cheek_span,
+                       d_base + 0.02, dormer_roof_z(D_YEND) - 0.01, [], 'Roof', seed=sd, ch=0.145)
+    # コーナー見切り柱と主屋根取り合いの鉛／亜鉛ステップフラッシング
+    box('dormer_corner', min(x_plane, x_plane + out_s * 0.024), max(x_plane, x_plane + out_s * 0.024),
+        DYF - 0.024, DYF + 0.08, d_base, DZ1, 'trim', 'Front', bevel=0.004)
+    # 屋根との取り合いフラッシング（斜めに沿う亜鉛板金）
+    L_fl = math.hypot(D_YEND - DYF, roof_top(D_YEND) - roof_top(DYF))
+    bm_fl = bmesh.new()
+    bmesh.ops.create_cube(bm_fl, size=1.0)
+    for v in bm_fl.verts:
+        v.co.x = x_plane + out_s * 0.032 + v.co.x * 0.085
+        v.co.y = v.co.y * (L_fl + 0.08)
+        v.co.z = v.co.z * 0.06
+    bmesh.ops.rotate(bm_fl, verts=bm_fl.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(PITCH, 3, 'X'))
+    bmesh.ops.translate(bm_fl, verts=bm_fl.verts, vec=(0, (DYF + D_YEND) / 2, (roof_top(DYF) + roof_top(D_YEND)) / 2 + 0.018))
+    mesh_obj('dormer_flashing', bm_fl, ['zinc'], 'Roof')
+
+# ドーマー前面下の水切り板金エプロン
+box('dormer_apron', DX0 - 0.04, DX1 + 0.04, DYF - 0.14, DYF + 0.01, d_base - 0.04, d_base + 0.01, 'zinc', 'Roof')
+
+# ドーマーの屋根（デッキ＋3D 天然スレート）
+dx0, dx1 = DX0 - 0.18, DX1 + 0.18
 y0, y1 = DYF - DOV, D_YEND
-up = RT / math.cos(D_PITCH)
+up_d = RT / math.cos(D_PITCH)
+bm = bmesh.new()
 lo = [(dx0, y0, dormer_roof_z(y0)), (dx1, y0, dormer_roof_z(y0)), (dx1, y1, dormer_roof_z(y1)), (dx0, y1, dormer_roof_z(y1))]
-hi = [(x, y, z + up) for x, y, z in lo]
+hi = [(x, y, z + up_d) for x, y, z in lo]
 V = [bm.verts.new(p) for p in lo + hi]
 F = [bm.faces.new([V[i] for i in f]) for f in ((4, 5, 6, 7), (0, 3, 2, 1), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))]
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -842,21 +1439,34 @@ uvl = bm.loops.layers.uv.new('UVMap')
 for f in bm.faces:
     for lp in f.loops:
         p = lp.vert.co
-        lp[uvl].uv = (p.x, (p.y - y0) / math.cos(D_PITCH))
+        lp[uvl].uv = (p.x * 0.5, (p.y - y0) / math.cos(D_PITCH) * 0.5)
 F[0].material_index = 0
 for f in F[1:]:
     f.material_index = 1
-mesh_obj('dormer_roof', bm, ['asphalt', 'trim'], 'Rest')
-box('dormer_fascia', dx0 - 0.03, dx1 + 0.03, y0 - 0.03, y0, dormer_roof_z(y0) - 0.14, dormer_roof_z(y0) + up + 0.01, 'trim', 'Front', bevel=0.004)
-for x in (dx0 - 0.03, dx1):
-    box('dormer_rake', x, x + 0.03, y0, DYF + 0.1, dormer_roof_z(y0) - 0.1, dormer_roof_z(DYF) + up + 0.01, 'trim', 'Front')
-# ドーマーの下端の見切り（屋根との取り合い）
-box('dormer_sill', DX0 - 0.02, DX1 + 0.02, DYF - 0.05, DYF + 0.02, d_base, d_base + 0.09, 'trim', 'Front', bevel=0.005)
-box('dormer_head', DX0 - 0.02, DX1 + 0.02, DYF - 0.045, DYF, DZ1 - 0.2, DZ1 - 0.12, 'trim', 'Front', bevel=0.004)
+mesh_obj('dormer_roof_deck', bm, ['slate', 'trim'], 'Roof')
+
+DORMER_SLOPE_LEN = (y1 - y0) / math.cos(D_PITCH)
+build_slate_slope('dormer_slate', dx0 - 0.01, dx1 + 0.01, y0, dormer_roof_z(y0) + up_d, DORMER_SLOPE_LEN, D_PITCH, -1,
+                  group='Roof', course=0.16, tile_w=(0.22, 0.30), seed=303)
+box('dormer_fascia', dx0 - 0.032, dx1 + 0.032, y0 - 0.032, y0, dormer_roof_z(y0) - 0.14, dormer_roof_z(y0) + up_d + 0.01, 'trim', 'Front', bevel=0.005)
+box('dormer_drip', dx0 - 0.036, dx1 + 0.036, y0 - 0.048, y0, dormer_roof_z(y0) + up_d + 0.002, dormer_roof_z(y0) + up_d + 0.022, 'zinc', 'Roof')
+for x in (dx0 - 0.032, dx1):
+    # ドーマー屋根の勾配（D_PITCH）に沿う斜めの破風板（水平棒になって三角の隙間が出ないよう正確に傾ける）
+    pts_dr = [
+        (y0 - 0.01, dormer_roof_z(y0) - 0.14),
+        (D_YEND, dormer_roof_z(D_YEND) - 0.14),
+        (D_YEND, dormer_roof_z(D_YEND) + up_d + 0.01),
+        (y0 - 0.01, dormer_roof_z(y0) + up_d + 0.01),
+    ]
+    swap_xy(prism('dormer_rake', pts_dr, x, x + 0.032, 'trim', 'Roof', axis='y'))
+# ドーマーの化粧小腕木（4 本）
+for bx in (DX0 + 0.12, dcx - 0.66, dcx + 0.66, DX1 - 0.12):
+    box('dormer_bracket', bx - 0.025, bx + 0.025, y0 + 0.02, DYF, dormer_roof_z(y0) - 0.22, dormer_roof_z(y0) - 0.12, 'trim', 'Front', bevel=0.004)
+box('dormer_sill', DX0 - 0.03, DX1 + 0.03, DYF - 0.06, DYF + 0.02, d_base, d_base + 0.095, 'trim', 'Front', bevel=0.006)
+box('dormer_head', DX0 - 0.03, DX1 + 0.03, DYF - 0.055, DYF, DZ1 - 0.20, DZ1 - 0.115, 'trim', 'Front', bevel=0.005)
 
 
-def window(name, xc, zc, w, h, y_face, cols, rows, group, axis='x', casing=0.08, depth=0.05):
-    """白い枠の窓（ガラスは奥、桟は手前）。axis='x' は正面（-y 向き）、'y' は左の側面（-x 向き）"""
+def window(name, xc, zc, w, h, y_face, cols, rows, group, axis='x', casing=0.08, depth=0.06):
     parts = []
 
     def B(a0, a1, d0, d1, z0, z1, mat, bev=0.0):
@@ -866,114 +1476,150 @@ def window(name, xc, zc, w, h, y_face, cols, rows, group, axis='x', casing=0.08,
             parts.append(box(name, y_face + d0, y_face + d1, xc + a0, xc + a1, z0, z1, mat, group, bevel=bev))
 
     hw, hh = w / 2, h / 2
-    # 外枠（壁より前へ出る）
     if casing > 0:
-        B(-hw - casing, -hw, -0.035, 0.0, zc - hh - 0.02, zc + hh + 0.02, 'trim', 0.004)
-        B(hw, hw + casing, -0.035, 0.0, zc - hh - 0.02, zc + hh + 0.02, 'trim', 0.004)
-        B(-hw - casing - 0.02, hw + casing + 0.02, -0.04, 0.0, zc + hh, zc + hh + casing, 'trim', 0.004)
-        B(-hw - casing - 0.03, hw + casing + 0.03, -0.06, 0.01, zc - hh - 0.055, zc - hh, 'trim', 0.004)
-    # 奥のガラス
+        B(-hw - casing, -hw, -0.038, 0.0, zc - hh - 0.02, zc + hh + 0.02, 'trim', 0.005)
+        B(hw, hw + casing, -0.038, 0.0, zc - hh - 0.02, zc + hh + 0.02, 'trim', 0.005)
+        B(-hw - casing - 0.025, hw + casing + 0.025, -0.045, 0.0, zc + hh, zc + hh + casing, 'trim', 0.005)
+        B(-hw - casing - 0.035, hw + casing + 0.035, -0.068, 0.01, zc - hh - 0.055, zc - hh, 'trim', 0.005)
+    # 反射する窓ガラス（奥に暗い室内箱を置いて奥行きを出す）
     B(-hw, hw, depth, depth + 0.01, zc - hh, zc + hh, 'glass')
-    # 障子（框）と桟
+    B(-hw, hw, depth + 0.02, depth + 0.05, zc - hh, zc + hh, 'wall_core')
     fw = 0.045
-    B(-hw, -hw + fw, depth - 0.035, depth, zc - hh, zc + hh, 'trim')
-    B(hw - fw, hw, depth - 0.035, depth, zc - hh, zc + hh, 'trim')
-    B(-hw, hw, depth - 0.035, depth, zc + hh - fw, zc + hh, 'trim')
-    B(-hw, hw, depth - 0.035, depth, zc - hh, zc - hh + fw, 'trim')
+    B(-hw, -hw + fw, depth - 0.035, depth, zc - hh, zc + hh, 'trim', 0.002)
+    B(hw - fw, hw, depth - 0.035, depth, zc - hh, zc + hh, 'trim', 0.002)
+    B(-hw, hw, depth - 0.035, depth, zc + hh - fw, zc + hh, 'trim', 0.002)
+    B(-hw, hw, depth - 0.035, depth, zc - hh, zc - hh + fw, 'trim', 0.002)
     for i in range(1, cols):
         a = -hw + w * i / cols
-        B(a - 0.011, a + 0.011, depth - 0.025, depth, zc - hh, zc + hh, 'trim')
+        B(a - 0.011, a + 0.011, depth - 0.026, depth, zc - hh, zc + hh, 'trim', 0.002)
     for j in range(1, rows):
         z = zc - hh + h * j / rows
-        B(-hw, hw, depth - 0.025, depth, z - 0.011, z + 0.011, 'trim')
-    # 窓の穴の内側（見込み）
+        B(-hw, hw, depth - 0.026, depth, z - 0.011, z + 0.011, 'trim', 0.002)
     B(-hw, hw, 0.0, depth, zc + hh - 0.01, zc + hh, 'trim')
     B(-hw - 0.005, -hw, 0.0, depth, zc - hh, zc + hh, 'trim')
     B(hw, hw + 0.005, 0.0, depth, zc - hh, zc + hh, 'trim')
     return join(parts, name)
 
 
-# ドーマーの 3 つの窓（1 列 6 枚のガラス）
-for i, xo in enumerate(DWX):
-    window('dormer_win', dcx + xo, WZc, DWW, DWH, DYF, 6, 1, 'Front', casing=0.07, depth=0.06)
+for xo in DWX:
+    window('dormer_win', dcx + xo, WZc, DWW, DWH, DYF, 6, 1, 'Front', casing=0.07, depth=0.065)
 
-# 左の側面の窓: 上に欄間（6 枚）、下に 3 枚の縦長の窓（それぞれ 2×3 の桟）
-TRANS_H = 0.36
-low_h = WIN_H - TRANS_H - 0.05
-# 窓の障子と桟は部屋の側（interior.py）が壁を貫いて作る。ここは外の枠だけ
-# 欄間と下の窓の間の横木、外の大きな枠
-for (a0, a1) in ((wy0 - 0.11, wy0), (wy1, wy1 + 0.11)):
-    box('win_casing', XL - 0.035, XL, a0, a1, wz0 - 0.02, wz1 + 0.02, 'trim', 'Rest', bevel=0.004)
-box('win_head', XL - 0.045, XL, wy0 - 0.13, wy1 + 0.13, wz1, wz1 + 0.12, 'trim', 'Rest', bevel=0.004)
-box('win_cap', XL - 0.07, XL, wy0 - 0.15, wy1 + 0.15, wz1 + 0.12, wz1 + 0.145, 'trim', 'Rest', bevel=0.004)
-box('win_sill', XL - 0.07, XL + 0.01, wy0 - 0.14, wy1 + 0.14, wz0 - 0.06, wz0, 'trim', 'Rest', bevel=0.005)
+# 左側面の窓の外枠（障子と桟は interior.py が作る）
+for (a0, a1) in ((wy0 - 0.115, wy0), (wy1, wy1 + 0.115)):
+    box('win_casing', XL - 0.042, XL + 0.002, a0, a1, wz0 - 0.02, wz1 + 0.02, 'trim', 'Rest', bevel=0.005)
+box('win_head', XL - 0.052, XL + 0.002, wy0 - 0.135, wy1 + 0.135, wz1, wz1 + 0.125, 'trim', 'Rest', bevel=0.005)
+box('win_cap', XL - 0.082, XL + 0.002, wy0 - 0.16, wy1 + 0.16, wz1 + 0.125, wz1 + 0.155, 'trim', 'Rest', bevel=0.005)
+box('win_drip', XL - 0.086, XL, wy0 - 0.16, wy1 + 0.16, wz1 + 0.155, wz1 + 0.166, 'zinc', 'Rest')
+box('win_sill', XL - 0.078, XL + 0.01, wy0 - 0.145, wy1 + 0.145, wz0 - 0.062, wz0, 'trim', 'Rest', bevel=0.006)
 
 
-# ---- 妻の換気口（左右の三角の上の方） ----
-def vent(x_face, sign_x):
+# ---- 妻の換気口（左右とも正しく外側へ傾いたルーバー羽根） ----
+def vent(x_face, out_s):
     parts = []
     y0, y1 = YM - 0.24, YM + 0.24
-    z0, z1 = RIDGE - 0.95, RIDGE - 0.62
-    xo = x_face + sign_x * -0.03
-    parts.append(box('vent', min(x_face, xo), max(x_face, xo), y0 - 0.05, y1 + 0.05, z0 - 0.05, z1 + 0.05, 'trim', 'Rest', bevel=0.004))
-    parts.append(box('vent', min(x_face, xo) - 0.002 * sign_x, max(x_face, xo) - 0.002 * sign_x, y0, y1, z0, z1, 'black', 'Rest'))
-    for k in range(6):
-        z = z0 + 0.02 + k * (z1 - z0 - 0.04) / 5
-        parts.append(box('vent', min(x_face, xo) - 0.01, max(x_face, xo), y0, y1, z - 0.008, z + 0.008, 'trim', 'Rest'))
-    join(parts, 'vent')
+    z0, z1 = RIDGE - 0.96, RIDGE - 0.60
+    xo = x_face + out_s * 0.042
+    xa, xb = min(x_face, xo), max(x_face, xo)
+    # 枠と雨避け笠木
+    parts.append(box('vent_frame', xa, xb, y0 - 0.055, y1 + 0.055, z0 - 0.05, z1 + 0.05, 'trim', 'Rest', bevel=0.005))
+    parts.append(box('vent_cap', xa - (0.02 if out_s < 0 else 0), xb + (0.02 if out_s > 0 else 0),
+                     y0 - 0.075, y1 + 0.075, z1 + 0.05, z1 + 0.08, 'trim', 'Rest', bevel=0.004))
+    # 奥の暗い開口
+    parts.append(box('vent_back', xa + (0.004 if out_s < 0 else -0.004), xb + (0.004 if out_s < 0 else -0.004),
+                     y0, y1, z0, z1, 'black', 'Rest'))
+    # 35 度下向きのルーバー羽根（左右どちらも正しく外側へ突き出す）
+    for k in range(7):
+        z = z0 + 0.025 + k * (z1 - z0 - 0.05) / 6
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=1.0)
+        for v in bm.verts:
+            v.co.x = v.co.x * 0.036
+            v.co.y = (y0 + y1) / 2 + v.co.y * (y1 - y0)
+            v.co.z = v.co.z * 0.011
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, (y0 + y1) / 2, 0), matrix=Matrix.Rotation(out_s * math.radians(32), 3, 'Y'))
+        bmesh.ops.translate(bm, verts=bm.verts, vec=(x_face + out_s * 0.030, 0, z))
+        parts.append(mesh_obj('vent_slat', bm, ['trim'], 'Rest'))
+    join(parts, f'vent_{"l" if out_s < 0 else "r"}')
 
 
-vent(XL, 1)
-vent(XR, -1)
+vent(XL, -1)
+vent(XR, 1)
 
-# ---- 屋根の上の塔（キューポラ）と風見鶏 ----
+# ---- 屋根の上の塔（キューポラ: 金属フラッシング・縦ハゼ緑青銅屋根・鍛鉄風見鶏） ----
 CUX, CUY = CX + 0.62, YM
-cb = 0.36  # 半幅
-cz0 = RIDGE - 0.4
-cz1 = ridge_z + 0.42  # 下の箱の上端
-parts = [box('cupola_base', CUX - cb, CUX + cb, CUY - cb, CUY + cb, cz0, cz1, 'trim', 'Rest', bevel=0.006)]
-parts.append(box('cupola_band', CUX - cb - 0.025, CUX + cb + 0.025, CUY - cb - 0.025, CUY + cb + 0.025, cz1 - 0.04, cz1 + 0.02, 'trim', 'Rest', bevel=0.005))
-lz0, lz1 = cz1 + 0.02, cz1 + 0.5
+cb = 0.37
+cz0 = RIDGE - 0.42
+cz1 = RIDGE_Z + 0.44
+parts = [
+    box('cupola_base', CUX - cb, CUX + cb, CUY - cb, CUY + cb, cz0, cz1, 'trim', 'Roof', bevel=0.006),
+    # 棟に跨がる亜鉛フラッシングカラー
+    box('cupola_flash', CUX - cb - 0.04, CUX + cb + 0.04, CUY - cb - 0.04, CUY + cb + 0.04, RIDGE_Z - 0.04, RIDGE_Z + 0.06, 'zinc', 'Roof', bevel=0.005),
+    box('cupola_band', CUX - cb - 0.032, CUX + cb + 0.032, CUY - cb - 0.032, CUY + cb + 0.032, cz1 - 0.05, cz1 + 0.025, 'trim', 'Roof', bevel=0.006),
+]
+lz0, lz1 = cz1 + 0.025, cz1 + 0.54
 lb = cb - 0.03
-parts.append(box('cupola_post', CUX - lb, CUX + lb, CUY - lb, CUY + lb, lz0, lz1, 'trim', 'Rest'))
-# 4 面の窓（格子）。ガラスは面の少し奥
+parts.append(box('cupola_post', CUX - lb, CUX + lb, CUY - lb, CUY + lb, lz0, lz1, 'trim', 'Roof'))
+# 四隅の付け柱（ピラスター）
+for sx in (-1, 1):
+    for sy in (-1, 1):
+        parts.append(box('cupola_pil', CUX + sx * lb - 0.04, CUX + sx * lb + 0.04, CUY + sy * lb - 0.04, CUY + sy * lb + 0.04, lz0, lz1, 'trim', 'Roof', bevel=0.004))
 for ang in range(4):
     R = Matrix.Rotation(ang * math.pi / 2, 4, 'Z')
     for (a0, a1, d0, d1, z0, z1, mat) in (
-        (-lb + 0.07, lb - 0.07, -lb - 0.001, -lb + 0.02, lz0 + 0.06, lz1 - 0.06, 'glass'),
-        (-lb + 0.07, lb - 0.07, -lb - 0.012, -lb, lz0 + 0.06, lz0 + 0.085, 'trim'),
-        (-lb + 0.07, lb - 0.07, -lb - 0.012, -lb, lz1 - 0.085, lz1 - 0.06, 'trim'),
-        (-0.012, 0.012, -lb - 0.012, -lb, lz0 + 0.06, lz1 - 0.06, 'trim'),
-        (-lb + 0.07, lb - 0.07, -lb - 0.012, -lb, (lz0 + lz1) / 2 - 0.01, (lz0 + lz1) / 2 + 0.01, 'trim'),
+        (-lb + 0.07, lb - 0.07, -lb - 0.002, -lb + 0.02, lz0 + 0.06, lz1 - 0.06, 'glass'),
+        (-lb + 0.07, lb - 0.07, -lb - 0.016, -lb, lz0 + 0.06, lz0 + 0.088, 'trim'),
+        (-lb + 0.07, lb - 0.07, -lb - 0.016, -lb, lz1 - 0.088, lz1 - 0.06, 'trim'),
+        (-0.012, 0.012, -lb - 0.016, -lb, lz0 + 0.06, lz1 - 0.06, 'trim'),
+        (-lb + 0.07, lb - 0.07, -lb - 0.016, -lb, (lz0 + lz1) / 2 - 0.011, (lz0 + lz1) / 2 + 0.011, 'trim'),
     ):
-        o = box('cupola_win', a0, a1, d0, d1, z0, z1, mat, 'Rest')
-        o.data.transform(Matrix.Translation((CUX, CUY, 0)) @ R @ Matrix.Translation((0, 0, 0)))
-        # create at origin then rotate: box() put coordinates absolute; shift to cupola-centered
+        o = box('cupola_win', a0, a1, d0, d1, z0, z1, mat, 'Roof')
+        o.data.transform(Matrix.Translation((CUX, CUY, 0)) @ R)
         parts.append(o)
-# 上の軒（コーニス）
-parts.append(box('cupola_cornice', CUX - cb - 0.05, CUX + cb + 0.05, CUY - cb - 0.05, CUY + cb + 0.05, lz1, lz1 + 0.07, 'trim', 'Rest', bevel=0.008))
+# 2 段のクラウンコーニス
+parts.append(box('cupola_cornice1', CUX - cb - 0.03, CUX + cb + 0.03, CUY - cb - 0.03, CUY + cb + 0.03, lz1, lz1 + 0.04, 'trim', 'Roof', bevel=0.006))
+parts.append(box('cupola_cornice2', CUX - cb - 0.068, CUX + cb + 0.068, CUY - cb - 0.068, CUY + cb + 0.068, lz1 + 0.035, lz1 + 0.09, 'trim', 'Roof', bevel=0.008))
 join(parts, 'cupola')
-# 銅の屋根（四角錐）
-rz0 = lz1 + 0.07
+
+# 銅の反り屋根（ベルキャスト曲面＋4隅と各面の縦ハゼ立ち上がりリブ）
+rz0 = lz1 + 0.09
 bm = bmesh.new()
-rb = cb + 0.1
-base = [bm.verts.new((CUX + sx * rb, CUY + sy * rb, rz0)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-mid = [bm.verts.new((CUX + sx * rb * 0.55, CUY + sy * rb * 0.55, rz0 + 0.2)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-apex = bm.verts.new((CUX, CUY, rz0 + 0.5))
-for i in range(4):
-    j = (i + 1) % 4
-    bm.faces.new([base[i], base[j], mid[j], mid[i]])
-    bm.faces.new([mid[i], mid[j], apex])
-bm.faces.new(base[::-1])
+rb = cb + 0.115
+levels = [
+    (rb, 0.0),
+    (rb * 0.72, 0.12),
+    (rb * 0.48, 0.27),
+    (rb * 0.24, 0.42),
+    (0.035, 0.54),
+]
+rings = [[bm.verts.new((CUX + sx * r, CUY + sy * r, rz0 + dz)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))] for r, dz in levels]
+for li in range(len(rings) - 1):
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new([rings[li][i], rings[li][j], rings[li + 1][j], rings[li + 1][i]]).smooth = True
+bm.faces.new(rings[0][::-1])
+bm.faces.new(rings[-1])
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-mesh_obj('cupola_roof', bm, ['copper'], 'Rest')
-vz = rz0 + 0.5
-sphere('vane_ball', CUX, CUY, vz + 0.06, 0.065, 'copper', 'Rest', sub=3)
-cyl('vane_rod', CUX, CUY, vz + 0.55, 0.011, 1.0, 'ink', 'Rest', 12)
-# 方角（N/S/E/W）の十字と文字
-cz = vz + 0.4
+mesh_obj('cupola_roof', bm, ['copper'], 'Roof')
+# 銅屋根の 4 隅・中央の縦ハゼ（standing seam）リブ
+for i in range(4):
+    sx, sy = ((-1, -1), (1, -1), (1, 1), (-1, 1))[i]
+    pts = [(CUX + sx * r, CUY + sy * r, rz0 + dz + 0.004) for r, dz in levels]
+    tube(f'cupola_hip_{i}', pts, 0.011, 'copper', 'Roof', res=5)
+    # 各面の中央にもハゼ
+    sx2, sy2 = ((-1, -1), (1, -1), (1, 1), (-1, 1))[(i + 1) % 4]
+    mx, my = (sx + sx2) * 0.5, (sy + sy2) * 0.5
+    pts_m = [(CUX + mx * r, CUY + my * r, rz0 + dz + 0.005) for r, dz in levels]
+    tube(f'cupola_seam_{i}', pts_m, 0.008, 'copper', 'Roof', res=4)
+
+# 擬宝珠と風見鶏
+vz = rz0 + 0.54
+sphere('vane_ball', CUX, CUY, vz + 0.07, 0.072, 'copper', 'Roof', sub=3)
+cyl('vane_collar', CUX, CUY, vz + 0.01, 0.055, 0.04, 'copper', 'Roof', 20, r2=0.032)
+cyl('vane_rod', CUX, CUY, vz + 0.56, 0.012, 1.02, 'ink', 'Roof', 14)
+cz = vz + 0.40
 for (dx, dy) in ((1, 0), (0, 1)):
-    box('vane_cross', CUX - 0.28 * dx - 0.006 * dy, CUX + 0.28 * dx + 0.006 * dy, CUY - 0.28 * dy - 0.006 * dx, CUY + 0.28 * dy + 0.006 * dx, cz - 0.006, cz + 0.006, 'ink', 'Rest')
+    box('vane_cross', CUX - 0.28 * dx - 0.006 * dy, CUX + 0.28 * dx + 0.006 * dy,
+        CUY - 0.28 * dy - 0.006 * dx, CUY + 0.28 * dy + 0.006 * dx, cz - 0.006, cz + 0.006, 'ink', 'Roof')
 FONT_SERIF = '/System/Library/Fonts/Supplemental/Georgia.ttf'
 for ch, (dx, dy) in (('N', (0, 1)), ('S', (0, -1)), ('E', (1, 0)), ('W', (-1, 0))):
     bpy.ops.object.text_add(location=(CUX + dx * 0.34, CUY + dy * 0.34, cz - 0.05))
@@ -984,82 +1630,91 @@ for ch, (dx, dy) in (('N', (0, 1)), ('S', (0, -1)), ('E', (1, 0)), ('W', (-1, 0)
     tx.data.size = 0.13
     tx.data.align_x = 'CENTER'
     tx.data.extrude = 0.006
-    # 文字は、カメラ（左手前）から読みやすいよう正面へ向ける
     tx.rotation_euler = (math.pi / 2, 0, 0)
     tx.data.materials.append(M['ink'])
     bpy.ops.object.convert(target='MESH')
-    link(bpy.context.object, 'Rest')
-# 矢と鶏
+    link(bpy.context.object, 'Roof')
 az = vz + 0.62
-box('vane_arrow', CUX - 0.36, CUX + 0.3, CUY - 0.006, CUY + 0.006, az - 0.008, az + 0.008, 'ink', 'Rest')
-prism('vane_head', [(CUX + 0.3, az - 0.05), (CUX + 0.42, az), (CUX + 0.3, az + 0.05)], CUY - 0.005, CUY + 0.005, 'ink', 'Rest', axis='y')
-prism('vane_tail', [(CUX - 0.36, az - 0.08), (CUX - 0.24, az - 0.01), (CUX - 0.24, az + 0.01), (CUX - 0.36, az + 0.08), (CUX - 0.42, az + 0.07), (CUX - 0.33, az), (CUX - 0.42, az - 0.07)], CUY - 0.005, CUY + 0.005, 'ink', 'Rest', axis='y')
-# 鶏のかたち（横向きのシルエット）。単位は m、足もとが原点
+box('vane_arrow', CUX - 0.36, CUX + 0.3, CUY - 0.006, CUY + 0.006, az - 0.008, az + 0.008, 'ink', 'Roof')
+prism('vane_head', [(CUX + 0.3, az - 0.05), (CUX + 0.43, az), (CUX + 0.3, az + 0.05)], CUY - 0.005, CUY + 0.005, 'ink', 'Roof', axis='y')
+prism('vane_tail', [(CUX - 0.36, az - 0.08), (CUX - 0.24, az - 0.01), (CUX - 0.24, az + 0.01), (CUX - 0.36, az + 0.08),
+                    (CUX - 0.43, az + 0.07), (CUX - 0.33, az), (CUX - 0.43, az - 0.07)], CUY - 0.005, CUY + 0.005, 'ink', 'Roof', axis='y')
 rooster = [(-0.02, 0.0), (0.04, 0.0), (0.03, 0.06), (0.09, 0.1), (0.13, 0.17), (0.14, 0.25), (0.17, 0.28), (0.2, 0.27), (0.18, 0.3),
            (0.16, 0.33), (0.13, 0.33), (0.11, 0.3), (0.1, 0.24), (0.06, 0.2), (-0.02, 0.2), (-0.1, 0.26), (-0.17, 0.33), (-0.19, 0.27),
            (-0.15, 0.2), (-0.2, 0.24), (-0.18, 0.15), (-0.12, 0.1), (-0.05, 0.07)]
 rz = vz + 0.72
-o = prism('vane_rooster', [(CUX + x * 1.25, rz + z * 1.25) for x, z in rooster], CUY - 0.005, CUY + 0.005, 'ink', 'Rest', axis='y')
+prism('vane_rooster', [(CUX + x * 1.25, rz + z * 1.25) for x, z in rooster], CUY - 0.005, CUY + 0.005, 'ink', 'Roof', axis='y')
 
-# ================= 扉まわり =================
+
+# ================= 3. 扉・ランタン・看板・郵便受け・階段 =================
 FZ = YF
-for (x0, x1) in ((DL - 0.13, DL), (DR, DR + 0.13)):
-    box('casing', x0, x1, FZ - 0.03, FZ + 0.004, 0.0, DH, 'trim', 'Front', bevel=0.005)
-box('casing_head', DL - 0.15, DR + 0.15, FZ - 0.035, FZ + 0.004, DH, DH + 0.17, 'trim', 'Front', bevel=0.005)
-box('casing_cap', DL - 0.18, DR + 0.18, FZ - 0.06, FZ + 0.004, DH + 0.17, DH + 0.2, 'trim', 'Front', bevel=0.005)
-box('threshold', DL - 0.02, DR + 0.02, FZ - 0.03, FZ + T, -0.03, 0.0, 'steps', 'Front', bevel=0.004)
+# 扉額縁（3D シングルより手前に出る重厚なクラフツマン枠＋水切り笠木）
+for (x0, x1) in ((DL - 0.135, DL), (DR, DR + 0.135)):
+    box('casing', x0, x1, FZ - 0.036, FZ + 0.006, 0.0, DH, 'trim', 'Front', bevel=0.006)
+    box('casing_plinth', x0 - 0.006, x1 + 0.006, FZ - 0.044, FZ + 0.006, -0.02, 0.16, 'trim', 'Front', bevel=0.005)
+box('casing_head', DL - 0.155, DR + 0.155, FZ - 0.042, FZ + 0.006, DH, DH + 0.175, 'trim', 'Front', bevel=0.006)
+box('casing_cap', DL - 0.19, DR + 0.19, FZ - 0.072, FZ + 0.006, DH + 0.175, DH + 0.21, 'trim', 'Front', bevel=0.006)
+box('casing_drip', DL - 0.195, DR + 0.195, FZ - 0.078, FZ, DH + 0.21, DH + 0.222, 'zinc', 'Front')
+box('threshold', DL - 0.03, DR + 0.03, FZ - 0.04, FZ + T, -0.035, 0.0, 'steps', 'Front', bevel=0.005)
 box('jamb_l', DL, DL + 0.02, FZ, FZ + T + 0.01, 0.0, DH, 'trim', 'Front')
 box('jamb_r', DR - 0.02, DR, FZ, FZ + T + 0.01, 0.0, DH, 'trim', 'Front')
 box('jamb_t', DL, DR, FZ, FZ + T + 0.01, DH - 0.02, DH, 'trim', 'Front')
 
-# 扉（6 枚の鏡板の白い扉。蝶番を原点にする）
+# 扉（6 枚鏡板＋古美真鍮キックプレート＋鍛鉄レバー＆ストラップ金具。蝶番原点は完全維持）
 HX, HY = DL + 0.02, FZ + T / 2
 dw = DW - 0.04
 DT = 0.022
 parts = [box('door_leaf', 0, dw, -DT, DT, 0.01, DH - 0.01, 'door', 'Door', bevel=0.004)]
 cols = ((0.12, 0.43), (dw - 0.43, dw - 0.12))
-rows = ((0.22, 0.8), (0.95, 1.67), (1.82, 2.02))
+rows = ((0.24, 0.80), (0.95, 1.67), (1.82, 2.02))
 for (a0, a1) in cols:
     for (z0, z1) in rows:
         for s in (-1, 1):
-            # 一段くぼんだ枠の中に、面取りした板が浮き出る
             y_out = s * DT
-            # 面取りが厚みの半分を超えると形が裏返って黒く焼けるので、板は扉に半分埋めて厚みをとる
-            parts.append(box('door_mould', a0 - 0.02, a1 + 0.02, min(y_out - s * 0.006, y_out + s * 0.004), max(y_out - s * 0.006, y_out + s * 0.004), z0 - 0.02, z1 + 0.02, 'door', 'Door', bevel=0.003))
-            parts.append(box('door_panel', a0 + 0.012, a1 - 0.012, min(y_out - s * 0.006, y_out + s * 0.009), max(y_out - s * 0.006, y_out + s * 0.009), z0 + 0.012, z1 - 0.012, 'door', 'Door', bevel=0.006))
-# 取っ手と鍵（黒）。外と内の両側
+            parts.append(box('door_mould', a0 - 0.022, a1 + 0.022, min(y_out - s * 0.006, y_out + s * 0.005), max(y_out - s * 0.006, y_out + s * 0.005), z0 - 0.022, z1 + 0.022, 'door', 'Door', bevel=0.004))
+            parts.append(box('door_panel', a0 + 0.012, a1 - 0.012, min(y_out - s * 0.006, y_out + s * 0.011), max(y_out - s * 0.006, y_out + s * 0.011), z0 + 0.012, z1 - 0.012, 'door', 'Door', bevel=0.007))
+# 外側のブロンズキックプレートと飾り蝶番ストラップ
+parts.append(box('door_kick', 0.03, dw - 0.03, -DT - 0.004, -DT + 0.002, 0.018, 0.155, 'bronze', 'Door', bevel=0.002))
+for hz in (0.34, 1.84):
+    parts.append(box('door_hinge_strap', 0.005, 0.18, -DT - 0.005, -DT + 0.002, hz - 0.016, hz + 0.016, 'black', 'Door', bevel=0.003))
+    parts.append(cyl('door_hinge_pin', 0.008, -DT - 0.008, hz, 0.011, 0.06, 'black', 'Door', 12))
+# 取っ手と鍵（両面）
 for s in (-1, 1):
     y = s * DT
-    parts.append(box('door_plate', dw - 0.1, dw - 0.055, min(y, y + s * 0.008), max(y, y + s * 0.008), 0.9, 1.18, 'black', 'Door', bevel=0.003))
-    parts.append(box('door_lever', dw - 0.2, dw - 0.07, min(y + s * 0.045, y + s * 0.06), max(y + s * 0.045, y + s * 0.06), 0.965, 0.985, 'black', 'Door', bevel=0.005))
-    parts.append(cyl('door_neck', dw - 0.0775, y + s * 0.03, 0.975, 0.011, 0.05, 'black', 'Door', 12, rot=('X', math.pi / 2)))
-    parts.append(cyl('door_bolt', dw - 0.0775, y + s * 0.012, 1.11, 0.022, 0.012, 'black', 'Door', 20, rot=('X', math.pi / 2)))
+    parts.append(box('door_plate', dw - 0.105, dw - 0.052, min(y, y + s * 0.009), max(y, y + s * 0.009), 0.89, 1.19, 'black', 'Door', bevel=0.004))
+    parts.append(box('door_lever', dw - 0.21, dw - 0.07, min(y + s * 0.045, y + s * 0.062), max(y + s * 0.045, y + s * 0.062), 0.962, 0.986, 'black', 'Door', bevel=0.006))
+    parts.append(cyl('door_neck', dw - 0.078, y + s * 0.03, 0.974, 0.012, 0.052, 'black', 'Door', 14, rot=('X', math.pi / 2)))
+    parts.append(cyl('door_bolt', dw - 0.078, y + s * 0.013, 1.115, 0.022, 0.013, 'bronze', 'Door', 20, rot=('X', math.pi / 2)))
 door = join(parts, 'Door')
 door.location = (HX, HY, 0)
 
-# ランタン（扉の左と、看板の右）
+
+# ランタン（鍛鉄の装飾スクロール腕木＋煙突キャップ＋暖かい灯り）
 def lantern(x, zc):
     parts = []
-    ly = YF - 0.25
-    parts.append(box('lan_plate', x - 0.045, x + 0.045, YF - 0.02, YF, zc + 0.12, zc + 0.36, 'black', 'Front', bevel=0.006))
-    parts.append(tube('lan_arm', [(x, YF - 0.015, zc + 0.3), (x, YF - 0.13, zc + 0.36), (x, ly, zc + 0.32), (x, ly, zc + 0.23)], 0.011, 'black', 'Front'))
-    s = 0.085
-    z0, z1 = zc - 0.15, zc + 0.12
+    ly = YF - 0.26
+    parts.append(box('lan_plate', x - 0.05, x + 0.05, YF - 0.028, YF + 0.004, zc + 0.08, zc + 0.38, 'black', 'Front', bevel=0.008))
+    parts.append(tube('lan_arm', [(x, YF - 0.02, zc + 0.31), (x, YF - 0.14, zc + 0.38), (x, ly, zc + 0.33), (x, ly, zc + 0.23)], 0.012, 'black', 'Front'))
+    # 下支えの優美な S 字鍛鉄スクロール
+    parts.append(tube('lan_scroll', [(x, YF - 0.022, zc + 0.13), (x, YF - 0.11, zc + 0.18), (x, YF - 0.16, zc + 0.28), (x, ly + 0.05, zc + 0.32)], 0.007, 'black', 'Front'))
+    s = 0.088
+    z0, z1 = zc - 0.155, zc + 0.125
     for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
         parts.append(box('lan_post', x + sx * s - 0.008, x + sx * s + 0.008, ly + sy * s - 0.008, ly + sy * s + 0.008, z0, z1, 'black', 'Front'))
-    parts.append(box('lan_base', x - s - 0.02, x + s + 0.02, ly - s - 0.02, ly + s + 0.02, z0 - 0.03, z0, 'black', 'Front', bevel=0.006))
-    parts.append(box('lan_ring', x - s - 0.012, x + s + 0.012, ly - s - 0.012, ly + s + 0.012, z1, z1 + 0.018, 'black', 'Front'))
+    parts.append(box('lan_base', x - s - 0.022, x + s + 0.022, ly - s - 0.022, ly + s + 0.022, z0 - 0.032, z0, 'black', 'Front', bevel=0.007))
+    parts.append(box('lan_ring', x - s - 0.014, x + s + 0.014, ly - s - 0.014, ly + s + 0.014, z1, z1 + 0.02, 'black', 'Front', bevel=0.003))
     parts.append(box('lan_glass', x - s + 0.004, x + s - 0.004, ly - s + 0.004, ly + s - 0.004, z0, z1, 'clear', 'Front'))
-    cap = cyl('lan_cap', x, ly, z1 + 0.018 + 0.05, (s + 0.04) * math.sqrt(2), 0.1, 'black', 'Front', 4, r2=0.03, smooth=False)
+    cap = cyl('lan_cap', x, ly, z1 + 0.02 + 0.055, (s + 0.048) * math.sqrt(2), 0.11, 'black', 'Front', 4, r2=0.032, smooth=False)
     cap.data.transform(Matrix.Translation((x, ly, 0)) @ Matrix.Rotation(math.pi / 4, 4, 'Z') @ Matrix.Translation((-x, -ly, 0)))
     parts.append(cap)
-    parts.append(sphere('lan_finial', x, ly, z1 + 0.14, 0.018, 'black', 'Front'))
+    parts.append(cyl('lan_vent', x, ly, z1 + 0.145, 0.026, 0.035, 'black', 'Front', 12))
+    parts.append(sphere('lan_finial', x, ly, z1 + 0.175, 0.020, 'black', 'Front'))
     parts.append(cyl('lan_candle', x, ly, z0 + 0.06, 0.018, 0.12, 'trim', 'Front', 12))
     parts.append(sphere('lan_bulb', x, ly, z0 + 0.15, 0.028, 'bulb', 'Front', sub=2, scale=(1, 1, 1.4)))
     L = bpy.data.lights.new('lantern', 'POINT')
-    L.energy = 6
-    L.color = (1.0, 0.75, 0.45)
-    L.shadow_soft_size = 0.03
+    L.energy = 8
+    L.color = (1.0, 0.76, 0.46)
+    L.shadow_soft_size = 0.035
     lo_ = bpy.data.objects.new('lantern_light', L)
     lo_.location = (x, ly, z0 + 0.15)
     GROUPS['Front'].objects.link(lo_)
@@ -1069,7 +1724,8 @@ def lantern(x, zc):
 lantern(DL - 0.46, 1.8)
 lantern(SX + 0.82, 1.8)
 
-# 看板（角を丸く欠いた板。表の画像に枠線。文字はサイト側で描く）
+
+# 看板（座標・寸法・角欠き形状を完全維持）
 def notched(w, h, r, seg=10):
     hw, hh = w / 2, h / 2
     pts = []
@@ -1101,13 +1757,13 @@ for f in bm.faces:
         lp[uvl].uv = ((p.x - SX) / SIGN_W + 0.5, (p.z - SZ) / SIGN_H + 0.5)
 mesh_obj('sign_board', bm, ['sign_face', 'sign_edge'], 'Sign')
 for dx in (-0.25, 0.25):
-    cyl('sign_post', SX + dx, SIGN_Y + 0.007, SZ, 0.012, 0.016, 'black', 'Sign', 10, rot=('X', math.pi / 2))
+    cyl('sign_post', SX + dx, SIGN_Y + 0.008, SZ, 0.012, 0.022, 'black', 'Sign', 10, rot=('X', math.pi / 2))
 
-# 郵便受け（看板の下）
+# 郵便受け（看板の下。3D シングルより手前にすっきり配置）
 MZ = 1.08
-box('mail_plate', SX - 0.21, SX + 0.21, YF - 0.012, YF, MZ - 0.065, MZ + 0.065, 'bronze', 'Front', bevel=0.004)
-box('mail_flap', SX - 0.17, SX + 0.17, YF - 0.026, YF - 0.012, MZ - 0.012, MZ + 0.042, 'bronze', 'Front', bevel=0.004)
-bpy.ops.object.text_add(location=(SX, YF - 0.027, MZ - 0.045))
+box('mail_plate', SX - 0.215, SX + 0.215, YF - 0.026, YF - 0.008, MZ - 0.068, MZ + 0.068, 'bronze', 'Front', bevel=0.005)
+box('mail_flap', SX - 0.17, SX + 0.17, YF - 0.040, YF - 0.026, MZ - 0.012, MZ + 0.044, 'bronze', 'Front', bevel=0.004)
+bpy.ops.object.text_add(location=(SX, YF - 0.041, MZ - 0.046))
 tx = bpy.context.object
 tx.data.body = 'MAIL'
 if os.path.exists(FONT_SERIF):
@@ -1120,143 +1776,50 @@ tx.data.materials.append(M['ink'])
 bpy.ops.object.convert(target='MESH')
 link(bpy.context.object, 'Front').name = 'mail_text'
 
-# ================= 階段・鉢・紫陽花 =================
-SW0, SW1 = DL - 0.42, DR + 0.42  # 階段の幅
-S1 = YF - 0.55  # 上の段の手前の端
-S2 = S1 - 0.36  # 下の段の手前の端
-for (ya, yb, top, nm) in ((S1, YF, -0.025, 'step_top'), (S2, S1, -0.225, 'step_low')):
-    box(nm + '_body', SW0 + 0.02, SW1 - 0.02, ya + 0.02, yb, G - 0.02, top - 0.04, 'steps', 'Front')
-    nb = 3 if nm == 'step_top' else 2
+# ---- ポーチ階段（石積み蹴上げ＋重厚な古材オーク踏板） ----
+SW0, SW1 = DL - 0.44, DR + 0.44
+S1 = YF - 0.58
+S2 = S1 - 0.38
+for (ya, yb, top, nm, nb) in ((S1, YF, -0.025, 'step_top', 3), (S2, S1, -0.225, 'step_low', 2)):
+    # 石積みの蹴上げ土台
+    box(nm + '_stone', SW0 + 0.025, SW1 - 0.025, ya + 0.025, yb, G - 0.02, top - 0.045, 'stone_wall', 'Front', bevel=0.01)
+    # 重厚な古材オークの踏板（4.5cm 厚・角を丸く面取り・隙間あり）
     bw = (yb - ya) / nb
     for k in range(nb):
-        box(nm + '_board', SW0, SW1, ya + k * bw + 0.004, ya + (k + 1) * bw - 0.004, top - 0.04, top, 'steps', 'Front', bevel=0.005)
-    box(nm + '_riser', SW0 + 0.01, SW1 - 0.01, ya - 0.002, ya + 0.022, G, top - 0.04, 'steps', 'Front', bevel=0.004)
+        box(nm + '_board', SW0 - 0.01, SW1 + 0.01, ya + k * bw + 0.005, ya + (k + 1) * bw - 0.005,
+            top - 0.048, top, 'steps', 'Front', bevel=0.008)
 
 
-def planter(x, y):
+# ---- コテージ風・古石造りのプランター（階段の両脇） ----
+def cottage_planter(x, y):
+    b, t_, hgt = 0.215, 0.275, 0.60
+    # 下段の段付き台座
+    box('planter_foot', x - b - 0.03, x + b + 0.03, y - b - 0.03, y + b + 0.03, G, G + 0.065, 'stone_planter', 'Front', bevel=0.010)
+    # テーパー本体
     bm = bmesh.new()
-    b, t_, hgt = 0.2, 0.27, 0.62
-    lo = [bm.verts.new((x + sx * b, y + sy * b, G)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    hi = [bm.verts.new((x + sx * t_, y + sy * t_, G + hgt)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    lo = [bm.verts.new((x + sx * b, y + sy * b, G + 0.06)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    hi = [bm.verts.new((x + sx * t_, y + sy * t_, G + hgt - 0.04)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     for i in range(4):
         j = (i + 1) % 4
         bm.faces.new([lo[i], lo[j], hi[j], hi[i]])
     bm.faces.new(lo[::-1])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bmesh.ops.bevel(bm, geom=[e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) > 0.1], offset=0.012, segments=2, affect='EDGES')
-    mesh_obj('planter', bm, ['planter'], 'Front')
-    box('planter_rim', x - t_ - 0.012, x + t_ + 0.012, y - t_ - 0.012, y + t_ + 0.012, G + hgt - 0.03, G + hgt, 'planter', 'Front', bevel=0.006)
-    box('planter_soil', x - t_ + 0.01, x + t_ - 0.01, y - t_ + 0.01, y + t_ - 0.01, G + hgt - 0.05, G + hgt - 0.035, 'soil', 'Front')
-    return G + hgt - 0.04
+    bmesh.ops.bevel(bm, geom=[e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) > 0.1], offset=0.016, segments=2, affect='EDGES')
+    mesh_obj('planter_body', bm, ['stone_planter'], 'Front')
+    # 4面のクラシカルな額縁モールディング
+    mid_r = (b + t_) * 0.5
+    for ang in range(4):
+        R = Matrix.Rotation(ang * math.pi / 2, 4, 'Z')
+        o = box('planter_mould', -mid_r * 0.65, mid_r * 0.65, -mid_r - 0.014, -mid_r + 0.015, G + 0.16, G + hgt - 0.14, 'stone_planter', 'Front', bevel=0.008)
+        o.data.transform(Matrix.Translation((x, y, 0)) @ R)
+    # 2段の巻き縁リップ（rolled rim）
+    box('planter_collar', x - t_ - 0.012, x + t_ + 0.012, y - t_ - 0.012, y + t_ + 0.012, G + hgt - 0.075, G + hgt - 0.035, 'stone_planter', 'Front', bevel=0.008)
+    box('planter_rim', x - t_ - 0.032, x + t_ + 0.032, y - t_ - 0.032, y + t_ + 0.032, G + hgt - 0.042, G + hgt + 0.01, 'stone_planter', 'Front', bevel=0.012)
+    box('planter_soil', x - t_ + 0.015, x + t_ - 0.015, y - t_ + 0.015, y + t_ - 0.015, G + hgt - 0.055, G + hgt - 0.032, 'soil', 'Front')
+    return G + hgt - 0.035
 
 
-def leaf_mesh(bm, uvl, base, direction, up, length, width, curl=0.25, mat_index=0, segs=7):
-    """付け根 base から direction へ伸びる葉（中央の筋で少し折れ、先が下へ垂れる）"""
-    d = direction.normalized()
-    side = d.cross(up).normalized()
-    nrm = side.cross(d).normalized()
-    N_ = segs
-    rows = []
-    for i in range(N_ + 1):
-        tt = i / N_
-        wdt = width * math.sin(math.pi * min(1.0, tt * 1.05)) ** 0.8 * (1 - 0.25 * tt)
-        droop = -curl * length * tt * tt
-        c = base + d * (length * tt) + nrm * droop
-        row = []
-        for s in (-1, 0, 1):
-            fold = abs(s) * wdt * 0.18
-            p = c + side * (s * wdt) + nrm * fold
-            row.append((bm.verts.new(p), (s * 1.0, tt)))
-        rows.append(row)
-    for i in range(N_):
-        for k in range(2):
-            vs = [rows[i][k], rows[i][k + 1], rows[i + 1][k + 1], rows[i + 1][k]]
-            f = bm.faces.new([v for v, _ in vs])
-            f.material_index = mat_index
-            f.smooth = True
-            for lp, (_, uv) in zip(f.loops, vs):
-                lp[uvl].uv = uv
-
-
-def hydrangea(x, y, z0, scale=1.0):
-    """鉢の紫陽花: 濃い緑の葉の茂みの上に、白い花房がたくさん乗る"""
-    bm = bmesh.new()
-    uvl = bm.loops.layers.uv.new('UVMap')
-    rnd = random.Random(int(x * 100 + y * 10))
-    c = Vector((x, y, z0 + 0.05 * scale))
-    for i in range(130):
-        a = rnd.uniform(0, math.tau)
-        el = rnd.uniform(-0.15, 1.2)
-        dvec = Vector((math.cos(a) * math.cos(el), math.sin(a) * math.cos(el), math.sin(el) * 0.8 + 0.2))
-        rr = rnd.uniform(0.05, 0.2) * scale
-        base = c + Vector((math.cos(a) * rr, math.sin(a) * rr, rnd.uniform(0.0, 0.26) * scale))
-        leaf_mesh(bm, uvl, base, dvec, Vector((0, 0, 1)), rnd.uniform(0.17, 0.25) * scale, rnd.uniform(0.055, 0.075) * scale, 0.4)
-    leaves = mesh_obj('hyd_leaves', bm, ['hleaf'], 'Plants')
-    heads = []
-    n = 17
-    for i in range(n):
-        a = (i / n) * math.tau * 2.3 + rnd.uniform(-0.3, 0.3)
-        r = (0.0 if i == 0 else rnd.uniform(0.1, 0.33)) * scale
-        hz = z0 + (0.45 - (r / scale) * 0.6 + rnd.uniform(-0.05, 0.03)) * scale
-        hr = rnd.uniform(0.08, 0.11) * scale
-        o = sphere('hyd_head', x + math.cos(a) * r, y + math.sin(a) * r, hz, hr, 'hydrangea', 'Plants', sub=3, scale=(1, 1, 0.85))
-        tex = bpy.data.textures.get('hyd_clouds') or bpy.data.textures.new('hyd_clouds', 'VORONOI')
-        tex.noise_scale = 0.03
-        md = o.modifiers.new('d', 'DISPLACE')
-        md.texture = tex
-        md.texture_coords = 'GLOBAL'
-        md.strength = 0.02
-        heads.append(o)
-    for o in heads:
-        bpy.context.view_layer.objects.active = o
-        for ob in bpy.context.view_layer.objects:
-            ob.select_set(ob == o)
-        bpy.ops.object.modifier_apply(modifier='d')
-    join([leaves] + heads, 'hydrangea')
-
-
-def mound(x, y, rx, ry, rz, mat='box_leaf', n=None, leaf=0.065, seed=0, name='boxwood'):
-    """小さな葉が密に集まった丸い植え込み（ツゲなど）"""
-    bm = bmesh.new()
-    uvl = bm.loops.layers.uv.new('UVMap')
-    rnd = random.Random(seed or int(x * 31 + y * 17))
-    n = n or int(900 * rx * ry / 0.16)
-    c = Vector((x, y, G + rz * 0.92))
-    for i in range(n):
-        u = rnd.uniform(-1, 1)
-        a = rnd.uniform(0, math.tau)
-        r0 = math.sqrt(1 - u * u)
-        nrm = Vector((r0 * math.cos(a), r0 * math.sin(a), u))
-        if nrm.z < -0.3:
-            continue
-        k = rnd.uniform(0.82, 1.0)
-        base = c + Vector((nrm.x * rx * k, nrm.y * ry * k, nrm.z * rz * k))
-        d = (nrm + Vector((rnd.uniform(-0.6, 0.6), rnd.uniform(-0.6, 0.6), rnd.uniform(0.0, 0.8)))).normalized()
-        leaf_mesh(bm, uvl, base, d, Vector((0, 0, 1)), leaf * rnd.uniform(0.8, 1.2), leaf * 0.42, 0.15, segs=3)
-    o = mesh_obj(name, bm, [mat], 'Plants')
-    core = sphere(name + '_core', x, y, G + rz * 0.85, 1.0, mat, 'Plants', sub=3, scale=(rx * 0.85, ry * 0.85, rz * 0.85))
-    return join([o, core], name)
-
-
-PL = [(DL - 0.78, S1 - 0.25), (DR + 0.78, S1 - 0.2)]
-for (px, py) in PL:
-    top = planter(px, py)
-    hydrangea(px, py, top, 1.0)
-
-
-def hosta(x, y, scale=1.0):
-    bm = bmesh.new()
-    uvl = bm.loops.layers.uv.new('UVMap')
-    rnd = random.Random(int(x * 77 + y * 13))
-    for i in range(16):
-        a = rnd.uniform(0, math.tau)
-        el = rnd.uniform(0.35, 1.0)
-        d = Vector((math.cos(a) * math.cos(el), math.sin(a) * math.cos(el), math.sin(el)))
-        leaf_mesh(bm, uvl, Vector((x, y, G + 0.02)), d, Vector((0, 0, 1)), rnd.uniform(0.26, 0.34) * scale, rnd.uniform(0.09, 0.12) * scale, 0.5)
-    return mesh_obj('hosta', bm, ['hosta'], 'Plants')
-
-
-# ================= 地面 =================
+# ================= 4. 地面・花壇・3D 乱張り石畳 =================
 def flat(name, pts, z, mat, group='Ground'):
     bm = bmesh.new()
     vs = [bm.verts.new((x, y, z)) for x, y in pts]
@@ -1268,86 +1831,755 @@ def flat(name, pts, z, mat, group='Ground'):
     return mesh_obj(name, bm, [mat], group)
 
 
-g = flat('Ground', [(-30, -30), (30, -30), (30, 30), (-30, 30)], G, 'lawn')
+flat('Ground', [(-32, -32), (32, -32), (32, 32), (-32, 32)], G, 'lawn')
 flat('far_ground', [(-240, -240), (240, -240), (240, 240), (-240, 240)], G - 0.012, 'lawn')
 
 
-def blob_poly(cx, cy, rx, ry, n=40, wob=0.12, seed=1):
+def build_rolling_hills():
+    """遠くの草原が水平な CG 平面に見えないよう、半径 22m〜110m の周囲に穏やかな森の丘陵を巡らせる"""
+    bm = bmesh.new()
+    na, nr = 72, 8
+    radii = [22.0, 28.0, 36.0, 46.0, 60.0, 78.0, 96.0, 118.0]
+    rings = []
+    for ir, r in enumerate(radii):
+        t = ir / (nr - 1)
+        ring = []
+        for ia in range(na):
+            a = ia / na * math.tau
+            # カメラの背後（南西 -120°付近）は抑えめ、建物の背後・左右の視界に自然な緩丘を作る
+            hill = (0.55 + 0.45 * math.sin(a * 2.0 + 0.6) * 0.6 + 0.35 * math.cos(a * 3.0 - 1.1) + 0.20 * math.sin(a * 5.0 + 0.2))
+            z = G - 0.04 + (t ** 1.45) * 6.8 * max(0.15, hill)
+            ring.append(bm.verts.new((math.cos(a) * r, math.sin(a) * r, z)))
+        rings.append(ring)
+    for ir in range(nr - 1):
+        for ia in range(na):
+            ib = (ia + 1) % na
+            bm.faces.new([rings[ir][ia], rings[ir][ib], rings[ir + 1][ib], rings[ir + 1][ia]]).smooth = True
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj('distant_hills', bm, ['lawn'], 'Ground')
+
+
+build_rolling_hills()
+
+
+def blob_poly(cx, cy, rx, ry, n=48, wob=0.14, seed=1):
     rnd = random.Random(seed)
-    ph = [rnd.uniform(0, math.tau) for _ in range(3)]
+    ph = [rnd.uniform(0, math.tau) for _ in range(4)]
     pts = []
     for i in range(n):
         a = i / n * math.tau
-        k = 1 + wob * (math.sin(2 * a + ph[0]) * 0.5 + math.sin(3 * a + ph[1]) * 0.3 + math.sin(5 * a + ph[2]) * 0.2)
+        k = 1 + wob * (math.sin(2 * a + ph[0]) * 0.45 + math.sin(3 * a + ph[1]) * 0.30 +
+                       math.sin(5 * a + ph[2]) * 0.15 + math.sin(7 * a + ph[3]) * 0.10)
         pts.append((cx + math.cos(a) * rx * k, cy + math.sin(a) * ry * k))
     return pts
 
 
-# 植え込みの土（家のまわり）
-flat('bed_front_left', blob_poly(-1.9, YF - 0.75, 1.25, 0.9, seed=2), G + 0.004, 'mulch')
-flat('bed_left', blob_poly(XL - 0.75, YM - 0.1, 0.95, 3.0, seed=3), G + 0.004, 'mulch')
-flat('bed_front_right', blob_poly(XR - 0.1, YF - 0.55, 0.95, 0.75, seed=4), G + 0.004, 'mulch')
-flat('bed_right', blob_poly(XR + 0.65, YM, 0.8, 2.6, seed=5), G + 0.004, 'mulch')
-# 敷石（階段の前の広場と、手前へのびる道）
-flat('paving', [(SW0 - 0.75, S2 + 0.02), (SW1 + 1.7, S2 + 0.02), (SW1 + 1.7, S2 - 1.35), (SW1 + 0.6, S2 - 1.6), (SW1 + 0.3, -9.5), (SW0 + 0.4, -9.5), (SW0 + 0.1, S2 - 1.6), (SW0 - 0.75, S2 - 1.3)], G + 0.006, 'pavers')
+def mounded_bed(name, cx, cy, rx, ry, seed=1, h_center=0.055):
+    """平らな泥の楕円ではなく、中央が緩く盛り上がり縁が自然に芝へ沈み込む有機的な花壇土"""
+    pts = blob_poly(cx, cy, rx, ry, n=40, wob=0.15, seed=seed)
+    bm = bmesh.new()
+    ctr = bm.verts.new((cx, cy, G + h_center))
+    mid = [bm.verts.new((cx + (px - cx) * 0.62, cy + (py - cy) * 0.62, G + h_center * 0.72)) for px, py in pts]
+    out = [bm.verts.new((px, py, G - 0.004)) for px, py in pts]
+    n = len(pts)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new([ctr, mid[i], mid[j]]).smooth = True
+        bm.faces.new([mid[i], out[i], out[j], mid[j]]).smooth = True
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj(name, bm, ['mulch'], 'Ground')
 
-# ================= 柵 =================
-FENCE_T = 0.06
+
+mounded_bed('bed_front_left', -2.0, YF - 0.85, 1.38, 0.98, seed=2)
+mounded_bed('bed_left', XL - 0.80, YM - 0.1, 1.05, 3.15, seed=3)
+mounded_bed('bed_front_right', XR - 0.05, YF - 0.62, 1.05, 0.85, seed=4)
+mounded_bed('bed_right', XR + 0.72, YM, 0.95, 2.8, seed=5)
+mounded_bed('bed_fence_right', 6.8, -1.65, 2.8, 0.78, seed=6, h_center=0.04)
+
+# 3D 乱張り石畳（階段前の広場と手前へ緩やかに伸びるコテージ小道）
+FLAG_TONES = [
+    (0.95, 0.92, 0.86, 1.0),  # 温かなコッツウォルズ砂岩色
+    (0.84, 0.83, 0.80, 1.0),  # 落ち着いた灰石
+    (0.90, 0.85, 0.77, 1.0),  # 淡いハニーベージュ
+    (0.76, 0.77, 0.75, 1.0),  # 濃いスレート石
+    (0.88, 0.87, 0.82, 1.0),  # 自然な生成り石
+]
 
 
-def rail_fence(p0, p1, n_posts):
-    parts = []
-    p0, p1 = Vector(p0), Vector(p1)
-    d = (p1 - p0)
+def build_flagstone_path():
+    """不揃いの面取り自然石を 3D 板として敷き詰め、目地から芝・苔・土が覗く小道を作る"""
+    # 目地の土・苔の下地（縁が直線になりすぎないよう控えめに配置）
+    flat('paving_bed', [
+        (SW0 - 0.68, S2 + 0.04), (SW1 + 1.55, S2 + 0.04),
+        (SW1 + 1.50, S2 - 1.32), (SW1 + 0.48, S2 - 1.58),
+        (SW1 + 0.22, -9.4), (SW0 + 0.44, -9.4),
+        (SW0 + 0.15, S2 - 1.58), (SW0 - 0.68, S2 - 1.28),
+    ], G + 0.002, 'mulch', 'Ground')
+
+    rnd = random.Random(401)
+    bm = bmesh.new()
+    clayer = bm.loops.layers.color.new('piece_tint')
+
+    def add_slab(cx, cy, wx, wy, ang, dz, thick=0.032):
+        # 6〜8 角形の自然な不規則角丸スラブ
+        ns = rnd.choice([6, 7, 8])
+        pts = []
+        hx, hy = wx * 0.5, wy * 0.5
+        # 四角寄りの自然な乱形石
+        base_corners = [(-hx, -hy), (0.0, -hy * rnd.uniform(0.95, 1.05)), (hx, -hy),
+                        (hx * rnd.uniform(0.95, 1.05), 0.0), (hx, hy),
+                        (0.0, hy * rnd.uniform(0.95, 1.05)), (-hx, hy), (-hx * rnd.uniform(0.95, 1.05), 0.0)]
+        ca, sa = math.cos(ang), math.sin(ang)
+        for px, py in base_corners[:ns] if ns < 8 else base_corners:
+            px += rnd.uniform(-0.025, 0.025)
+            py += rnd.uniform(-0.025, 0.025)
+            rx = px * ca - py * sa + cx
+            ry = px * sa + py * ca + cy
+            pts.append((rx, ry))
+        cb = bmesh.new()
+        bot = [cb.verts.new((x, y, G + dz)) for x, y in pts]
+        top = [cb.verts.new((x, y, G + dz + thick)) for x, y in pts]
+        cb.faces.new(top)
+        cb.faces.new(bot[::-1])
+        m = len(pts)
+        for i in range(m):
+            j = (i + 1) % m
+            cb.faces.new([bot[i], bot[j], top[j], top[i]])
+        bmesh.ops.recalc_face_normals(cb, faces=cb.faces)
+        bmesh.ops.bevel(cb, geom=[e for e in cb.edges if e.verts[0].co.z > G + dz + 0.01 and e.verts[1].co.z > G + dz + 0.01],
+                        offset=0.013, segments=2, affect='EDGES', profile=0.55)
+        tone = rnd.choice(FLAG_TONES)
+        mul = rnd.uniform(0.93, 1.07)
+        tone = (tone[0] * mul, tone[1] * mul, tone[2] * mul, 1.0)
+        # メイン bm に結合しつつ頂点色を付与
+        vmap = [bm.verts.new(v.co) for v in cb.verts]
+        for f in cb.faces:
+            nf = bm.faces.new([vmap[v.index] for v in f.verts])
+            for lp in nf.loops:
+                lp[clayer] = tone
+        cb.free()
+
+    # 1) 階段前の広場エリア（乱張りグリッド＋ゆらぎ）
+    y = S2 - 0.18
+    row = 0
+    while y > S2 - 1.48:
+        x_lo = SW0 - 0.56 + rnd.uniform(-0.04, 0.06)
+        x_hi = SW1 + 1.45 + rnd.uniform(-0.06, 0.04)
+        x = x_lo + (0.14 if row % 2 else 0.0)
+        dy = rnd.uniform(0.36, 0.46)
+        while x < x_hi - 0.16:
+            dx = rnd.uniform(0.38, 0.58)
+            if x + dx > x_hi:
+                dx = max(0.24, x_hi - x)
+            add_slab(x + dx * 0.5, y - dy * 0.5, dx - 0.05, dy - 0.05, rnd.uniform(-0.07, 0.07), rnd.uniform(-0.004, 0.006))
+            x += dx
+        y -= dy
+        row += 1
+
+    # 2) 広場から手前（-9.4m）へ緩く伸びる小道
+    y = S2 - 1.54
+    while y > -9.4:
+        # ほんのり自然な S 字カーブ
+        t = (S2 - 1.54 - y) / 4.5
+        mid_x = CX + 0.25 + math.sin(t * 0.9) * 0.14
+        dy = rnd.uniform(0.42, 0.54)
+        w_path = 1.48 + rnd.uniform(-0.08, 0.10)
+        # 2〜3 枚の石を横並びに乱張り
+        n_col = rnd.choice([2, 3])
+        x = mid_x - w_path * 0.5
+        for c in range(n_col):
+            dx = (w_path / n_col) * rnd.uniform(0.86, 1.14)
+            if c == n_col - 1:
+                dx = max(0.26, (mid_x + w_path * 0.5) - x)
+            add_slab(x + dx * 0.5, y - dy * 0.5 + rnd.uniform(-0.03, 0.03),
+                     dx - 0.06, dy - 0.06, rnd.uniform(-0.10, 0.10), rnd.uniform(-0.005, 0.006))
+            x += dx
+        y -= dy
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj('flagstones', bm, ['flagstone'], 'Yard')
+
+
+build_flagstone_path()
+
+
+# ================= 5. 柵（本物の手割り丸太柵＆経年木板塀） =================
+FENCE_POST_BASES = []  # 柵の根元に草・苔を植えるための座標記録
+
+
+def make_hewn_post(name, x, y, h=1.24, r_base=0.074, r_top=0.064, seed=1):
+    """不揃いな手割り丸太の支柱（有機的な歪み・割肌面取り・風化した斜め天端・ほぞ穴溝）"""
+    rnd = random.Random(seed)
+    bm = bmesh.new()
+    segs = 18
+    rings_z = 11
+    lean_x = rnd.uniform(-0.018, 0.018)
+    lean_y = rnd.uniform(-0.018, 0.018)
+    rot0 = rnd.uniform(0, math.tau)
+    # 割木らしい非円形プロファイル（角度ごとの半径倍率）
+    ang_r = [1.0 + 0.12 * math.sin(3 * (k / segs * math.tau) + rot0) +
+             0.08 * math.cos(5 * (k / segs * math.tau) - rot0) + rnd.uniform(-0.05, 0.05) for k in range(segs)]
+    rings = []
+    for iz in range(rings_z + 1):
+        t = iz / rings_z
+        zz = G - 0.05 + (h + 0.05) * t
+        rad = r_base * (1 - t) + r_top * t
+        if t > 0.94:  # 天端を少し面取り
+            rad *= 0.88
+        cx = x + lean_x * t + math.sin(t * math.pi) * rnd.uniform(-0.008, 0.008)
+        cy = y + lean_y * t + math.sin(t * math.pi) * rnd.uniform(-0.008, 0.008)
+        ring = []
+        for k in range(segs):
+            a = k / segs * math.tau
+            rk = rad * ang_r[k] * (1.0 + rnd.uniform(-0.025, 0.025))
+            # 天端を微妙に斜めカット（雨仕舞い）
+            dz_top = (math.cos(a) * 0.014 if iz == rings_z else 0.0)
+            ring.append(bm.verts.new((cx + math.cos(a) * rk, cy + math.sin(a) * rk, zz + dz_top)))
+        rings.append(ring)
+    for iz in range(rings_z):
+        for k in range(segs):
+            kn = (k + 1) % segs
+            f = bm.faces.new([rings[iz][k], rings[iz][kn], rings[iz + 1][kn], rings[iz + 1][k]])
+            f.smooth = True
+    bm.faces.new(rings[-1])
+    bm.faces.new(rings[0][::-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # 樹皮・木目が柱の縦方向（V）に素直に流れる円筒 UV
+    uvl = bm.loops.layers.uv.new('UVMap')
+    for f in bm.faces:
+        for lp in f.loops:
+            v = lp.vert.co
+            a = math.atan2(v.y - y, v.x - x)
+            lp[uvl].uv = ((a / math.tau + 0.5) * 0.65, (v.z - G) * 0.9)
+    return mesh_obj(name, bm, ['split_rail'], 'Yard')
+
+
+def make_split_rail(name, p0, p1, z, seed=1):
+    """手割り杉・栗の横木（断面が丸ではなく割木の五角／楔形、自然な反り、ほぞ差し込み用に両端を細く削る）"""
+    rnd = random.Random(seed)
+    bm = bmesh.new()
+    p0, p1 = Vector((p0.x, p0.y, z)), Vector((p1.x, p1.y, z))
+    d = p1 - p0
     L = d.length
-    ang = math.atan2(d.y, d.x)
-    for i in range(n_posts):
-        p = p0 + d * (i / (n_posts - 1))
-        o = cyl('fence_post', p.x, p.y, G + 0.6, 0.065, 1.2, 'fence', 'Yard', 8, smooth=True)
-        o.data.transform(Matrix.Translation(p.to_3d() + Vector((0, 0, 0))) @ Matrix.Rotation(random.uniform(0, 1), 4, 'Z') @ Matrix.Translation(-p.to_3d()))
-        parts.append(o)
-    for z in (G + 0.5, G + 0.92):
-        o = cyl('fence_rail', 0, 0, 0, 0.045, L + 0.12, 'fence', 'Yard', 7, rot=('Y', math.pi / 2))
-        o.data.transform(Matrix.Translation(((p0 + p1) / 2).to_3d() + Vector((0, 0, z))) @ Matrix.Rotation(ang, 4, 'Z') @ Matrix.Scale(1.0, 4))
-        parts.append(o)
-    join(parts, 'split_rail')
+    fwd = d.normalized()
+    side = Vector((-fwd.y, fwd.x, 0))
+    up = Vector((0, 0, 1))
+    # 割り材の断面（丸太を 4 つ割りにしたような不規則 7 角形）
+    base_prof = [
+        (-0.044, -0.026), (-0.012, -0.046), (0.036, -0.034),
+        (0.048, 0.010), (0.024, 0.048), (-0.022, 0.042), (-0.046, 0.012),
+    ]
+    rot_p = rnd.uniform(-0.4, 0.4)
+    cr, sr = math.cos(rot_p), math.sin(rot_p)
+    prof = [(u * cr - v * sr, u * sr + v * cr) for u, v in base_prof]
+    bow_z = rnd.uniform(-0.024, 0.020)
+    bow_s = rnd.uniform(-0.020, 0.020)
+    nst = 14
+    rings = []
+    # 両端をほぞ穴の奥まで少し突き出す
+    for i in range(nst + 1):
+        t = i / nst
+        s_pos = -0.07 + (L + 0.14) * t
+        # 端部はほぞ穴へ差し込むためわずかに細く削る
+        end_taper = 0.72 + 0.28 * min(1.0, min(t, 1.0 - t) / 0.12)
+        bend = math.sin(t * math.pi)
+        ctr = p0 + fwd * s_pos + up * (bow_z * bend + rnd.uniform(-0.003, 0.003)) + side * (bow_s * bend + rnd.uniform(-0.003, 0.003))
+        ring = []
+        for u, v in prof:
+            uu = u * end_taper * (1.0 + rnd.uniform(-0.06, 0.06))
+            vv = v * end_taper * (1.0 + rnd.uniform(-0.06, 0.06))
+            ring.append(bm.verts.new(ctr + side * uu + up * vv))
+        rings.append(ring)
+    m = len(prof)
+    uvl = bm.loops.layers.uv.new('UVMap')
+    for i in range(nst):
+        for k in range(m):
+            kn = (k + 1) % m
+            f = bm.faces.new([rings[i][k], rings[i][kn], rings[i + 1][kn], rings[i + 1][k]])
+            f.smooth = True
+            # 木目が横木の長手方向（V）に沿って素直に走る UV（斜め縞を解消）
+            u0, u1 = (k / m) * 0.55, ((k + 1) / m) * 0.55
+            v0, v1 = (i / nst) * L * 0.75, ((i + 1) / nst) * L * 0.75
+            for lp, uv_c in zip(f.loops, ((u0, v0), (u1, v0), (u1, v1), (u0, v1))):
+                lp[uvl].uv = uv_c
+    bm.faces.new(rings[0][::-1])
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_obj(name, bm, ['split_rail'], 'Yard')
 
 
-rail_fence((-8.5, -6.4), (-3.6, -4.3), 4)
-rail_fence((-3.6, -4.3), (-3.3, -1.8), 2)
-
-
-def board_fence(p0, p1, h=1.75):
+def build_split_rail_fence(pts_xy, seed=500):
+    """手割り支柱＋各スパンごとに 2 段の割木横木をほぞ差しした本格スプリットレール柵"""
     parts = []
+    rnd = random.Random(seed)
+    posts = [Vector(p) for p in pts_xy]
+    for i, p in enumerate(posts):
+        FENCE_POST_BASES.append((p.x, p.y))
+        parts.append(make_hewn_post(f'rail_post_{i}', p.x, p.y, h=rnd.uniform(1.18, 1.28), seed=seed + i * 7))
+    for i in range(len(posts) - 1):
+        p0, p1 = posts[i], posts[i + 1]
+        for j, z in enumerate((G + 0.48, G + 0.92)):
+            # 交互に前後にわずかにずらして重ね差し（lap-jointed mortise）を表現
+            off = Vector((-(p1 - p0).y, (p1 - p0).x)).normalized() * ((0.016 if (i + j) % 2 else -0.016))
+            parts.append(make_split_rail(f'rail_{i}_{j}', p0 + off, p1 + off, z + rnd.uniform(-0.012, 0.012), seed=seed + 50 + i * 11 + j))
+    return join(parts, 'split_rail')
+
+
+# 左の曲がり柵（4 本＋1 本＝計 5 本の支柱で自然な折れ角を繋ぐ）
+p_a, p_b, p_c = Vector((-8.5, -6.4)), Vector((-3.6, -4.3)), Vector((-3.3, -1.8))
+fence_pts = [p_a, p_a.lerp(p_b, 1 / 3), p_a.lerp(p_b, 2 / 3), p_b, p_c]
+build_split_rail_fence([(p.x, p.y) for p in fence_pts], seed=501)
+
+# 右の経年木板塀（角柱＋ピラミッド笠＋横桟＋地際土留め板＋1枚ずつ反りと色の違う縦板＋釘頭）
+BOARD_TONES = [
+    (0.86, 0.80, 0.72, 1.0),
+    (0.76, 0.72, 0.66, 1.0),
+    (0.92, 0.86, 0.78, 1.0),
+    (0.70, 0.65, 0.59, 1.0),
+    (0.82, 0.78, 0.73, 1.0),
+]
+
+
+def build_board_fence(p0, p1, h=1.78, seed=600):
+    rnd = random.Random(seed)
     p0, p1 = Vector(p0), Vector(p1)
     d = p1 - p0
     L = d.length
     ang = math.atan2(d.y, d.x)
-    n = int(L / 0.145)
     M_ = Matrix.Translation(p0.to_3d()) @ Matrix.Rotation(ang, 4, 'Z')
-    rnd = random.Random(9)
-    for i in range(n):
-        x = i * 0.145
-        hh = h + rnd.uniform(-0.02, 0.02)
-        o = prism('fence_board', [(x, G), (x + 0.135, G), (x + 0.135, G + hh - 0.05), (x + 0.0675, G + hh), (x, G + hh - 0.05)], 0, 0.02, 'fence', 'Yard', axis='y')
-        o.data.transform(M_)
-        parts.append(o)
-    for z in (G + 0.35, G + h - 0.35):
-        o = box('fence_rail', 0, L, 0.02, 0.07, z - 0.045, z + 0.045, 'fence', 'Yard')
-        o.data.transform(M_)
-        parts.append(o)
-    join(parts, 'board_fence')
+    parts = []
+
+    # 1) 1.8m おきの 10.5cm 角柱＋ピラミッド柱頭キャップ
+    n_posts = max(2, int(round(L / 1.85)) + 1)
+    for i in range(n_posts):
+        px = L * i / (n_posts - 1)
+        wp = M_ @ Vector((px, 0.0, 0.0))
+        FENCE_POST_BASES.append((wp.x, wp.y))
+        post = box(f'bf_post_{i}', px - 0.055, px + 0.055, -0.025, 0.085, G - 0.04, G + h + 0.08, 'split_rail', 'Yard', bevel=0.008)
+        post.data.transform(M_)
+        parts.append(post)
+        # ピラミッド笠
+        bm_c = bmesh.new()
+        b0 = [bm_c.verts.new((px + sx * 0.068, 0.03 + sy * 0.068, G + h + 0.075)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        b1 = [bm_c.verts.new((px + sx * 0.068, 0.03 + sy * 0.068, G + h + 0.10)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        ap = bm_c.verts.new((px, 0.03, G + h + 0.145))
+        for k in range(4):
+            kn = (k + 1) % 4
+            bm_c.faces.new([b0[k], b0[kn], b1[kn], b1[k]])
+            bm_c.faces.new([b1[k], b1[kn], ap])
+        bm_c.faces.new(b0[::-1])
+        bmesh.ops.recalc_face_normals(bm_c, faces=bm_c.faces)
+        cap = mesh_obj(f'bf_cap_{i}', bm_c, ['split_rail'], 'Yard')
+        cap.data.transform(M_)
+        parts.append(cap)
+
+    # 2) 地際の土留め板（gravel board）と裏の横桟 2 本＋上端の笠木レール
+    gb = box('bf_gravel', 0, L, -0.012, 0.026, G - 0.02, G + 0.14, 'split_rail', 'Yard', bevel=0.004)
+    gb.data.transform(M_)
+    parts.append(gb)
+    for rz in (G + 0.42, G + h - 0.36):
+        rl = box('bf_rail', 0, L, 0.022, 0.076, rz - 0.048, rz + 0.048, 'split_rail', 'Yard', bevel=0.004)
+        rl.data.transform(M_)
+        parts.append(rl)
+
+    # 3) 1枚ずつ幅・高さ・反り・色味・UVが異なる縦板＋錆びた釘頭
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new('UVMap')
+    clayer = bm.loops.layers.color.new('piece_tint')
+    bm_nails = bmesh.new()
+    x = 0.0
+    while x < L - 0.02:
+        bw = rnd.uniform(0.125, 0.155)
+        x2 = min(x + bw, L)
+        if L - x2 < 0.06:
+            x2 = L
+        gap = rnd.uniform(0.005, 0.009)
+        xa, xb = x, x2 - gap
+        hh = h + rnd.uniform(-0.018, 0.018)
+        yb = rnd.uniform(-0.005, 0.005)
+        yt = yb + rnd.uniform(-0.008, 0.008)  # わずかな前後の反り
+        thick = 0.022
+        # 少し丸みのある尖り頭（ドギーイヤー／ピケット）
+        pts_2d = [
+            (xa, G + 0.12), (xb, G + 0.12),
+            (xb, G + hh - 0.055), ((xa + xb) * 0.5, G + hh), (xa, G + hh - 0.055),
+        ]
+        front_v = [bm.verts.new(M_ @ Vector((px, yb + (yt - yb) * ((pz - G) / h), pz))) for px, pz in pts_2d]
+        back_v = [bm.verts.new(M_ @ Vector((px, yb + thick + (yt - yb) * ((pz - G) / h), pz))) for px, pz in pts_2d]
+        tone = rnd.choice(BOARD_TONES)
+        mul = rnd.uniform(0.92, 1.08)
+        tone = (tone[0] * mul, tone[1] * mul, tone[2] * mul, 1.0)
+        u0, v0 = rnd.uniform(0.0, 0.7), rnd.uniform(0.0, 0.4)
+        ff = bm.faces.new(front_v)
+        bf = bm.faces.new(back_v[::-1])
+        for f in (ff, bf):
+            for lp in f.loops:
+                lp[clayer] = tone
+                co_l = M_.inverted() @ lp.vert.co
+                lp[uvl].uv = (u0 + (co_l.x - xa) * 1.4, v0 + (co_l.z - G) * 0.55)
+        m = len(pts_2d)
+        for k in range(m):
+            kn = (k + 1) % m
+            sf = bm.faces.new([front_v[k], front_v[kn], back_v[kn], back_v[k]])
+            for lp in sf.loops:
+                lp[clayer] = tone
+                lp[uvl].uv = (u0 + 0.05, v0 + 0.05)
+        # 2 段の横桟位置に小さな釘頭（各板 2 発×2 段）
+        for nz in (G + 0.42, G + h - 0.36):
+            for nx in (xa + (xb - xa) * 0.28, xa + (xb - xa) * 0.72):
+                ny = yb + (yt - yb) * ((nz - G) / h) - 0.002
+                pos_n = M_ @ Vector((nx, ny, nz))
+                bmesh.ops.create_icosphere(bm_nails, subdivisions=1, radius=0.0055,
+                                           matrix=Matrix.Translation(pos_n))
+        x = x2
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    parts.append(mesh_obj('bf_boards', bm, ['board_fence'], 'Yard'))
+    parts.append(mesh_obj('bf_nails', bm_nails, ['black'], 'Yard'))
+    return join(parts, f'board_fence_{seed}')
 
 
-board_fence((4.4, -1.2), (11.0, -1.2))
-board_fence((4.4, -1.2), (4.4, 5.0))
+build_board_fence((4.4, -1.2), (11.0, -1.2), h=1.78, seed=601)
+build_board_fence((4.4, -1.2), (4.4, 5.2), h=1.78, seed=602)
 
-# ================= Poly Haven のモデル（木と植え込み） =================
+
+# ================= 6. イングリッシュ・コテージガーデン植栽 =================
+# 葉カード（中央で緩く折れて先が垂れる高精細葉メッシュ。UV は 0..1 全体）
+def add_leaf_card(bm, uvl, clayer, base, direction, up, length, width, curl=0.28, segs=5, tone=(1, 1, 1, 1), fold_amt=0.16):
+    d = direction.normalized()
+    side = d.cross(up)
+    if side.length < 1e-4:
+        side = d.cross(Vector((1, 0, 0)))
+    side.normalize()
+    nrm = side.cross(d).normalized()
+    rows = []
+    for i in range(segs + 1):
+        tt = i / segs
+        droop = -curl * length * (tt ** 1.8)
+        c = base + d * (length * tt) + nrm * droop
+        row = []
+        for si, s in enumerate((-1.0, 0.0, 1.0)):
+            fold = abs(s) * width * fold_amt * math.sin(math.pi * tt)
+            p = c + side * (s * width * 0.5) + nrm * fold
+            row.append((bm.verts.new(p), (si * 0.5, tt)))
+        rows.append(row)
+    for i in range(segs):
+        for k in range(2):
+            vs = [rows[i][k], rows[i][k + 1], rows[i + 1][k + 1], rows[i + 1][k]]
+            f = bm.faces.new([v for v, _ in vs])
+            f.smooth = True
+            for lp, (_, uv) in zip(f.loops, vs):
+                lp[uvl].uv = uv
+                lp[clayer] = tone
+
+
+def add_floret_quad(bm, uvl, clayer, center, normal, radius, rot_a, cup=0.22, tone=(1, 1, 1, 1)):
+    """4 弁の装飾花（中央がわずかにくぼむ 5 頂点カップ形状）"""
+    n = normal.normalized()
+    ref = Vector((0, 0, 1)) if abs(n.z) < 0.92 else Vector((1, 0, 0))
+    u = n.cross(ref).normalized()
+    v = n.cross(u).normalized()
+    ca, sa = math.cos(rot_a), math.sin(rot_a)
+    u2 = u * ca + v * sa
+    v2 = -u * sa + v * ca
+    # 中心 1 点＋周囲 4 隅（4 枚の三角形で立体的なカップになる）
+    vc = bm.verts.new(center - n * (radius * cup))
+    corners = [
+        (bm.verts.new(center + (-u2 - v2) * radius), (0.0, 0.0)),
+        (bm.verts.new(center + (u2 - v2) * radius), (1.0, 0.0)),
+        (bm.verts.new(center + (u2 + v2) * radius), (1.0, 1.0)),
+        (bm.verts.new(center + (-u2 + v2) * radius), (0.0, 1.0)),
+    ]
+    for i in range(4):
+        j = (i + 1) % 4
+        f = bm.faces.new([vc, corners[i][0], corners[j][0]])
+        f.smooth = True
+        for lp, uv in zip(f.loops, ((0.5, 0.5), corners[i][1], corners[j][1])):
+            lp[uvl].uv = uv
+            lp[clayer] = tone
+
+
+def build_hydrangea(x, y, z0, scale=1.0, n_heads=11, seed=700, blush='cream'):
+    """本物のモップヘッド紫陽花:
+    木質の枝＋深い鋸歯葉（hydrangea_leaf.png）＋各花房 55〜70 個の 4 弁装飾花（hydrangea_floret.png）。
+    雪玉のような球は一切使わず、繊細な小花の重なりでふんわりとした花房を作る。
+    """
+    rnd = random.Random(seed)
+    # 1) 葉（濃い緑・鋸歯葉）
+    bm_l = bmesh.new()
+    uvl_l = bm_l.loops.layers.uv.new('UVMap')
+    cl_l = bm_l.loops.layers.color.new('leaf_tint')
+    c = Vector((x, y, z0 + 0.04 * scale))
+    for i in range(int(95 * scale)):
+        a = rnd.uniform(0, math.tau)
+        el = rnd.uniform(-0.10, 0.95)
+        dvec = Vector((math.cos(a) * math.cos(el), math.sin(a) * math.cos(el), math.sin(el) * 0.85 + 0.12))
+        rr = rnd.uniform(0.04, 0.22) * scale
+        base = c + Vector((math.cos(a) * rr, math.sin(a) * rr, rnd.uniform(0.0, 0.24) * scale))
+        t_mul = rnd.uniform(0.84, 1.14)
+        add_leaf_card(bm_l, uvl_l, cl_l, base, dvec, Vector((0, 0, 1)),
+                      rnd.uniform(0.18, 0.26) * scale, rnd.uniform(0.12, 0.17) * scale,
+                      curl=rnd.uniform(0.28, 0.48), segs=5, tone=(t_mul * 0.95, t_mul, t_mul * 0.92, 1.0))
+    o_leaves = mesh_obj(f'hyd_leaves_{seed}', bm_l, ['hyd_leaf'], 'Plants')
+
+    # 2) 花房（各花房 60 個の小花を半球状に密に重ねる）＋細い枝
+    bm_f = bmesh.new()
+    uvl_f = bm_f.loops.layers.uv.new('UVMap')
+    cl_f = bm_f.loops.layers.color.new('leaf_tint')
+    bm_s = bmesh.new()
+    if blush == 'blue':
+        floret_tones = [(0.82, 0.90, 1.0, 1.0), (0.88, 0.93, 1.0, 1.0), (0.94, 0.96, 0.98, 1.0), (0.76, 0.84, 0.97, 1.0)]
+    else:
+        floret_tones = [(1.0, 0.99, 0.95, 1.0), (0.95, 0.98, 0.90, 1.0), (0.97, 0.97, 0.98, 1.0), (0.90, 0.94, 0.84, 1.0)]
+    for hi in range(n_heads):
+        a = (hi / max(1, n_heads)) * math.tau * 1.618 + rnd.uniform(-0.25, 0.25)
+        r = (0.02 if hi == 0 else rnd.uniform(0.11, 0.30)) * scale
+        hz = z0 + (0.44 - (r / max(0.1, scale)) * 0.58 + rnd.uniform(-0.04, 0.04)) * scale
+        hctr = Vector((x + math.cos(a) * r, y + math.sin(a) * r, hz))
+        hr = rnd.uniform(0.085, 0.115) * scale
+        # 花房の芯（小花の隙間から薄緑の蕾芯がほんのり覗くように小さく配置）
+        bmesh.ops.create_icosphere(bm_s, subdivisions=1, radius=hr * 0.42, matrix=Matrix.Translation(hctr))
+        # 花房を支える細い茎
+        stem_dir = (hctr - c).normalized()
+        s_len = (hctr - c).length
+        q_rot = Vector((0, 0, 1)).rotation_difference(stem_dir).to_matrix().to_4x4()
+        bmesh.ops.create_cone(bm_s, cap_ends=False, segments=5, radius1=0.007 * scale, radius2=0.005 * scale,
+                              depth=s_len, matrix=Matrix.Translation((hctr + c) * 0.5) @ q_rot)
+        # 58 個の 4 弁装飾花を黄金角フィボナッチ分布＋有機的ゆらぎで配置
+        nf = 58
+        for fi in range(nf):
+            # 上半球〜側面（-0.25..1.0）
+            z_u = -0.22 + 1.22 * (fi + 0.5) / nf
+            phi = fi * 2.39996 + rnd.uniform(-0.2, 0.2)
+            rad_u = math.sqrt(max(0.0, 1.0 - z_u * z_u))
+            nrm = Vector((rad_u * math.cos(phi), rad_u * math.sin(phi), z_u)).normalized()
+            fpos = hctr + nrm * (hr * rnd.uniform(0.76, 1.08))
+            fnrm = (nrm + Vector((rnd.uniform(-0.35, 0.35), rnd.uniform(-0.35, 0.35), rnd.uniform(-0.2, 0.35)))).normalized()
+            tone = rnd.choice(floret_tones)
+            # 内側の花ほどほんのり影色にして立体感を深める
+            dep = 0.86 + 0.14 * ((fpos - hctr).length / max(0.01, hr))
+            tone = (tone[0] * dep, tone[1] * dep, tone[2] * dep, 1.0)
+            add_floret_quad(bm_f, uvl_f, cl_f, fpos, fnrm, rnd.uniform(0.022, 0.032) * scale,
+                            rnd.uniform(0, math.tau), cup=0.24, tone=tone)
+    o_florets = mesh_obj(f'hyd_florets_{seed}', bm_f, ['hyd_floret'], 'Plants')
+    o_stems = mesh_obj(f'hyd_stems_{seed}', bm_s, ['stem_green'], 'Plants')
+    return o_leaves, o_florets, o_stems
+
+
+def build_hosta(x, y, z0=G, scale=1.0, seed=750):
+    """斑入りギボウシ（幅広の心形葉が放射状に優雅に弧を描いて広がる）"""
+    rnd = random.Random(seed)
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new('UVMap')
+    cl = bm.loops.layers.color.new('leaf_tint')
+    n_leaves = 20
+    for i in range(n_leaves):
+        tier = 0 if i < 8 else 1
+        a = (i / n_leaves) * math.tau + rnd.uniform(-0.22, 0.22)
+        el = rnd.uniform(0.55, 0.95) if tier == 0 else rnd.uniform(0.22, 0.52)
+        d = Vector((math.cos(a) * math.cos(el), math.sin(a) * math.cos(el), math.sin(el)))
+        t_m = rnd.uniform(0.90, 1.10)
+        add_leaf_card(bm, uvl, cl, Vector((x + math.cos(a) * 0.03, y + math.sin(a) * 0.03, z0 + 0.02)),
+                      d, Vector((0, 0, 1)),
+                      rnd.uniform(0.28, 0.40) * scale, rnd.uniform(0.18, 0.26) * scale,
+                      curl=rnd.uniform(0.42, 0.62), segs=6, tone=(t_m, t_m, t_m, 1.0), fold_amt=0.22)
+    return mesh_obj(f'hosta_{seed}', bm, ['hosta_leaf'], 'Plants')
+
+
+def build_lavender(x, y, z0=G, scale=1.0, seed=800):
+    """イングリッシュ・ラベンダー: 銀緑色の細葉の株立ち＋3D の小花を段状に付けた細い花穂"""
+    rnd = random.Random(seed)
+    bm_leaf = bmesh.new()
+    bm_blm = bmesh.new()
+    ctr = Vector((x, y, z0 + 0.02))
+    # 1) 銀緑の細い葉（約 90 本がドーム状に広がる）
+    for i in range(int(85 * scale)):
+        a = rnd.uniform(0, math.tau)
+        el = rnd.uniform(0.22, 1.25)
+        d = Vector((math.cos(a) * math.cos(el), math.sin(a) * math.cos(el), math.sin(el))).normalized()
+        side = Vector((-math.sin(a), math.cos(a), 0))
+        L = rnd.uniform(0.18, 0.30) * scale
+        w = 0.008 * scale
+        p0 = ctr + Vector((math.cos(a) * rnd.uniform(0, 0.08), math.sin(a) * rnd.uniform(0, 0.08), 0))
+        p1 = p0 + d * (L * 0.55) + Vector((0, 0, 0.015))
+        p2 = p0 + d * L + Vector((0, 0, -0.04 * scale))
+        v0, v1 = bm_leaf.verts.new(p0 - side * w), bm_leaf.verts.new(p0 + side * w)
+        v2, v3 = bm_leaf.verts.new(p1 + side * w * 0.8), bm_leaf.verts.new(p1 - side * w * 0.8)
+        v4 = bm_leaf.verts.new(p2)
+        bm_leaf.faces.new([v0, v1, v2, v3])
+        bm_leaf.faces.new([v3, v2, v4])
+    # 2) 花穂（26〜34 本の細い茎＋各茎の上部に 5 段の小さな 3D 紫花蕾）
+    for i in range(int(30 * scale)):
+        a = rnd.uniform(0, math.tau)
+        tilt = rnd.uniform(0.12, 0.58)
+        d = Vector((math.cos(a) * math.sin(tilt), math.sin(a) * math.sin(tilt), math.cos(tilt))).normalized()
+        stem_h = rnd.uniform(0.36, 0.54) * scale
+        p_base = ctr + Vector((math.cos(a) * rnd.uniform(0, 0.09), math.sin(a) * rnd.uniform(0, 0.09), 0.04))
+        p_top = p_base + d * stem_h
+        q_rot = Vector((0, 0, 1)).rotation_difference(d).to_matrix().to_4x4()
+        bmesh.ops.create_cone(bm_leaf, cap_ends=False, segments=4, radius1=0.0035, radius2=0.0022,
+                              depth=stem_h, matrix=Matrix.Translation((p_base + p_top) * 0.5) @ q_rot)
+        # 花穂の上部 30% に輪生する小さな紫の花蕾（4 段×4 粒）
+        for wi, t in enumerate((0.72, 0.80, 0.87, 0.93, 0.98)):
+            wp = p_base + d * (stem_h * t)
+            r_ring = (0.012 - wi * 0.0014) * scale
+            n_b = 4 if wi < 4 else 2
+            for k in range(n_b):
+                ba = k * math.tau / n_b + wi * 0.8 + rnd.uniform(-0.2, 0.2)
+                off = Vector((math.cos(ba) * r_ring, math.sin(ba) * r_ring, rnd.uniform(-0.005, 0.005)))
+                bmesh.ops.create_icosphere(bm_blm, subdivisions=1, radius=rnd.uniform(0.008, 0.012) * scale,
+                                           matrix=Matrix.Translation(wp + off) @ Matrix.Diagonal((0.8, 0.8, 1.35, 1.0)))
+    o1 = mesh_obj(f'lav_foliage_{seed}', bm_leaf, ['lav_leaf'], 'Plants')
+    o2 = mesh_obj(f'lav_blooms_{seed}', bm_blm, ['lav_bloom'], 'Plants')
+    return o1, o2
+
+
+def build_delphinium_cluster(x, y, z0=G, n_spires=5, height=1.18, seed=850):
+    """デルフィニウム／カンパニュラの花穂: コテージ壁際を彩る優しいダスティブルーの縦のアクセント"""
+    rnd = random.Random(seed)
+    bm_s = bmesh.new()
+    bm_f = bmesh.new()
+    uvl_f = bm_f.loops.layers.uv.new('UVMap')
+    cl_f = bm_f.loops.layers.color.new('leaf_tint')
+    tones = [(0.92, 0.96, 1.0, 1.0), (0.84, 0.90, 1.0, 1.0), (1.0, 0.98, 0.94, 1.0), (0.88, 0.93, 1.0, 1.0)]
+    for si in range(n_spires):
+        ox = rnd.uniform(-0.18, 0.18)
+        oy = rnd.uniform(-0.16, 0.16)
+        sh = height * rnd.uniform(0.75, 1.08)
+        lean = Vector((rnd.uniform(-0.12, 0.12), rnd.uniform(-0.12, 0.12), 1.0)).normalized()
+        p0 = Vector((x + ox, y + oy, z0))
+        p1 = p0 + lean * sh
+        q_rot = Vector((0, 0, 1)).rotation_difference(lean).to_matrix().to_4x4()
+        bmesh.ops.create_cone(bm_s, cap_ends=False, segments=5, radius1=0.008, radius2=0.003,
+                              depth=sh, matrix=Matrix.Translation((p0 + p1) * 0.5) @ q_rot)
+        # 上部 55% に小花をらせん状に配置（上ほど小さく密に）
+        nf = 28
+        for fi in range(nf):
+            t = 0.42 + 0.56 * (fi / nf)
+            a = fi * 2.39996 + rnd.uniform(-0.2, 0.2)
+            rad_s = (0.048 * (1.0 - 0.72 * ((t - 0.42) / 0.56)))
+            nrm = Vector((math.cos(a), math.sin(a), rnd.uniform(0.05, 0.4))).normalized()
+            fp = p0 + lean * (sh * t) + Vector((math.cos(a) * rad_s, math.sin(a) * rad_s, 0))
+            fl_r = rnd.uniform(0.024, 0.036) * (1.05 - 0.45 * ((t - 0.42) / 0.56))
+            add_floret_quad(bm_f, uvl_f, cl_f, fp, nrm, fl_r, rnd.uniform(0, math.tau), cup=0.28, tone=rnd.choice(tones))
+    return (
+        mesh_obj(f'delph_stems_{seed}', bm_s, ['stem_green'], 'Plants'),
+        mesh_obj(f'delph_flw_{seed}', bm_f, ['delph_flower'], 'Plants'),
+    )
+
+
+def build_climbing_ivy_roses(pts_path, n_leaves=95, n_roses=12, spread=0.22, out_nrm=Vector((0, -1, 0)), seed=900):
+    """壁コーナーや柵に絡むつるアイビー＋小さなコテージローズ"""
+    rnd = random.Random(seed)
+    pts = [Vector(p) for p in pts_path]
+    # つる（木質の細い茎）
+    o_vine = tube(f'ivy_vine_{seed}', pts, 0.0085, 'woody_stem', 'Plants', res=5)
+    bm_l = bmesh.new()
+    uvl_l = bm_l.loops.layers.uv.new('UVMap')
+    cl_l = bm_l.loops.layers.color.new('leaf_tint')
+    bm_r = bmesh.new()
+    uvl_r = bm_r.loops.layers.uv.new('UVMap')
+    cl_r = bm_r.loops.layers.color.new('leaf_tint')
+
+    def sample_path(t):
+        s = t * (len(pts) - 1)
+        i = min(len(pts) - 2, int(s))
+        f = s - i
+        return pts[i].lerp(pts[i + 1], f)
+
+    for i in range(n_leaves):
+        t = rnd.uniform(0.02, 0.99)
+        p = sample_path(t) + Vector((rnd.uniform(-spread, spread), rnd.uniform(-spread * 0.4, spread * 0.4), rnd.uniform(-spread, spread)))
+        # 壁から少し外へ向いて垂れ下がる自然な向き
+        d = (out_nrm * rnd.uniform(0.5, 1.0) + Vector((rnd.uniform(-0.8, 0.8), rnd.uniform(-0.6, 0.6), rnd.uniform(-0.7, 0.4)))).normalized()
+        tm = rnd.uniform(0.82, 1.15)
+        add_leaf_card(bm_l, uvl_l, cl_l, p, d, Vector((0, 0, 1)),
+                      rnd.uniform(0.075, 0.125), rnd.uniform(0.068, 0.115),
+                      curl=rnd.uniform(0.18, 0.38), segs=3, tone=(tm, tm, tm, 1.0), fold_amt=0.12)
+    for i in range(n_roses):
+        t = rnd.uniform(0.16, 0.94)
+        p = sample_path(t) + out_nrm * rnd.uniform(0.025, 0.065) + Vector((rnd.uniform(-spread * 0.5, spread * 0.5), 0, rnd.uniform(-0.07, 0.07)))
+        base_n = (out_nrm + Vector((rnd.uniform(-0.4, 0.4), rnd.uniform(-0.4, 0.4), rnd.uniform(0.15, 0.55)))).normalized()
+        rr = rnd.uniform(0.026, 0.038)
+        r_tone = (1.0, rnd.uniform(0.92, 0.99), rnd.uniform(0.90, 0.97), 1.0)
+        # 1 輪を 3 層の立体ロゼット（異なる傾きで交差）にして横から見てもペラペラに見せない
+        for layer_k, (sc, lift, tilt) in enumerate(((1.0, 0.0, 0.0), (0.76, 0.008, 0.45), (0.52, 0.015, -0.55))):
+            tn = (base_n + Vector((math.cos(layer_k * 2.1) * tilt, math.sin(layer_k * 2.1) * tilt, 0.15))).normalized()
+            add_floret_quad(bm_r, uvl_r, cl_r, p + base_n * lift, tn, rr * sc, rnd.uniform(0, math.tau), cup=0.38, tone=r_tone)
+        # バラのすぐ背後に濃いアイビー葉を 3 枚添えて宙に浮いて見えないようにする
+        for _ in range(3):
+            ld = (out_nrm * 0.4 + Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-0.8, 0.5)))).normalized()
+            add_leaf_card(bm_l, uvl_l, cl_l, p - base_n * 0.012, ld, Vector((0, 0, 1)), 0.085, 0.078, curl=0.25, segs=3, tone=(0.9, 0.95, 0.9, 1.0))
+    return (
+        o_vine,
+        mesh_obj(f'ivy_leaves_{seed}', bm_l, ['ivy_leaf'], 'Plants'),
+        mesh_obj(f'ivy_roses_{seed}', bm_r, ['rose_bloom'], 'Plants'),
+    )
+
+
+# 階段両脇のコテージ石プランター＋本物のモップヘッド紫陽花＋縁から垂れるアイビー
+PL = [(DL - 0.80, S1 - 0.24, 'cream', 701), (DR + 0.80, S1 - 0.20, 'cream', 702)]
+for (px, py, bl, sd) in PL:
+    top = cottage_planter(px, py)
+    build_hydrangea(px, py, top, scale=1.02, n_heads=12, seed=sd, blush=bl)
+    # 鉢の縁から柔らかく垂れるつるアイビー
+    build_climbing_ivy_roses([(px - 0.24, py - 0.24, top), (px - 0.29, py - 0.29, top - 0.14), (px - 0.27, py - 0.30, top - 0.30)],
+                             n_leaves=28, n_roses=0, spread=0.06, out_nrm=Vector((-0.7, -0.7, -0.3)), seed=sd + 50)
+
+# 建物の左角・右角に咲く庭植えの淡青モップヘッド紫陽花（イングリッシュコテージの主役）
+build_hydrangea(-2.25, YF - 0.88, G + 0.04, scale=1.18, n_heads=13, seed=703, blush='blue')
+build_hydrangea(XR + 0.52, YF - 0.55, G + 0.04, scale=1.05, n_heads=10, seed=704, blush='blue')
+
+# 石畳の縁を彩るイングリッシュ・ラベンダーの株
+for i, (lx, ly, sc) in enumerate([
+    (SW0 - 0.72, S2 - 0.55, 1.05),
+    (SW0 - 0.52, S2 - 1.22, 0.95),
+    (SW1 + 1.48, S2 - 0.45, 1.05),
+    (SW1 + 1.15, S2 - 1.25, 0.92),
+    (-1.65, YF - 1.55, 1.0),
+    (XR + 0.85, YF - 1.05, 0.95),
+]):
+    build_lavender(lx, ly, G + 0.02, scale=sc, seed=801 + i)
+
+# 杉シングル壁際を縦に引き立てるデルフィニウムの花穂
+build_delphinium_cluster(-2.45, YF - 0.38, G + 0.04, n_spires=6, height=1.28, seed=851)
+build_delphinium_cluster(XR - 0.08, YF - 0.38, G + 0.04, n_spires=5, height=1.15, seed=852)
+build_delphinium_cluster(XL - 0.42, -1.25, G + 0.04, n_spires=5, height=1.22, seed=853)
+
+# 斑入りギボウシ（プランターに干渉しない位置へ整理し、幅広の葉で陰りのある壁際・窓下を彩る）
+for i, (hx, hy, sc) in enumerate([
+    (-1.68, YF - 0.58, 0.92),
+    (-2.85, YF - 0.45, 1.00),
+    (XL - 0.58, -0.45, 1.05),
+    (XL - 0.55, 1.25, 0.92),
+    (XR + 0.52, 0.35, 0.95),
+    (SW1 + 0.95, YF - 0.42, 0.88),
+]):
+    build_hosta(hx, hy, G + 0.03, scale=sc, seed=751 + i)
+
+# 建物の左角コーナーと左の丸太柵に絡むつるアイビー＆立体コテージローズ
+build_climbing_ivy_roses([
+    (XL - 0.04, YF - 0.05, G + 0.18),
+    (XL - 0.03, YF - 0.06, 0.65),
+    (XL - 0.04, YF - 0.05, 1.45),
+    (XL + 0.14, YF - 0.05, 2.25),
+    (XL + 0.52, YF - 0.05, 2.72),
+], n_leaves=140, n_roses=12, spread=0.11, out_nrm=Vector((-0.45, -0.88, 0.1)), seed=901)
+
+# 左の丸太柵の折れ角（上横木にしっかり沿わせて宙浮きを防止）
+build_climbing_ivy_roses([
+    (p_b.x - 0.04, p_b.y - 0.04, G + 0.10),
+    (p_b.x - 0.02, p_b.y - 0.02, G + 0.52),
+    (p_b.x, p_b.y, G + 0.94),
+    (p_b.x + 0.10, p_b.y + 0.85, G + 0.92),
+    (p_b.x + 0.20, p_b.y + 1.65, G + 0.91),
+], n_leaves=95, n_roses=7, spread=0.07, out_nrm=Vector((-0.6, -0.75, 0.25)), seed=902)
+
+
+# ================= 7. Poly Haven CC0 モデル（低木・シダ・草花・苔石・鉢・周囲の森） =================
 SRC = bpy.data.collections.new('src')
 scene.collection.children.link(SRC)
 bpy.context.view_layer.layer_collection.children['src'].exclude = True
 VARIANTS = {}
-WHOLE = {'tree_small_02'}
+WHOLE = {'tree_small_02', 'planter_pot_clay', 'shrub_01', 'shrub_04'}
 
 
 def load_model(name):
@@ -1370,11 +2602,13 @@ def load_model(name):
             gg[0].location.y = 0
         bpy.context.view_layer.update()
         pts = [(o.matrix_world @ Vector(b)) for o in gg if o.type == 'MESH' for b in o.bound_box]
+        if not pts:
+            continue
         if name in WHOLE:
             cx = (min(p.x for p in pts) + max(p.x for p in pts)) / 2
             cy = (min(p.y for p in pts) + max(p.y for p in pts)) / 2
             c.instance_offset = (cx, cy, 0)
-        c['h'] = max(p.z for p in pts) - min(p.z for p in pts)
+        c['h'] = max(0.01, max(p.z for p in pts) - min(p.z for p in pts))
         c['z0'] = min(p.z for p in pts)
         out.append(c)
     VARIANTS[name] = out
@@ -1383,6 +2617,8 @@ def load_model(name):
 
 def place(name, loc, height, rot=None, group='Rest', variant=None):
     vs = load_model(name)
+    if not vs:
+        return None
     c = vs[variant % len(vs)] if variant is not None else random.choice(vs)
     e = bpy.data.objects.new(f'inst_{name}', None)
     e.instance_type = 'COLLECTION'
@@ -1395,32 +2631,125 @@ def place(name, loc, height, rot=None, group='Rest', variant=None):
     return e
 
 
-# 植え込み。Poly Haven の低木（shrub_02）と、葉を密に集めた丸い植え込み・ギボウシ・シダ
-for (x, y, h_, v) in ((-2.55, YF - 1.0, 1.15, 0), (-3.3, -1.5, 1.2, 1), (-3.35, 1.5, 1.05, 3), (XR + 0.75, YF + 0.35, 1.0, 0), (XR + 0.8, 1.2, 1.1, 1)):
-    place('shrub_02', (x, y), h_, group='Front', variant=v)
-for (x, y, rx, ry, rz) in ((-1.55, YF - 1.25, 0.32, 0.3, 0.3), (-3.25, -0.35, 0.36, 0.34, 0.34), (-3.2, 0.5, 0.3, 0.28, 0.28),
-                           (XR + 0.35, YF - 0.75, 0.33, 0.3, 0.32), (DR + 1.45, YF - 0.42, 0.26, 0.24, 0.24), (-2.05, YF - 0.35, 0.28, 0.26, 0.27)):
-    mound(x, y, rx, ry, rz)
-for (x, y, s_) in ((-1.15, YF - 0.6, 0.85), (-2.1, YF - 1.6, 0.75), (-3.0, -1.0, 0.8), (XR + 0.45, -1.4, 0.85), (-2.95, 1.0, 0.7), (XR + 0.3, 0.2, 0.75)):
-    hosta(x, y, s_)
-for (x, y, h_, v) in ((-3.0, 2.0, 0.55, 0), (XR + 0.4, -0.5, 0.5, 1), (-2.6, -2.05, 0.5, 2)):
-    place('fern_02', (x, y), h_, group='Front', variant=v)
+# 1) 花壇を自然に縁取る苔石（rock_moss_set_01 → Yard グループへ焼き込む）
+for i, (rx, ry, rh) in enumerate([
+    (-0.98, YF - 1.38, 0.16), (-1.52, YF - 1.68, 0.19), (-2.38, YF - 1.65, 0.21),
+    (-3.12, YF - 1.22, 0.18), (-3.52, -1.95, 0.22), (-3.65, -0.65, 0.19),
+    (-3.62, 0.85, 0.21), (XR + 0.92, YF - 1.15, 0.18), (XR + 1.25, YF - 0.45, 0.20),
+    (SW0 - 0.72, S2 - 0.15, 0.15), (SW1 + 1.55, S2 - 0.95, 0.17),
+]):
+    place('rock_moss_set_01', (rx, ry, -0.025), rh, group='Yard', variant=i)
 
-# 木: 右手前の広葉樹、建物の後ろと左の松・モミ、遠くの森
-place('tree_small_02', (6.6, -4.6), 7.8, group='Rest')
-place('tree_small_02', (4.0, 2.6), 6.2, group='Rest')
-for (x, y, h_, kind) in ((-5.2, 0.4, 13.0, 'pine_tree_01'), (-4.2, 4.2, 11.0, 'fir_tree_01'), (-1.0, 5.5, 14.0, 'pine_tree_01'),
-                         (2.8, 6.2, 12.5, 'fir_tree_01'), (-7.2, -2.5, 10.5, 'fir_tree_01'), (7.0, 3.5, 12.0, 'pine_tree_01')):
-    place(kind, (x, y), h_, group='Rest')
-for i in range(80):
-    a = random.uniform(-math.pi * 0.08, math.pi * 1.08)
-    r = random.uniform(11, 36)
-    place(random.choice(['fir_tree_01', 'pine_tree_01', 'fir_tree_01', 'tree_small_02']), (math.cos(a) * r * 1.25, math.sin(a) * r + 3), random.uniform(7, 15), group='Rest')
-for i in range(18):
+# 2) 階段脇にさりげなく添える苔むした素焼き鉢（プランターと干渉しない位置へ）
+place('planter_pot_clay', (SW0 - 0.66, S2 - 0.36), 0.24, group='Yard')
+place('planter_pot_clay', (SW1 + 0.98, S1 - 0.08), 0.34, group='Yard')
+place('planter_pot_clay', (SW1 + 1.22, S1 - 0.34), 0.22, group='Yard')
+
+# 3) 骨格となる豊かな常緑・広葉の低木（shrub_02 / shrub_03 / shrub_04 / shrub_sorrel_01 → Plants）
+for (x, y, h_, nm, v) in [
+    (-2.85, YF - 1.05, 1.08, 'shrub_02', 0),
+    (-3.45, -1.45, 1.18, 'shrub_04', 0),
+    (-3.48, 1.45, 1.12, 'shrub_02', 3),
+    (-3.35, 0.25, 0.82, 'shrub_03', 1),
+    (XR + 0.85, YF + 0.35, 1.05, 'shrub_04', 0),
+    (XR + 0.88, 1.45, 1.18, 'shrub_02', 1),
+    (XR + 0.65, -0.65, 0.72, 'shrub_03', 2),
+    # 右の板塀前をふんわり柔らかく彩るボーダー低木
+    (5.15, -1.65, 1.15, 'shrub_04', 0),
+    (6.35, -1.68, 0.95, 'shrub_02', 2),
+    (7.65, -1.65, 1.10, 'shrub_02', 0),
+    (8.85, -1.70, 0.88, 'shrub_03', 0),
+]:
+    place(nm, (x, y), h_, group='Plants', variant=v)
+
+# 4) 繊細なシダ（fern_02）とツルニチニチソウ（periwinkle_plant）と草花（shrub_sorrel_01 / flower_ursinia / weed_plant_02）
+for (x, y, h_, v) in [
+    (DX_PIPE - 0.25, DY_PIPE - 0.18, 0.52, 0),  # 縦樋受け石の脇のシダ
+    (-3.18, -1.95, 0.56, 1),
+    (-3.15, 0.88, 0.62, 2),
+    (-3.05, 2.05, 0.58, 0),
+    (XR + 0.45, -0.15, 0.54, 1),
+    (4.85, -1.85, 0.58, 2),
+    (7.05, -1.90, 0.52, 0),
+]:
+    place('fern_02', (x, y), h_, group='Plants', variant=v)
+
+# ツルニチニチソウ（薄紫の小花が咲くイングリッシュガーデン定番のグラウンドカバー）
+for i, (x, y, h_) in enumerate([
+    (-1.45, YF - 1.32, 0.32), (-2.15, YF - 1.48, 0.34), (-3.05, -0.95, 0.35),
+    (XR + 0.32, YF - 0.95, 0.32), (XR + 0.98, YF - 0.72, 0.34),
+    (SW0 - 0.85, S2 - 0.85, 0.28), (5.65, -1.88, 0.36), (8.15, -1.92, 0.34),
+]):
+    place('periwinkle_plant', (x, y), h_, group='Plants', variant=i)
+
+# 優しい草花・小花（periwinkle / flower_ursinia / weed_plant_02 — 大きなギシギシ葉の sorrel は奥へ下げて繊細に）
+for i, (x, y, h_, nm) in enumerate([
+    (-1.82, YF - 1.38, 0.32, 'periwinkle_plant'),
+    (-2.68, YF - 1.52, 0.38, 'weed_plant_02'),
+    (-3.28, -0.05, 0.36, 'periwinkle_plant'),
+    (XR + 0.62, YF - 1.12, 0.36, 'flower_ursinia'),
+    (-1.35, YF - 1.52, 0.30, 'flower_ursinia'),
+    (6.05, -1.92, 0.42, 'weed_plant_02'),
+    (7.35, -1.88, 0.36, 'periwinkle_plant'),
+]):
+    place(nm, (x, y), h_, group='Plants', variant=i)
+
+# 5) 柵の根元・石畳の脇・花壇縁に自然な芝草束（alpha 付きで綺麗に抜ける grass_medium_01 / grass_medium_02 を使用）
+rnd_g = random.Random(950)
+for px, py in FENCE_POST_BASES:
+    if (Vector((px, py)) - Vector((0.05, -0.3))).length > 13.0:
+        continue
+    for k in range(3):
+        a = rnd_g.uniform(0, math.tau)
+        r = rnd_g.uniform(0.09, 0.28)
+        place(rnd_g.choice(['grass_medium_01', 'grass_medium_02']),
+              (px + math.cos(a) * r, py + math.sin(a) * r), rnd_g.uniform(0.20, 0.38), group='Plants')
+
+# 石畳小道の両縁に自然な草束を散らす（カメラ導線の中央は空ける）
+for iy in range(12):
+    yy = S2 - 1.5 - iy * 0.62
+    for side_s in (-1, 1):
+        gx = CX + 0.25 + side_s * rnd_g.uniform(0.86, 1.18)
+        place(rnd_g.choice(['grass_medium_01', 'grass_medium_02']),
+              (gx, yy + rnd_g.uniform(-0.15, 0.15)), rnd_g.uniform(0.16, 0.28), group='Plants')
+
+# 6) 木々: 近くの木＋背景の森（松・モミは根元の土スカートを地面下へ -0.26m 沈めて浮きを完全に解消）
+NEAR_TREES = [
+    (6.6, -4.6, 8.2, 'tree_small_02', -0.05),
+    (4.2, 2.8, 6.8, 'tree_small_02', -0.05),
+    (-5.2, 0.4, 13.0, 'pine_tree_01', -0.28),
+    (-4.2, 4.2, 11.2, 'fir_tree_01', -0.28),
+    (-1.0, 5.5, 14.0, 'pine_tree_01', -0.28),
+    (2.8, 6.2, 12.5, 'fir_tree_01', -0.28),
+    (-7.2, -2.5, 10.8, 'fir_tree_01', -0.28),
+    (7.2, 3.5, 12.2, 'pine_tree_01', -0.28),
+]
+for (x, y, h_, kind, z_sink) in NEAR_TREES:
+    place(kind, (x, y, z_sink), h_, group='Rest')
+    for k in range(3):
+        a = rnd_g.uniform(0, math.tau)
+        place(rnd_g.choice(['grass_medium_01', 'grass_medium_02']),
+              (x + math.cos(a) * 0.45, y + math.sin(a) * 0.45), rnd_g.uniform(0.28, 0.48), group='Plants')
+
+# 遠くの森（360 度を豊かな森と林縁の低木で囲み、特に左手・背後の遠景に水平線の抜けを作らない）
+for i in range(190):
+    a = random.uniform(-math.pi * 0.30, math.pi * 1.30)
+    r = random.uniform(14.5, 42.0)
+    kind = random.choice(['fir_tree_01', 'pine_tree_01', 'fir_tree_01', 'tree_small_02', 'tree_small_02'])
+    z_s = -0.28 if kind != 'tree_small_02' else -0.05
+    place(kind, (math.cos(a) * r * 1.22, math.sin(a) * r + 2.5, z_s), random.uniform(8.0, 16.5), group='Rest')
+for i in range(85):
+    a = random.uniform(-math.pi * 0.25, math.pi * 1.25)
+    r = random.uniform(14.5, 28.0)
+    place(random.choice(['shrub_02', 'shrub_04', 'tree_small_02']), (math.cos(a) * r * 1.2, math.sin(a) * r + 2.0, -0.05), random.uniform(2.5, 5.2), group='Rest')
+for i in range(36):
     side = random.choice([-1, 1])
-    place(random.choice(['fir_tree_01', 'pine_tree_01', 'tree_small_02']), (side * random.uniform(9, 18), random.uniform(-14, -2)), random.uniform(6, 11), group='Rest')
+    kind = random.choice(['fir_tree_01', 'pine_tree_01', 'tree_small_02'])
+    z_s = -0.28 if kind != 'tree_small_02' else -0.05
+    place(kind, (side * random.uniform(11.5, 25.0), random.uniform(-16.0, -2.0), z_s), random.uniform(7.5, 13.0), group='Rest')
 
-# ================= 空（HDRI） =================
+
+# ================= 8. 空（HDRI）とレンダリング設定 =================
 def setup_world():
     img = bpy.data.images.load(f'{ASSETS}/hdri/{HDRI}.hdr')
     small = img.copy()
@@ -1431,8 +2760,8 @@ def setup_world():
     iy, ix = np.unravel_index(np.argmax(lum), lum.shape)
     bpy.data.images.remove(small)
     sun_u = (ix + 0.5) / 512
-    # 太陽を建物の左手前・上に
-    want_az = math.atan2(-1.0, -0.7)
+    # 太陽を建物の左手前・上から斜めに当て、3D 杉シングルとスレート瓦の凹凸に美しい立体陰影を出す
+    want_az = math.atan2(-1.0, -0.68)
     sun_az = (sun_u - 0.5) * 2 * math.pi
     cur_az = math.atan2(math.sin(sun_az), -math.cos(sun_az))
     rot = want_az - cur_az
@@ -1461,9 +2790,9 @@ scene.view_settings.view_transform = 'AgX'
 scene.view_settings.look = 'AgX - Medium High Contrast'
 scene.cycles.use_denoising = True
 scene.cycles.max_bounces = 8
-scene.cycles.transparent_max_bounces = 16
+scene.cycles.transparent_max_bounces = 24
 
-# ---- 室内の仮のあかり（扉が開いたとき中が真っ暗にならないよう。interior.py が本物に置き換える） ----
+# 室内の仮のあかり（interior.py が本物に置き換える）
 room_c = col('Interior')
 for pos, e in (((0.05, 0.4, 1.9), 260), ((-1.6, -1.2, 2.2), 120), ((1.7, -1.2, 2.2), 120)):
     L = bpy.data.lights.new('room', 'POINT')
@@ -1474,12 +2803,11 @@ for pos, e in (((0.05, 0.4, 1.9), 260), ((-1.6, -1.2, 2.2), 120), ((1.7, -1.2, 2
     o.location = pos
     room_c.objects.link(o)
 fl = box('room_floor', X0, X1, YFi, YBi, -0.02, 0.0, 'steps', 'Front')
-link(fl, 'Front')
 for c in list(fl.users_collection):
     c.objects.unlink(fl)
 room_c.objects.link(fl)
 
-# ---- 確認用: 看板の文字（おおよその形。焼き込みには入れず、サイトでは SIGN_TEXT の形で描く） ----
+# 確認用の看板文字（焼き込みには入れず、サイトでは SIGN_TEXT で描く）
 if os.path.exists('/tmp/kaushan.ttf'):
     bpy.ops.object.text_add(location=(SX, SIGN_Y - SIGN_D - 0.001, SZ + 0.012))
     tx = bpy.context.object
