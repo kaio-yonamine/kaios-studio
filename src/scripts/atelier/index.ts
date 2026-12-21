@@ -216,6 +216,21 @@ function omegaAt(s: number) {
   return SEGMENT_OMEGA[i];
 }
 
+/**
+ * スクロールの速さの上限。カメラが次の場所へ向かっている間は、同じ向きへのスクロール入力
+ * （ホイール・トラックパッド・スワイプ・キー）を捨てる。ためて後から追いつかせることはしない。
+ * 残りの道のりがこの値（区間の割合）を切ったら、次の入力を受け付ける。逆向き（戻る）入力はいつでも受け付ける
+ */
+const SCROLL_GATE_REMAIN = 0.2;
+/**
+ * カメラの速さの上限（区間/秒）は、止まった状態から1区間だけ進むときの最高速（ω/e）。
+ * 1区間ずつの移動（PR #44 の動き）はちょうどこの速さが最高なので見た目は変わらず、
+ * 区間の終わり際に次の入力が重なったときだけ、これより速くならないよう抑える
+ */
+const maxSpeedAt = (s: number) => omegaAt(s) / Math.E;
+/** これより遠い移動（ヘッダーのリンクで離れた場所へ移るときなど）はスクロールではないので、速さを抑えない */
+const SPEED_CAP_RANGE = 1.5;
+
 const smooth = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -513,6 +528,57 @@ export function startAtelier(opts: AtelierOptions) {
     window.addEventListener('blur', onMouseUp);
   }
 
+  // ---- スクロールの速さの上限（上限を超えた入力は捨てる） ----
+  /** カメラがまだ向かっている向き（+1 先へ／-1 戻る／0 ほぼ着いた） */
+  const travelDir = () => {
+    if (opts.reduceMotion) return 0;
+    const d = pathParam(opts.getProgress(), stops.length) - cur;
+    return Math.abs(d) < SCROLL_GATE_REMAIN ? 0 : Math.sign(d);
+  };
+  const gateActive = () =>
+    !disposed && !isOverlayBlocking() && !rootEl.classList.contains('is-menu-open') && rootEl.classList.contains('is-atelier');
+  /** dir（+1 先へ／-1 戻る）の入力を捨てるべきか */
+  const shouldDrop = (dir: number) => dir !== 0 && gateActive() && travelDir() === dir;
+
+  const onGateWheel = (e: WheelEvent) => {
+    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    if (shouldDrop(Math.sign(e.deltaY)) && e.cancelable) e.preventDefault();
+  };
+  let gateTouchY = 0;
+  let gateTouchX = 0;
+  const onGateTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    gateTouchY = e.touches[0].clientY;
+    gateTouchX = e.touches[0].clientX;
+  };
+  const onGateTouchMove = (e: TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dy = gateTouchY - t.clientY; // 指を上へ払う（+）と先へ進む
+    const dx = gateTouchX - t.clientX;
+    gateTouchY = t.clientY;
+    gateTouchX = t.clientX;
+    if (Math.abs(dy) <= Math.abs(dx)) return;
+    if (e.target instanceof Element && e.target.closest('.site-header, .contact')) return;
+    if (shouldDrop(Math.sign(dy)) && e.cancelable) e.preventDefault();
+  };
+  const FORWARD_KEYS = new Set(['ArrowDown', 'PageDown', 'End']);
+  const BACK_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
+  const onGateKey = (e: KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const el = e.target;
+    if (el instanceof Element && el.closest('input, textarea, select, [contenteditable]')) return;
+    let dir = 0;
+    if (e.key === ' ') dir = e.shiftKey ? -1 : 1;
+    else if (FORWARD_KEYS.has(e.key)) dir = 1;
+    else if (BACK_KEYS.has(e.key)) dir = -1;
+    if (shouldDrop(dir)) e.preventDefault();
+  };
+  window.addEventListener('wheel', onGateWheel, { passive: false });
+  window.addEventListener('touchstart', onGateTouchStart, { passive: true });
+  window.addEventListener('touchmove', onGateTouchMove, { passive: false });
+  window.addEventListener('keydown', onGateKey);
+
   const onPointerMove = (e: PointerEvent) => {
     if (isOverlayBlocking() || rootEl.classList.contains('is-menu-open')) return;
     pointer.x = (e.clientX / Math.max(1, sizeW)) * 2 - 1;
@@ -588,6 +654,13 @@ export function startAtelier(opts: AtelierOptions) {
       const c = curVel + w * e0;
       cur = target + (e0 + c * dt) * k;
       curVel = (curVel - w * c * dt) * k;
+      // スクロールで進むときは、カメラの速さに上限を設ける（どんなに速くスクロールしても、この速さまで）
+      if (Math.abs(e0) <= SPEED_CAP_RANGE) {
+        const vMax = maxSpeedAt(Math.min(prev, target));
+        const maxStep = vMax * dt;
+        if (Math.abs(cur - prev) > maxStep) cur = prev + Math.sign(cur - prev) * maxStep;
+        if (Math.abs(curVel) > vMax) curVel = Math.sign(curVel) * vMax;
+      }
       cur = Math.min(n - 1, Math.max(0, cur));
       if (Math.abs(target - cur) < 1e-4 && Math.abs(curVel) < 1e-3) {
         cur = target;
@@ -730,6 +803,10 @@ export function startAtelier(opts: AtelierOptions) {
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('wheel', onGateWheel);
+      window.removeEventListener('touchstart', onGateTouchStart);
+      window.removeEventListener('touchmove', onGateTouchMove);
+      window.removeEventListener('keydown', onGateKey);
       if (!coarse) {
         window.removeEventListener('pointermove', onPointerMove);
         opts.canvas.removeEventListener('mousedown', onMouseDown);
