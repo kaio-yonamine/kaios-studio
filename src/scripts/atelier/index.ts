@@ -260,6 +260,8 @@ export interface AtelierOptions {
   onIntroDone?: () => void;
   /** 最初のコマを描いたとき（キャンバスを見せてよい） */
   onReady?: () => void;
+  /** 道順の場所 i（0 が看板の前）までスクロールを戻す（速さの上限を超えて進んだぶんを捨てるのに使う） */
+  scrollToStop?: (i: number) => void;
   /** 動きを抑える設定: カメラは移動させず、いちばん近い場所へ切り替えるだけにする */
   reduceMotion?: boolean;
   /** URL ハッシュ指定などで最初から室内を優先するとき */
@@ -596,7 +598,32 @@ export function startAtelier(opts: AtelierOptions) {
     }
   };
 
-  const onScroll = () => wake();
+  // 入力を捨てきれなかったとき（スクロールの慣性中のスワイプなど、取り消せない入力）の受け皿。
+  // カメラの位置から許す範囲（向かっている場所の次の場所まで）より先へスクロールが進んだら、その場所へ戻す。
+  // ヘッダーのリンクや戻る／進むで離れた場所へ移るときは、カメラが着くまで対象外にする
+  let jumpBypass = false;
+  const onAnchorClick = (e: MouseEvent) => {
+    const a = e.target instanceof Element ? e.target.closest('a[href*="#"]') : null;
+    if (a) jumpBypass = true;
+  };
+  const onHistoryJump = () => {
+    jumpBypass = true;
+  };
+  const clampScroll = () => {
+    if (opts.reduceMotion || jumpBypass || !opts.scrollToStop || !gateActive()) return;
+    const t = pathParam(opts.getProgress(), stops.length);
+    const maxStop = Math.min(stops.length - 1, Math.floor(cur + SCROLL_GATE_REMAIN) + 1);
+    const minStop = Math.max(0, Math.ceil(cur - SCROLL_GATE_REMAIN) - 1);
+    if (t > maxStop + 0.02) opts.scrollToStop(maxStop);
+    else if (t < minStop - 0.02) opts.scrollToStop(minStop);
+  };
+  const onScroll = () => {
+    clampScroll();
+    wake();
+  };
+  document.addEventListener('click', onAnchorClick, true);
+  window.addEventListener('hashchange', onHistoryJump);
+  window.addEventListener('popstate', onHistoryJump);
   const onVisibilityChange = () => {
     if (!document.hidden) invalidate();
   };
@@ -642,6 +669,7 @@ export function startAtelier(opts: AtelierOptions) {
     const n = stops.length;
     const target = opts.reduceMotion ? Math.round(pathParam(opts.getProgress(), n)) : pathParam(opts.getProgress(), n);
     const prev = cur;
+    if (jumpBypass && Math.abs(target - cur) < SCROLL_GATE_REMAIN) jumpBypass = false;
     if (opts.reduceMotion) {
       cur = target;
       curVel = 0;
@@ -807,6 +835,9 @@ export function startAtelier(opts: AtelierOptions) {
       window.removeEventListener('touchstart', onGateTouchStart);
       window.removeEventListener('touchmove', onGateTouchMove);
       window.removeEventListener('keydown', onGateKey);
+      document.removeEventListener('click', onAnchorClick, true);
+      window.removeEventListener('hashchange', onHistoryJump);
+      window.removeEventListener('popstate', onHistoryJump);
       if (!coarse) {
         window.removeEventListener('pointermove', onPointerMove);
         opts.canvas.removeEventListener('mousedown', onMouseDown);
