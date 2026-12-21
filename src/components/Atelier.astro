@@ -310,6 +310,14 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
         onIntroDone: () => root.classList.add('is-atelier-drawn'),
         onStop: (_i, near) => showPanels(near),
         onSign: placeInk,
+        scrollToStop: (i) => {
+          const anchors = track.querySelectorAll<HTMLElement>('.atelier__anchor');
+          const top =
+            i <= 0
+              ? cachedTrackTop + WRITE * cachedVh
+              : (anchors[i - 1]?.getBoundingClientRect().top ?? 0) + window.scrollY;
+          window.scrollTo({ top: Math.round(top), behavior: 'instant' });
+        },
       });
     } catch (err) {
       console.warn('[atelier] WebGL failed, showing plain content', err);
