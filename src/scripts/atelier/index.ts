@@ -86,6 +86,11 @@ function signStop(fov: number, aspect: number): Stop {
 
 interface Key extends Stop {
   stop?: boolean;
+  /**
+   * この点へ向かう道のりを何倍の長さとして扱うか（既定 1）。大きいほどその間をゆっくり進む。
+   * 扉をくぐる所は道のりが短く一瞬で過ぎてしまうため、ここで時間を多めに割り振る
+   */
+  slow?: number;
 }
 
 /**
@@ -101,9 +106,9 @@ function keysFor(portrait: boolean, works: Stop, sign: Stop): Key[] {
       { id: 'pull', pos: [1.1, 1.75, door + 4.2], look: [0.9, 1.9, door] },
       { id: 'outside', stop: true, pos: [-8.6, 1.6, 13.0], look: [0.4, 2.85, 0.6] },
       { id: 'approach', pos: [0.05, 1.6, door + 3.0], look: [0.05, 1.3, door] },
-      { id: 'threshold', pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
-      { id: 'inside', pos: [0.4, 1.58, door - 0.7], look: [0, 1.05, -1.35] },
-      { id: 'room', stop: true, pos: [1.25, 1.7, 1.35], look: [-0.15, 0.95, -1.35] },
+      { id: 'threshold', slow: 2, pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
+      { id: 'inside', slow: 2, pos: [0.4, 1.58, door - 0.7], look: [0, 1.05, -1.35] },
+      { id: 'room', stop: true, slow: 1.5, pos: [1.25, 1.7, 1.35], look: [-0.15, 0.95, -1.35] },
       { ...works, stop: true },
       { id: 'about', stop: true, pos: [0.45, 1.38, 1.15], look: [1.5, 1.22, -0.62] },
       // 扉の側の壁の郵便受け（外の看板の下の投函口の裏）
@@ -115,9 +120,9 @@ function keysFor(portrait: boolean, works: Stop, sign: Stop): Key[] {
     { id: 'pull', pos: [1.0, 1.8, door + 5.2], look: [0.8, 2.0, door] },
     { id: 'outside', stop: true, pos: [-9.6, 1.6, 16.0], look: [0.3, 3.0, 0.4] },
     { id: 'approach', pos: [0.05, 1.6, door + 3.4], look: [0.05, 1.35, door] },
-    { id: 'threshold', pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
-    { id: 'inside', pos: [0.35, 1.6, door - 0.4], look: [0, 1.05, -1.35] },
-    { id: 'room', stop: true, pos: [1.0, 1.75, 1.9], look: [-0.1, 0.95, -1.35] },
+    { id: 'threshold', slow: 2, pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
+    { id: 'inside', slow: 2, pos: [0.35, 1.6, door - 0.4], look: [0, 1.05, -1.35] },
+    { id: 'room', stop: true, slow: 1.5, pos: [1.0, 1.75, 1.9], look: [-0.1, 0.95, -1.35] },
     { ...works, stop: true },
     { id: 'about', stop: true, pos: [0.3, 1.5, 1.75], look: [1.72, 0.98, -0.5] },
     { id: 'contact', stop: true, pos: [0.8, 1.45, 1.6], look: [1.33, 0.92, 2.6] },
@@ -126,7 +131,7 @@ function keysFor(portrait: boolean, works: Stop, sign: Stop): Key[] {
 
 /**
  * 止まる場所の番号（0→stops-1、小数）を、道順の点の番号（0→keys-1、小数）へ。
- * 止まる場所の間に通過点があるときは、移動距離に比例して割り振り、速さが揃うようにする。
+ * 止まる場所の間に通過点があるときは、移動距離（slow の倍率をかけたもの）に比例して割り振り、速さが揃うようにする。
  */
 function keyParamTable(keys: Key[]) {
   const at: number[] = [];
@@ -143,7 +148,7 @@ function keyParamTable(keys: Key[]) {
         const d: number[] = [0];
         for (let k = i + 1; k <= j; k++) {
           const [a, b] = [keys[k - 1].pos, keys[k].pos];
-          d.push(d[d.length - 1] + Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+          d.push(d[d.length - 1] + Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * (keys[k].slow ?? 1));
         }
         const total = d[d.length - 1] || 1;
         for (let k = i + 1; k < j; k++) at[k] = si + d[k - i] / total;
@@ -197,14 +202,19 @@ function pullParamTable(curve: CatmullRomCurve3, keyCount: number, outsideKey: n
 
 /** stop の前後でとどまる幅（スクロール量の割合） */
 const HOLD = 0.04;
-/** 表示が目標に追いつく速さ */
-const FOLLOW = 5.5;
 /**
- * 看板から外観へ引く区間（stop 0→1）だけは、ばねのように動かす（臨界減衰）。
- * 指数の追従は動き出しがいちばん速く、スクロールがスナップで一気に次の場所へ進むと一瞬で引いてしまうため、
- * 止まった状態からゆっくり動き出し、ゆっくり止まるようにする。値が小さいほどゆっくり（約 2.5 秒で引ききる）
+ * カメラは止まる場所の間を、ばねのように動かす（臨界減衰）。
+ * 指数の追従は動き出しがいちばん速く、スクロールがスナップで一気に次の場所へ進むと一瞬で着いてしまうため、
+ * 止まった状態からゆっくり動き出し、ゆっくり止まるようにする。値が小さいほどゆっくり。
+ * 目安（95% まで進む時間）は約 4.7 / 値 秒。区間ごとに道のりの長さと見どころに合わせて変える。
+ * [看板→外観, 外観→部屋全体（扉をくぐって入る）, 部屋全体→Works, Works→About, About→Contact]
  */
-const PULL_OMEGA = 1.9;
+const SEGMENT_OMEGA = [1.9, 1.05, 1.55, 1.55, 1.55];
+/** 道順の位置（0→stops-1、小数）での、ばねの速さ */
+function omegaAt(s: number) {
+  const i = Math.max(0, Math.min(SEGMENT_OMEGA.length - 1, Math.floor(s)));
+  return SEGMENT_OMEGA[i];
+}
 
 const smooth = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -540,7 +550,7 @@ export function startAtelier(opts: AtelierOptions) {
 
   let cur = pathParam(opts.getProgress(), stops.length);
   if (opts.reduceMotion) cur = Math.round(cur);
-  /** cur の速さ（看板と外観の間のばねで使う） */
+  /** cur の速さ（ばねで使う） */
   let curVel = 0;
 
   const pos = new Vector3();
@@ -569,10 +579,11 @@ export function startAtelier(opts: AtelierOptions) {
     if (opts.reduceMotion) {
       cur = target;
       curVel = 0;
-    } else if (Math.min(cur, target) < 0.999) {
-      // 看板と外観の間: 臨界減衰のばね（その刻みの間は目標が動かないとして厳密に解く）
+    } else {
+      // 臨界減衰のばね（その刻みの間は目標が動かないとして厳密に解く）。
+      // 区間の速さは、今いる位置と目標のうち手前側の区間で決める（入室の途中で戻っても同じ速さのまま）
       const e0 = cur - target;
-      const w = PULL_OMEGA;
+      const w = omegaAt(Math.min(cur, target));
       const k = Math.exp(-w * dt);
       const c = curVel + w * e0;
       cur = target + (e0 + c * dt) * k;
@@ -582,11 +593,6 @@ export function startAtelier(opts: AtelierOptions) {
         cur = target;
         curVel = 0;
       }
-    } else {
-      cur += (target - cur) * (1 - Math.exp(-dt * FOLLOW));
-      if (Math.abs(target - cur) < 1e-4) cur = target;
-      // 看板の区間へ戻るときに速さが途切れないよう、今の速さを覚えておく
-      curVel = (cur - prev) / dt;
     }
 
     // 看板の前（筆で文字を書いている間）は揺らさない。筆の文字を 3D の看板の文字にぴったり重ねるため
