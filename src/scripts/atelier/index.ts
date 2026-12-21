@@ -159,10 +159,52 @@ function keyParamTable(keys: Key[]) {
   };
 }
 
+/**
+ * 看板（stop 0）から外観（stop 1）までの区間で、カメラと看板の距離が一定の割合で増えていくように、
+ * 進み具合（0→1）を道順の点の番号へ割り振る表を作る。
+ * 近くでは少し下がるだけで看板が大きく縮んで見え、遠くでは大きく下がっても見た目はあまり変わらないため、
+ * 道のりに比例して動かすと動き出しが一瞬で、終わりが間延びして見える。距離の対数で割り振ると、引きの速さが揃って見える
+ */
+function pullParamTable(curve: CatmullRomCurve3, keyCount: number, outsideKey: number) {
+  const N = 240;
+  const kps = new Float64Array(N + 1);
+  const logD = new Float64Array(N + 1);
+  const p = new Vector3();
+  const center = new Vector3(SIGN.x, SIGN.y, SIGN.z);
+  for (let i = 0; i <= N; i++) {
+    const kp = (outsideKey * i) / N;
+    curve.getPoint(kp / Math.max(1, keyCount - 1), p);
+    kps[i] = kp;
+    // 途中で距離が縮む所があっても逆戻りしないよう、それまでの最大値を使う
+    logD[i] = Math.max(i > 0 ? logD[i - 1] : -Infinity, Math.log(Math.max(1e-3, p.distanceTo(center))));
+  }
+  const l0 = logD[0];
+  const l1 = logD[N];
+  return (s: number) => {
+    const goal = l0 + (l1 - l0) * clamp01(s);
+    let lo = 0;
+    let hi = N;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (logD[mid] < goal) lo = mid;
+      else hi = mid;
+    }
+    const span = logD[hi] - logD[lo];
+    const f = span > 1e-9 ? clamp01((goal - logD[lo]) / span) : 0;
+    return kps[lo] + (kps[hi] - kps[lo]) * f;
+  };
+}
+
 /** stop の前後でとどまる幅（スクロール量の割合） */
 const HOLD = 0.04;
 /** 表示が目標に追いつく速さ */
 const FOLLOW = 5.5;
+/**
+ * 看板から外観へ引く区間（stop 0→1）だけは、ばねのように動かす（臨界減衰）。
+ * 指数の追従は動き出しがいちばん速く、スクロールがスナップで一気に次の場所へ進むと一瞬で引いてしまうため、
+ * 止まった状態からゆっくり動き出し、ゆっくり止まるようにする。値が小さいほどゆっくり（約 2.5 秒で引ききる）
+ */
+const PULL_OMEGA = 1.9;
 
 const smooth = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -292,12 +334,15 @@ export function startAtelier(opts: AtelierOptions) {
     );
     stops = keys.filter((k) => k.stop);
     nearBuf = new Array(stops.length).fill(0);
-    toKey = keyParamTable(keys);
     doorKey = keys.findIndex((k) => k.id === 'approach');
     roomStopIndex = stops.findIndex((s) => s.id === 'room');
     worksStopIndex = stops.findIndex((s) => s.id === 'works');
     posCurve = new CatmullRomCurve3(keys.map((s) => new Vector3(...s.pos)), false, 'centripetal');
     lookCurve = new CatmullRomCurve3(keys.map((s) => new Vector3(...s.look)), false, 'centripetal');
+    const toKeyByStop = keyParamTable(keys);
+    const outsideKey = keys.findIndex((k) => k.id === 'outside');
+    const toPullKey = pullParamTable(posCurve, keys.length, outsideKey);
+    toKey = (s) => (s < 1 ? toPullKey(s) : toKeyByStop(s));
     signOverlaySettled = false;
     invalidate();
   };
@@ -495,6 +540,8 @@ export function startAtelier(opts: AtelierOptions) {
 
   let cur = pathParam(opts.getProgress(), stops.length);
   if (opts.reduceMotion) cur = Math.round(cur);
+  /** cur の速さ（看板と外観の間のばねで使う） */
+  let curVel = 0;
 
   const pos = new Vector3();
   const look = new Vector3();
@@ -521,9 +568,25 @@ export function startAtelier(opts: AtelierOptions) {
     const prev = cur;
     if (opts.reduceMotion) {
       cur = target;
+      curVel = 0;
+    } else if (Math.min(cur, target) < 0.999) {
+      // 看板と外観の間: 臨界減衰のばね（その刻みの間は目標が動かないとして厳密に解く）
+      const e0 = cur - target;
+      const w = PULL_OMEGA;
+      const k = Math.exp(-w * dt);
+      const c = curVel + w * e0;
+      cur = target + (e0 + c * dt) * k;
+      curVel = (curVel - w * c * dt) * k;
+      cur = Math.min(n - 1, Math.max(0, cur));
+      if (Math.abs(target - cur) < 1e-4 && Math.abs(curVel) < 1e-3) {
+        cur = target;
+        curVel = 0;
+      }
     } else {
       cur += (target - cur) * (1 - Math.exp(-dt * FOLLOW));
       if (Math.abs(target - cur) < 1e-4) cur = target;
+      // 看板の区間へ戻るときに速さが途切れないよう、今の速さを覚えておく
+      curVel = (cur - prev) / dt;
     }
 
     // 看板の前（筆で文字を書いている間）は揺らさない。筆の文字を 3D の看板の文字にぴったり重ねるため
@@ -629,6 +692,7 @@ export function startAtelier(opts: AtelierOptions) {
     const stillMoving =
       dirty ||
       Math.abs(target - cur) > 1e-4 ||
+      Math.abs(curVel) > 1e-3 ||
       Math.abs(panTargetYaw - panYaw) > 1e-4 ||
       (swayAmt > 0 && (Math.abs(pointer.x - sway.x) > 1e-3 || Math.abs(pointer.y - sway.y) > 1e-3));
 
