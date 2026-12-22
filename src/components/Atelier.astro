@@ -28,6 +28,8 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
 
 <div class="atelier" data-atelier data-works={pinnedWorksJson}>
   <canvas class="atelier__canvas" aria-hidden="true"></canvas>
+  <!-- 画面の四隅をわずかに落として、視線を中央へ集める -->
+  <div class="atelier__vignette" aria-hidden="true"></div>
 
   <!-- オープニング: 白い画面と、筆で書く文字（軽量な単一 Canvas 2D で描画し、3D の看板位置に GPU transform で重ねる） -->
   <div class="atelier__write" data-write aria-hidden="true">
@@ -310,6 +312,12 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
         onIntroDone: () => root.classList.add('is-atelier-drawn'),
         onStop: (_i, near) => showPanels(near),
         onSign: placeInk,
+        getClearArea: (i, portrait) => {
+          const header = document.querySelector<HTMLElement>('.site-header')?.offsetHeight ?? 0;
+          const panel = panels.find((p) => Number(p.dataset.panel) === i);
+          // 横長の画面では文字の枠は左右の下に寄っているので、避けるのはヘッダーだけでよい
+          return { top: header, bottom: portrait && panel ? panel.offsetTop : canvas.clientHeight };
+        },
         scrollToStop: (i) => {
           const anchors = track.querySelectorAll<HTMLElement>('.atelier__anchor');
           const top =
@@ -347,6 +355,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
 
   /* ---- WebGL が使えない・スクリプトが無いとき: 普通のページとして縦に並べる ---- */
   .atelier__canvas,
+  .atelier__vignette,
   .atelier__track,
   .atelier__write,
   .atelier__panel--hint {
@@ -395,6 +404,17 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     height: 100lvh;
     opacity: 0;
   }
+  :global(html.is-atelier-ready) .atelier__vignette {
+    position: fixed;
+    top: 0;
+    left: 0;
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    height: 100lvh;
+    pointer-events: none;
+    background: radial-gradient(ellipse 78% 82% at 50% 48%, rgba(28, 16, 6, 0) 52%, rgba(28, 16, 6, 0.3) 100%);
+  }
   /* 最初のコマ（看板の前）が描けたら見せる。白い画面と筆の文字が上に重なっているので切り替えは見えない */
   :global(html.is-atelier-ready) .atelier__canvas {
     opacity: 1;
@@ -405,6 +425,8 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     display: block;
     height: calc(100vh + var(--write) * 100vh + (var(--stops) - 1) * 125vh);
     height: calc(100svh + var(--write) * 100svh + (var(--stops) - 1) * 125svh);
+    /* 透明な高さだけの要素。キャンバス（壁の作品のクリック・部屋の見回し）への操作を遮らない */
+    pointer-events: none;
   }
   .atelier__anchor {
     position: absolute;
@@ -473,8 +495,12 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     z-index: 2;
     width: min(26rem, calc(100vw - var(--pad-x) * 2));
     padding: 1.5rem 1.6rem 1.6rem;
-    background: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06);
+    /* 厚手の紙のカード。背景が透けると文字の後ろがにごって見えるため、ほぼ不透明にする */
+    background: rgba(253, 251, 247, 0.985);
+    box-shadow:
+      0 0 0 1px rgba(60, 40, 20, 0.06),
+      0 1px 2px rgba(40, 24, 10, 0.12),
+      0 22px 44px -18px rgba(40, 24, 10, 0.42);
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
