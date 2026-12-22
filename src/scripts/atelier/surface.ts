@@ -118,7 +118,7 @@ const BODY: Record<SurfaceKind, string> = {
   `,
   indoor: '',
   outdoor: /* glsl */ `
-    diffuseColor.rgb = lift(diffuseColor.rgb, 0.012, vec3(0.8, 0.95, 1.15)) * vec3(1.10, 1.05, 0.97);
+    diffuseColor.rgb = lift(diffuseColor.rgb, 0.012, vec3(0.8, 0.95, 1.15)) * vec3(1.08, 1.05, 1.01);
   `,
   tree: /* glsl */ `
     diffuseColor.rgb = lift(diffuseColor.rgb, 0.011, vec3(0.75, 1.0, 0.8)) * vec3(1.16, 1.14, 0.90);

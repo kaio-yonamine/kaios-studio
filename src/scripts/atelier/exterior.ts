@@ -188,7 +188,8 @@ export function buildExterior(opts: {
         const mat = track(
           new MeshBasicMaterial({
             map: src.map,
-            alphaTest: cutout ? 0.5 : 0,
+            // 花びらなど細い部分がやせないよう、草花は低めの値で切り抜く
+            alphaTest: tree ? 0.45 : cutout ? 0.28 : 0,
             // 葉の縁を、切り抜きのぎざぎざでなく滑らかに見せる（マルチサンプルを使うので描く量は増えない）
             alphaToCoverage: cutout,
             // 縁の透け具合を画面の透明度へ書き込まない（ページの白が透けて、葉の縁に白い点が出るのを防ぐ）
