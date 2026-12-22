@@ -1,0 +1,180 @@
+// 焼き込んだ画像に、近くで見たときの細かい質感と、場面全体の色の調整を足す。
+//
+// 焼き込み画像の細かさは壁で 1cm あたり 1 画素ほどなので、近づくとのっぺりして見える。
+// そこで漆喰のこて跡・木目・芝のむらを、1 枚の小さな繰り返し画像（surface.webp）から計算して重ねる。
+// 照明の計算はせず、焼き込んだ明るさに掛け合わせるだけなので、描く負荷はほとんど増えない。
+//
+// surface.webp: R・G = 凹凸の傾き、B = 色むら（scripts/atelier-blender/surface_tile.py で作る）
+
+import {
+  LinearMipmapLinearFilter,
+  MeshBasicMaterial,
+  NoColorSpace,
+  RepeatWrapping,
+  TextureLoader,
+  type Texture,
+} from 'three';
+import { ROOM } from './config';
+
+export const SURFACE_SRC = '/atelier/surface.webp';
+
+/**
+ * plaster: 漆喰の壁と天井（部屋の殻。床には木目）
+ * wood: 木の家具・腰板
+ * paper: 壁に貼った紙（紙の目）
+ * indoor: 室内のそのほか（質感は足さず、色だけそろえる）
+ * outdoor: 建物・草花
+ * tree: 近くの木の板
+ * ground / backdrop: 地面と、遠くの空・森
+ */
+export type SurfaceKind = 'plaster' | 'wood' | 'paper' | 'indoor' | 'outdoor' | 'tree' | 'ground' | 'backdrop';
+
+export function loadSurface(onLoad: () => void): Texture {
+  const t = new TextureLoader().load(SURFACE_SRC, onLoad);
+  t.colorSpace = NoColorSpace;
+  t.wrapS = RepeatWrapping;
+  t.wrapT = RepeatWrapping;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.anisotropy = 4;
+  return t;
+}
+
+const f = (v: number) => v.toFixed(4);
+
+/** 芝の色。元の画像は枯れた色と緑が格子状に繰り返して見えるため、明るさ（木の影）だけを使い、色は付け直す */
+export const GRASS_GLSL = /* glsl */ `
+  vec3 grassTone(vec3 c, float n) {
+    float l = dot(c, vec3(0.30, 0.59, 0.11));
+    vec3 tint = mix(vec3(0.80, 1.16, 0.33), vec3(1.13, 1.13, 0.42), smoothstep(-0.45, 0.6, n));
+    return l * tint * 1.12;
+  }
+`;
+
+const HEAD = /* glsl */ `
+  uniform sampler2D uSurface;
+  varying vec3 vWorld;
+  // 画像が届く前（中身が 0）は質感なしとして扱う
+  vec3 surf(vec2 uv) {
+    vec4 s = texture2D(uSurface, uv);
+    return s.a > 0.5 && s.b > 0.0 ? s.rgb * 2.0 - 1.0 : vec3(0.0);
+  }
+  ${GRASS_GLSL}
+  // 暗い所を少し持ち上げる（黒くつぶれた木陰や軒下に色を戻す）
+  vec3 lift(vec3 c, float k, vec3 tint) {
+    float l = dot(c, vec3(0.30, 0.59, 0.11));
+    return c + tint * k * exp(-l * 14.0) + c * k * 5.0 * exp(-l * 7.0);
+  }
+`;
+
+const BODY: Record<SurfaceKind, string> = {
+  plaster: /* glsl */ `
+    {
+      vec3 w = vWorld;
+      float onX = max(step(abs(w.x - ${f(ROOM.x0)}), 0.012), step(abs(w.x - ${f(ROOM.x1)}), 0.012));
+      float onZ = max(step(abs(w.z - ${f(ROOM.z0)}), 0.012), step(abs(w.z - ${f(ROOM.z1)}), 0.012));
+      float onTop = step(${f(ROOM.h - 0.015)}, w.y);
+      float floorA = 1.0 - step(0.012, abs(w.y));
+      vec2 uv = onX > 0.5 ? vec2(w.z, w.y) : (onZ > 0.5 ? vec2(w.x, w.y) : vec2(w.x, w.z));
+      float wall = max(max(onX, onZ), onTop) * (1.0 - floorA);
+      if (wall > 0.5) {
+        vec3 a = surf(uv * 0.5);
+        vec3 b = surf(uv.yx * 2.3 + 0.37);
+        // 机のランプと左の窓の光が、壁のこて跡に斜めから当たる
+        vec3 toLamp = vec3(-0.62, 1.25, -1.62) - w;
+        vec3 toWin = vec3(-2.4, 1.7, -0.2) - w;
+        vec3 l3 = normalize(toLamp) / (0.5 + dot(toLamp, toLamp)) + normalize(toWin) * 0.35;
+        vec2 l = onX > 0.5 ? vec2(l3.z, l3.y) : (onZ > 0.5 ? vec2(l3.x, l3.y) : vec2(l3.x, l3.z));
+        l /= max(0.35, length(l));
+        float relief = dot(a.xy, l) * 0.042 + dot(b.yx, l) * 0.030;
+        diffuseColor.rgb *= 1.0 - relief + a.z * 0.038 + b.z * 0.02;
+        // ランプのまわりの明るさ
+        float d = length(toLamp);
+        diffuseColor.rgb *= 1.0 + vec3(0.20, 0.15, 0.08) * exp(-d * d * 1.1);
+        // 腰板のすぐ上と、郵便受けのまわりに落ちる影（焼き込み画像では細かさが足りず消えている）
+        float shade = 0.22 * exp(-max(0.0, w.y - 0.765) * 26.0);
+        if (w.z > ${f(ROOM.z1 - 0.012)}) {
+          vec2 q = max(abs(w.xy - vec2(1.33, 0.93)) - vec2(0.215, 0.19), 0.0);
+          shade += 0.34 * exp(-length(q) * 30.0);
+        }
+        diffuseColor.rgb *= 1.0 - shade * vec3(0.85, 1.0, 1.12);
+      } else if (floorA > 0.5) {
+        float g = surf(vec2(w.x * 0.55, w.z * 5.0)).z * 0.6 + surf(vec2(w.x * 1.7, w.z * 17.0)).z * 0.4;
+        diffuseColor.rgb *= 1.0 + g * 0.16;
+      }
+    }
+  `,
+  wood: /* glsl */ `
+    {
+      // 面の向きに合わせて、木目を縦（縦の板）か横（天板）に流す
+      vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+      vec3 an = abs(n);
+      vec2 uv = an.y > 0.6 ? vec2(vWorld.x, vWorld.z * 9.0) : vec2(vWorld.y, (an.x > an.z ? vWorld.z : vWorld.x) * 9.0);
+      float g = surf(uv * vec2(0.8, 0.9)).z * 0.55 + surf(uv * vec2(2.1, 2.6) + 0.31).z * 0.45;
+      diffuseColor.rgb *= 1.0 + g * 0.13;
+    }
+  `,
+  paper: /* glsl */ `
+    diffuseColor.rgb *= 1.0 + dot(surf(vWorld.xy * 7.0).xy, vec2(-0.5, 0.8)) * 0.030 + surf(vWorld.xy * 3.0).z * 0.012;
+  `,
+  indoor: '',
+  outdoor: /* glsl */ `
+    diffuseColor.rgb = lift(diffuseColor.rgb, 0.012, vec3(0.8, 0.95, 1.15)) * vec3(1.10, 1.05, 0.97);
+  `,
+  tree: /* glsl */ `
+    diffuseColor.rgb = lift(diffuseColor.rgb, 0.011, vec3(0.75, 1.0, 0.8)) * vec3(1.16, 1.14, 0.90);
+  `,
+  ground: /* glsl */ `
+    {
+      vec2 uv = vWorld.xz;
+      float n = surf(uv * 0.045).z + surf(uv * 0.21).z * 0.5;
+      float grit = surf(uv * 1.6).z * 0.6 + surf(uv * 5.0).z * 0.5;
+      float r2g = diffuseColor.r / max(1e-3, diffuseColor.g);
+      // 砂利（橙が強い）と石畳のすき間はそのまま
+      float grass = 1.0 - smoothstep(1.42, 1.62, r2g);
+      vec3 g3 = grassTone(diffuseColor.rgb, n) * (1.0 + grit * 0.28);
+      diffuseColor.rgb = lift(mix(diffuseColor.rgb * 1.08, g3, grass), 0.008, vec3(0.8, 1.0, 0.8));
+    }
+  `,
+  backdrop: /* glsl */ `
+    {
+      vec3 c = diffuseColor.rgb;
+      // 足もとの平らな所に写り込んだ青い部分は、草地として扱う
+      if (vWorld.y < -0.3) c = mix(c, vec3(0.20, 0.19, 0.10), smoothstep(0.62, 0.85, c.b / max(1e-3, c.g)));
+      // 地平線より下の黄色い草地だけを、手前の芝と同じ色にする
+      float yellow = smoothstep(0.18, 0.42, (min(c.r, c.g) - c.b) / max(1e-3, c.g));
+      float low = 1.0 - smoothstep(3.0, 7.0, vWorld.y);
+      float n = surf(vWorld.xz * 0.045).z;
+      vec3 g3 = grassTone(c, n);
+      c = mix(c, g3, yellow * low * smoothstep(0.02, 0.10, dot(c, vec3(0.333))));
+      // 遠くの森は空気をはさんで少し淡く見える。建物との奥行きの差が出る
+      float dark = exp(-dot(c, vec3(0.30, 0.59, 0.11)) * 9.0);
+      c = lift(c, 0.006, vec3(0.75, 1.0, 0.85)) + vec3(0.010, 0.0155, 0.0145) * dark;
+      diffuseColor.rgb = c * vec3(1.05, 1.03, 0.99);
+    }
+  `,
+};
+
+/** 室内に共通: 明暗の差をほんの少し強める（中間の明るさは変えない） */
+const INDOOR_TAIL = /* glsl */ `
+  {
+    vec3 c = diffuseColor.rgb;
+    float l = dot(c, vec3(0.30, 0.59, 0.11));
+    diffuseColor.rgb = c * mix(0.93, 1.07, smoothstep(0.03, 0.55, l));
+  }
+`;
+
+/** 焼き込み画像を貼った材質に、質感と色の調整を足す */
+export function enrich(mat: MeshBasicMaterial, kind: SurfaceKind, surface: Texture): MeshBasicMaterial {
+  const indoor = kind === 'plaster' || kind === 'wood' || kind === 'indoor';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSurface = { value: surface };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${HEAD}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>\n${BODY[kind]}${indoor ? INDOOR_TAIL : ''}`);
+  };
+  mat.customProgramCacheKey = () => `atelier-${kind}`;
+  return mat;
+}

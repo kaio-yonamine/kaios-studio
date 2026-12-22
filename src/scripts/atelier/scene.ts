@@ -4,7 +4,6 @@
 // 壁に貼る作品の紙とイーゼルの肖像だけは、ここで描く（作品が増えると壁の紙も自動で増え、段数に応じて収まりを調整する）。
 
 import {
-  CanvasTexture,
   Color,
   Group,
   Mesh,
@@ -19,6 +18,8 @@ import {
 import { DEFAULT_SHOT_HEIGHT, DEFAULT_SHOT_WIDTH } from '../../shared/shot';
 import { buildExterior, evictCachedGltf, preloadExterior } from './exterior';
 import { PALETTE } from './palette';
+import { drawAppSketch, makeShadowTexture, makeTapeTexture, sheetGeometry } from './paper';
+import { enrich, loadSurface, type SurfaceKind } from './surface';
 
 /** PC 用と、スマホ用（画像を半分の大きさにしたもの） */
 export const INTERIOR_SRC = { full: '/atelier/interior.glb', light: '/atelier/interior-sm.glb' } as const;
@@ -153,8 +154,16 @@ export function buildAtelier(opts: {
   // 部屋は外観の箱の中にあり、外からは扉と左の窓ごしに見える
   root.add(interior);
 
+  // 壁・木・芝に重ねる質感の画像
+  const surface = track(loadSurface(() => opts.onInvalidate?.()));
+
   // ---- 外観 ----
-  const exterior = buildExterior({ src: opts.exteriorSrc, light: opts.light });
+  const exterior = buildExterior({
+    src: opts.exteriorSrc,
+    light: opts.light,
+    surface,
+    onInvalidate: opts.onInvalidate,
+  });
   root.add(exterior.group);
   disposables.push(exterior);
 
@@ -167,8 +176,24 @@ export function buildAtelier(opts: {
         if (!m.isMesh) return;
         const src = m.material as MeshBasicMaterial & { map: Texture | null };
         // 光は画像に入っているので、照明の計算はしない
-        m.material = track(new MeshBasicMaterial({ map: src.map, fog: false }));
-        if (src.map) track(src.map);
+        const name = `${m.name} ${m.parent?.name ?? ''}`;
+        const kind: SurfaceKind = /In_Shell/.test(name)
+          ? 'plaster'
+          : /In_(Wainscot|Table|Chair)/.test(name)
+            ? 'wood'
+            : 'indoor';
+        const mat = track(enrich(new MeshBasicMaterial({ map: src.map, fog: false }), kind, surface));
+        if (/In_Easel/.test(name)) {
+          // 画板の裏の脚を真横に近い向きから見ると、奥行きの計算の誤差で手前へ突き抜け、絵の上に点線が出る。
+          // 視線に対して急な面ほど奥へずらして防ぐ
+          mat.polygonOffset = true;
+          mat.polygonOffsetFactor = 1;
+        }
+        m.material = mat;
+        if (src.map) {
+          src.map.anisotropy = anisotropy;
+          track(src.map);
+        }
         src.dispose();
         track(m.geometry);
       });
@@ -214,23 +239,26 @@ export function buildAtelier(opts: {
   // 最後に、まだ何も描いていない下描きの紙を1枚貼っておく（次につくるもの）。
   const worksGroup = new Group();
   const pinned: Object3D[] = [];
-  const sheetMat = track(new MeshBasicMaterial({ color: SHEET_COLOR, fog: false }));
-  const sheetGeo = track(new PlaneGeometry(SHEET.w, SHEET.h));
-  const tapeGeo = track(new PlaneGeometry(0.09, 0.028));
-  const tapeMats = [PALETTE.tapeSage, PALETTE.tapeTerra].map((c) =>
-    track(new MeshBasicMaterial({ color: new Color(c).multiply(LIT), transparent: true, opacity: 0.92, fog: false })),
+  const sheetMat = track(
+    enrich(new MeshBasicMaterial({ color: SHEET_COLOR, vertexColors: true, fog: false }), 'paper', surface),
   );
-  // 紙の下にうっすら落ちる影（壁から少し浮いて貼られて見えるように）
+  const sheetGeo = track(sheetGeometry(SHEET, SHEET.w, SHEET.h));
+  const tapeGeo = track(new PlaneGeometry(0.1, 0.03));
+  const tapeTex = track(makeTapeTexture());
+  const tapeMats = [PALETTE.tapeSage, PALETTE.tapeTerra].map((c) =>
+    track(new MeshBasicMaterial({ map: tapeTex, color: new Color(c).multiply(LIT), transparent: true, fog: false })),
+  );
+  // 紙の下にうっすら落ちる影（下の角が壁から少し浮いて見えるように、下ほど濃い）
   const shadowTex = track(makeShadowTexture());
   const shadowMat = track(new MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, fog: false }));
-  const shadowGeo = track(new PlaneGeometry(SHEET.w * 1.18, SHEET.h * 1.14));
+  const shadowGeo = track(new PlaneGeometry(SHEET.w * 1.3, SHEET.h * 1.22));
   const defaultAspect = DEFAULT_SHOT_WIDTH / DEFAULT_SHOT_HEIGHT;
 
   layoutWorks(opts.works.length).forEach((slot, i) => {
     const work = opts.works[i];
     const g = new Group();
     const sh = new Mesh(shadowGeo, shadowMat);
-    sh.position.set(0.006, -0.012, -0.0008);
+    sh.position.set(0.008, -0.012, -0.0008);
     g.add(sh);
     g.add(new Mesh(sheetGeo, sheetMat));
 
@@ -242,9 +270,11 @@ export function buildAtelier(opts: {
       const maxH = SHEET.h * 0.84;
       const ih = maxW / maxH > aspect ? maxH : maxW / aspect;
       const iw = ih * aspect;
-      const mat = track(new MeshBasicMaterial({ color: SHEET_COLOR, fog: false }));
-      const im = new Mesh(track(new PlaneGeometry(iw, ih)), mat);
-      im.position.set(0, SHEET.h * 0.02, 0.0005);
+      const mat = track(
+        enrich(new MeshBasicMaterial({ color: SHEET_COLOR, vertexColors: true, fog: false }), 'paper', surface),
+      );
+      const im = new Mesh(track(sheetGeometry(SHEET, iw, ih, SHEET.h * 0.02)), mat);
+      im.position.z = 0.0006;
       g.add(im);
       scheduleTexture(work.cover, (tex) => {
         mat.map = tex;
@@ -254,16 +284,16 @@ export function buildAtelier(opts: {
       g.userData.href = work.href;
       pinned.push(g);
     } else {
-      const sk = track(makeSketchTexture());
+      const sk = track(drawAppSketch());
       const mat = track(new MeshBasicMaterial({ map: sk, color: LIT, transparent: true, fog: false }));
-      const im = new Mesh(track(new PlaneGeometry(SHEET.w * 0.86, SHEET.h * 0.86)), mat);
-      im.position.z = 0.0005;
+      const im = new Mesh(track(sheetGeometry(SHEET, SHEET.w * 0.92, SHEET.h * 0.92)), mat);
+      im.position.z = 0.0006;
       g.add(im);
     }
 
     // マスキングテープ
     const tape = new Mesh(tapeGeo, tapeMats[i % 2]);
-    tape.position.set(0, SHEET.h / 2 - 0.005, 0.001);
+    tape.position.set(0, SHEET.h / 2 - 0.004, 0.0012);
     tape.rotation.z = 0.08;
     g.add(tape);
     g.rotation.z = slot.rot;
@@ -313,7 +343,7 @@ export function buildAtelier(opts: {
     const D = 6;
     const w = 2 * D * Math.tan(((WINDOW_VIEW.hfov / 2) * Math.PI) / 180);
     const h = w * WINDOW_VIEW.aspect;
-    const mat = track(new MeshBasicMaterial({ color: 0xdbe7f0, fog: false }));
+    const mat = track(enrich(new MeshBasicMaterial({ color: 0xdbe7f0, fog: false }), 'backdrop', surface));
     windowViewMesh = new Mesh(track(new PlaneGeometry(w, h)), mat);
     // 板は +x（部屋の側）を向ける
     windowViewMesh.rotation.y = Math.PI / 2;
@@ -345,44 +375,4 @@ export function buildAtelier(opts: {
       for (const d of disposables) d.dispose();
     },
   };
-}
-
-// ---- 紙に描くもの（Canvas 2D でテクスチャを作る） ----
-
-function canvasTex(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d')!;
-  draw(ctx);
-  const t = new CanvasTexture(c);
-  t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
-
-function makeSketchTexture() {
-  return canvasTex(256, 360, (ctx) => {
-    ctx.strokeStyle = 'rgba(30,30,30,0.45)';
-    ctx.lineWidth = 2;
-    ctx.lineCap = 'round';
-    const r = Math.random;
-    for (let i = 0; i < 9; i++) {
-      ctx.beginPath();
-      const y = 60 + i * 28 + r() * 6;
-      ctx.moveTo(40 + r() * 10, y);
-      ctx.quadraticCurveTo(128, y + (r() - 0.5) * 16, 200 + r() * 20, y + (r() - 0.5) * 6);
-      ctx.stroke();
-    }
-    ctx.strokeRect(40, 40, 176, 120);
-  });
-}
-
-/** 紙の下に落ちる、ぼかした影 */
-function makeShadowTexture() {
-  return canvasTex(128, 160, (ctx) => {
-    ctx.filter = 'blur(6px)';
-    ctx.fillStyle = 'rgba(60,50,40,0.22)';
-    ctx.fillRect(10, 10, 108, 140);
-  });
 }

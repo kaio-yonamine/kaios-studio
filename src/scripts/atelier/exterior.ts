@@ -11,20 +11,26 @@
 
 import {
   CanvasTexture,
+  CustomBlending,
   DoubleSide,
   FrontSide,
   Group,
   Mesh,
   MeshBasicMaterial,
   Object3D,
+  OneFactor,
   PlaneGeometry,
+  ShaderMaterial,
   SRGBColorSpace,
   Texture,
+  ZeroFactor,
 } from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LOGO, LOGO_INK } from '../../data/logo';
 import { DOOR, ROOM, SIGN } from './config';
+import { buildGrass } from './grass';
+import { enrich } from './surface';
 
 export { DOOR, ROOM, SIGN };
 
@@ -88,13 +94,21 @@ function signTexture(light: boolean) {
   return t;
 }
 
-export function buildExterior(opts: { src: string; light?: boolean }): Exterior {
+export function buildExterior(opts: {
+  src: string;
+  light?: boolean;
+  /** 質感の画像（surface.ts） */
+  surface: Texture;
+  /** 芝生が生えたとき（描き直しを頼む） */
+  onInvalidate?: () => void;
+}): Exterior {
   const group = new Group();
   const disposables: { dispose: () => void }[] = [];
   const track = <T extends { dispose: () => void }>(o: T) => {
     disposables.push(o);
     return o;
   };
+  let disposed = false;
   let door: Object3D | null = null;
   let lastDoorOpen = -1;
 
@@ -110,6 +124,16 @@ export function buildExterior(opts: { src: string; light?: boolean }): Exterior 
     group.add(text);
   }
 
+  // 背景の写真は足もとが抜けていて、地面の画像の縁が透ける所に空の色が見えてしまう。草地の色の板で塞ぐ
+  {
+    const mat = track(enrich(new MeshBasicMaterial({ color: 0x9a875e, depthWrite: false, fog: false }), 'backdrop', opts.surface));
+    const under = new Mesh(track(new PlaneGeometry(20, 20)), mat);
+    under.rotation.x = -Math.PI / 2;
+    under.position.set(-3, -0.44, 9);
+    under.renderOrder = -2.5;
+    group.add(under);
+  }
+
   const api: Exterior = {
     group,
     ready: Promise.resolve(),
@@ -120,9 +144,27 @@ export function buildExterior(opts: { src: string; light?: boolean }): Exterior 
       door.rotation.y = open * 1.75;
     },
     dispose() {
+      disposed = true;
       evictCachedGltf(opts.src);
       for (const d of disposables) d.dispose();
     },
+  };
+
+  // 芝生は飾りなので、読み込みを待たせない（生えなくても地面の画像だけで成り立つ）
+  const growGrass = (ground: Texture) => {
+    buildGrass({ ground, surface: opts.surface, light: !!opts.light })
+      .then((grass) => {
+        track(grass.geometry);
+        track(grass.material as ShaderMaterial);
+        if (disposed) {
+          grass.geometry.dispose();
+          (grass.material as ShaderMaterial).dispose();
+          return;
+        }
+        group.add(grass);
+        opts.onInvalidate?.();
+      })
+      .catch((err) => console.warn('[atelier] grass failed to load', err));
   };
 
   api.ready = preloadExterior(opts.src)
@@ -140,15 +182,28 @@ export function buildExterior(opts: { src: string; light?: boolean }): Exterior 
       for (const m of meshes) {
         const src = m.material as MeshBasicMaterial & { map: Texture | null };
         const cutout = named(m, /^(Tree|Plants)/);
+        const tree = named(m, /^Tree/);
         const ground = named(m, /^(Ground|Backdrop)/);
+        const back = named(m, /^Backdrop/);
         const mat = track(
           new MeshBasicMaterial({
             map: src.map,
             alphaTest: cutout ? 0.5 : 0,
+            // 葉の縁を、切り抜きのぎざぎざでなく滑らかに見せる（マルチサンプルを使うので描く量は増えない）
+            alphaToCoverage: cutout,
+            // 縁の透け具合を画面の透明度へ書き込まない（ページの白が透けて、葉の縁に白い点が出るのを防ぐ）
+            ...(cutout && {
+              blending: CustomBlending,
+              blendSrc: OneFactor,
+              blendDst: ZeroFactor,
+              blendSrcAlpha: ZeroFactor,
+              blendDstAlpha: OneFactor,
+            }),
             side: cutout ? DoubleSide : FrontSide,
             fog: false,
           }),
         );
+        enrich(mat, back ? 'backdrop' : ground ? 'ground' : tree ? 'tree' : 'outdoor', opts.surface);
         if (src.map) {
           // 杉シングル・スレート屋根・石畳など斜めから見る面がぼやけないよう異方性フィルタを有効化
           src.map.anisotropy = opts.light ? 4 : 8;
@@ -159,10 +214,12 @@ export function buildExterior(opts: { src: string; light?: boolean }): Exterior 
         track(m.geometry);
         // 背景（空と遠くの森）と地面は奥行きを書かずに先に描く。地面の縁は透けて背景になじむ
         if (ground) {
-          const back = named(m, /^Backdrop/);
           m.renderOrder = back ? -3 : -2;
           mat.depthWrite = false;
-          if (!back) mat.transparent = true;
+          if (!back) {
+            mat.transparent = true;
+            if (src.map) growGrass(src.map);
+          }
         }
       }
       door = root.getObjectByName('Door') ?? null;

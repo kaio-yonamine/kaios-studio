@@ -77,3 +77,20 @@ npx gltf-transform optimize out/interior.glb ../../public/atelier/interior.glb -
   焼き込まず、サイト側で描きます（作品が増えると紙も増えるため）。
 - 室内の雰囲気は `interior.py` の `STYLE` で切り替えます。既定の `antique` は生成りの漆喰・くすんだ緑の壁・濃い古材の床・腰板・えんじのラグ・真鍮・暖かい灯り、`STYLE=nordic` は以前の北欧風（白と明るい木）です。腰板は `bake_interior.py` の `Wainscot` グループで焼きます。
 - 焼き込みは写真と同じ見え方（AgX、露出 +0.4）で画像にするので、サイト側は画像を貼るだけです。
+
+## 仕上げ（焼き直しなしの画像の手直しと軽量化）
+
+書き出して圧縮した glTF は、最後に `polish.mjs` を通してから `public/atelier/` へ置きます。
+壁の圧縮のむらをならし、葉の縁の筋を消し、草花の細かい形を間引きます（外観 PC 用 15.3MB → 12.1MB、スマホ用 8.7MB → 6.1MB）。
+**一度通した glb をもう一度通さないでください**（画像が二重に圧縮されて荒れます）。元の glb は Blender から書き出したものを使います。
+
+```sh
+mkdir -p /tmp/polish && cp scripts/atelier-blender/polish.mjs /tmp/polish/ && cd /tmp/polish && npm init -y
+npm i @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer sharp
+node polish.mjs <書き出した glb のフォルダ> <出力先>
+```
+
+- 近くで見たときの細かい質感（漆喰のこて跡・木目・芝のむら）は `src/scripts/atelier/surface.ts` が画面上で足します。
+  使う画像 `public/atelier/surface.webp` は `python surface_tile.py <出力>` で作ります（numpy と Pillow）。
+- 芝生は `src/scripts/atelier/grass.ts` が 1 本ずつ生やします。生やす場所 `public/atelier/grass-mask.png` は、
+  地面の画像 `ground_a` から `python grass_mask.py <ground_a> <出力>` で作ります。庭の形を変えたら作り直してください。

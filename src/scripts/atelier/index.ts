@@ -55,7 +55,7 @@ export interface Stop {
 
 /**
  * 壁の作品をすべて収めるカメラの位置。作品が増えて壁の紙が増えると、そのぶん引いて見る。
- * 下に文字の枠が重なるので、紙の並びは画面の上寄りに置く。
+ * 縦長の画面で文字の枠を避けるのは viewShift（画面のずらし）が受け持つので、ここでは紙の並びの中央を見る。
  */
 function worksStop(count: number, fov: number, aspect: number, portrait: boolean): Stop {
   const b = layoutWorks(count).bounds;
@@ -66,9 +66,9 @@ function worksStop(count: number, fov: number, aspect: number, portrait: boolean
   const margin = 0.12;
   const fitW = (b.x1 - b.x0 + margin * 2) / 2 / (tanH * (portrait ? 1 : 0.68));
   // 縦は画面の上 6 割ほどに収める
-  const fitH = (b.y1 - b.y0 + margin * 2) / 2 / (tanV * (portrait ? 0.55 : 0.7));
+  const fitH = (b.y1 - b.y0 + margin * 2) / 2 / (tanV * (portrait ? 0.5 : 0.7));
   const dist = Math.min(3.4, Math.max(1.3, fitW, fitH));
-  const lookY = cy - tanV * dist * (portrait ? 0.38 : 0.12);
+  const lookY = cy - (portrait ? 0 : tanV * dist * 0.06);
   // PC は左下に文字の枠があるので、紙の並びを画面の右寄りに置く
   const lookX = portrait ? cx : cx - tanH * dist * 0.28;
   return { id: 'works', pos: [lookX - (portrait ? 0 : 0.12), lookY + 0.02, -2 + dist], look: [lookX, lookY, -2] };
@@ -108,7 +108,7 @@ function keysFor(portrait: boolean, works: Stop, sign: Stop): Key[] {
       { id: 'approach', pos: [0.05, 1.6, door + 3.0], look: [0.05, 1.3, door] },
       { id: 'threshold', slow: 2, pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
       { id: 'inside', slow: 2, pos: [0.4, 1.58, door - 0.7], look: [0, 1.05, -1.35] },
-      { id: 'room', stop: true, slow: 1.5, pos: [1.25, 1.7, 1.35], look: [-0.15, 0.95, -1.35] },
+      { id: 'room', stop: true, slow: 1.5, pos: [1.5, 1.66, 2.05], look: [-0.3, 1.12, -1.35] },
       { ...works, stop: true },
       { id: 'about', stop: true, pos: [0.45, 1.38, 1.15], look: [1.5, 1.22, -0.62] },
       // 扉の側の壁の郵便受け（外の看板の下の投函口の裏）
@@ -122,10 +122,10 @@ function keysFor(portrait: boolean, works: Stop, sign: Stop): Key[] {
     { id: 'approach', pos: [0.05, 1.6, door + 3.4], look: [0.05, 1.35, door] },
     { id: 'threshold', slow: 2, pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
     { id: 'inside', slow: 2, pos: [0.35, 1.6, door - 0.4], look: [0, 1.05, -1.35] },
-    { id: 'room', stop: true, slow: 1.5, pos: [1.0, 1.75, 1.9], look: [-0.1, 0.95, -1.35] },
+    { id: 'room', stop: true, slow: 1.5, pos: [1.0, 1.7, 2.1], look: [-0.12, 1.12, -1.35] },
     { ...works, stop: true },
-    { id: 'about', stop: true, pos: [0.3, 1.5, 1.75], look: [1.72, 0.98, -0.5] },
-    { id: 'contact', stop: true, pos: [0.8, 1.45, 1.6], look: [1.33, 0.92, 2.6] },
+    { id: 'about', stop: true, pos: [0.35, 1.45, 1.6], look: [1.75, 1.25, -0.5] },
+    { id: 'contact', stop: true, pos: [0.72, 1.4, 1.52], look: [1.33, 0.95, 2.6] },
   ];
 }
 
@@ -262,6 +262,8 @@ export interface AtelierOptions {
   onReady?: () => void;
   /** 道順の場所 i（0 が看板の前）までスクロールを戻す（速さの上限を超えて進んだぶんを捨てるのに使う） */
   scrollToStop?: (i: number) => void;
+  /** 道順の場所 i で、ヘッダーと文字の枠に隠れない範囲（CSS px、上端と下端） */
+  getClearArea?: (i: number, portrait: boolean) => { top: number; bottom: number };
   /** 動きを抑える設定: カメラは移動させず、いちばん近い場所へ切り替えるだけにする */
   reduceMotion?: boolean;
   /** URL ハッシュ指定などで最初から室内を優先するとき */
@@ -321,12 +323,14 @@ export function startAtelier(opts: AtelierOptions) {
   atelier.ready.then(() => {
     if (disposed) return;
     assetsReady = true;
+    // 書体が届いて文字の枠の高さが変わっていることがあるので、測り直す
+    measureShift();
     opts.onIntroDone?.();
     invalidate();
   });
   scene.add(atelier.root);
 
-  const camera = new PerspectiveCamera(38, 1, 0.02, 80);
+  const camera = new PerspectiveCamera(38, 1, 0.06, 80);
   let keys: Key[] = [];
   let stops: Stop[] = [];
   let nearBuf: number[] = [];
@@ -342,6 +346,24 @@ export function startAtelier(opts: AtelierOptions) {
   let sizeW = 0;
   let sizeH = 0;
   let signOverlaySettled = false;
+  /**
+   * 場所ごとの、画面の縦のずらし（CSS px、+ で下へ）。見せたいものが、ヘッダーと文字の枠に隠れない範囲の中央に来るようにする。
+   * 看板の前（場所 0）はヘッダーを出さず、筆の文字と重ねるので 0 のまま
+   */
+  let viewShift: number[] = [];
+  const measureShift = () => {
+    const portrait = isPortraitViewport(sizeW, sizeH);
+    viewShift = stops.map((_, i) => {
+      if (i === 0 || !opts.getClearArea) return 0;
+      const a = opts.getClearArea(i, portrait);
+      return (a.top + a.bottom - sizeH) / 2;
+    });
+  };
+  const shiftAt = (s: number) => {
+    const i = Math.min(viewShift.length - 1, Math.floor(s));
+    const a = viewShift[i] ?? 0;
+    return a + ((viewShift[i + 1] ?? a) - a) * (s - i);
+  };
 
   const resize = () => {
     const w = opts.canvas.clientWidth || window.innerWidth;
@@ -370,6 +392,7 @@ export function startAtelier(opts: AtelierOptions) {
     const outsideKey = keys.findIndex((k) => k.id === 'outside');
     const toPullKey = pullParamTable(posCurve, keys.length, outsideKey);
     toKey = (s) => (s < 1 ? toPullKey(s) : toKeyByStop(s));
+    measureShift();
     signOverlaySettled = false;
     invalidate();
   };
@@ -736,6 +759,7 @@ export function startAtelier(opts: AtelierOptions) {
       atelier.setOutside(kp < doorKey + 2.9);
       atelier.setWindowView(kp > doorKey);
 
+      camera.setViewOffset(sizeW, sizeH, 0, -shiftAt(cur), sizeW, sizeH);
       camera.position.copy(pos);
       camera.lookAt(look);
       if (swayAmt > 1e-5) {
