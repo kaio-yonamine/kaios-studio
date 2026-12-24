@@ -54,6 +54,22 @@ def open_scene(path):
     return s
 
 
+def lift(path, g, tint=(1, 1, 1)):
+    """暗い所だけを持ち上げる（明るい空や日なたの色は変えない）"""
+    img = bpy.data.images.load(path, check_existing=False)
+    a = np.empty(img.size[0] * img.size[1] * 4, np.float32)
+    img.pixels.foreach_get(a)
+    a = a.reshape(-1, 4)
+    k = ((1 - np.clip(a[:, :3].max(1), 0, 1)) ** 2)[:, None]
+    m = np.maximum(a[:, :3].max(1, keepdims=True), 1e-4)
+    a[:, :3] = np.clip(a[:, :3] * (1 - k + k * m ** (g - 1) * np.array(tint, np.float32)), 0, 1)
+    img.pixels.foreach_set(a.ravel())
+    img.filepath_raw = path
+    img.file_format = 'PNG'
+    img.save()
+    bpy.data.images.remove(img)
+
+
 def classify(scene):
     insts = [o for o in scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection
              and not (o.users_collection and o.users_collection[0].name == 'Gobo')]
@@ -244,6 +260,9 @@ if STEP == 'renders':
     a = a.reshape(n, n, 4)
     u = (np.arange(n) + 0.5) / n
     edge = np.minimum(np.minimum(u, 1 - u)[None, :], np.minimum(u, 1 - u)[:, None]) * (x1 - x0)
+    # 鉢・石・茂みの真下は光が届かず真っ黒に写る。平らな画像では縁からのぞくので、まわりの土の色を暗くして敷く
+    lum = a[..., :3].max(-1)
+    a[..., :3] = np.maximum(a[..., :3], fill_empty(a, lum > 0.14)[..., :3] * 0.45)
     fade = np.clip(edge / 2.4, 0, 1)
     a[..., 3] = fade * fade * (3 - 2 * fade)
     ga = bpy.data.images.new('ground_a', n, n, alpha=True)
@@ -264,6 +283,7 @@ if STEP == 'renders':
     cb.data.longitude_min = -math.pi
     cb.data.longitude_max = math.pi
     render(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 256)
+    lift(f'{W}/backdrop.png', 0.70)  # 木陰の森を明るく
 
     # ---- 近くの木: 形違いごとに正面から撮った高精細アルファ板（根元スカートをカットして接地を綺麗に） ----
     keep = {o.name: o.hide_render for o in scene.objects}
@@ -291,6 +311,7 @@ if STEP == 'renders':
         res_w = max(64, int(res_h * bw / bh))
         camera(scene, 'cam_bb', ((lo.x + hi.x) / 2, lo.y - 50, (lo.z + hi.z) / 2), rot=(math.pi / 2, 0, 0), ortho=max(bw, bh))
         render(scene, f'{W}/bb_{v}.png', res_w, res_h, 16 if QUICK else 192, transparent=True)
+        lift(f'{W}/bb_{v}.png', 0.66 if 'pine' in v else 0.88, (0.94, 1.05, 0.90) if 'pine' in v else (1, 1, 1))
         bpy.data.objects.remove(e, do_unlink=True)
         print('BB', v, [round(x, 2) for x in c['bb']], flush=True)
     for o in scene.objects:

@@ -12,6 +12,7 @@ import bpy, bmesh, math, os, random, sys
 WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 ASSETS = os.environ.get('ASSETS', os.path.expanduser('~/開発/atelier-assets/ph'))
 BOTANICAL = os.environ.get('BOTANICAL', f'{WORK}/botanical')
@@ -1740,7 +1741,7 @@ for (a0, a1) in cols:
 # 外側のブロンズキックプレートと飾り蝶番ストラップ
 parts.append(box('door_kick', 0.03, dw - 0.03, -DT - 0.004, -DT + 0.002, 0.018, 0.155, 'bronze', 'Door', bevel=0.002))
 for hz in (0.34, 1.84):
-    parts.append(box('door_hinge_strap', 0.005, 0.18, -DT - 0.005, -DT + 0.002, hz - 0.016, hz + 0.016, 'black', 'Door', bevel=0.003))
+    parts.append(box('door_hinge_strap', 0.005, 0.098, -DT - 0.005, -DT + 0.002, hz - 0.016, hz + 0.016, 'black', 'Door', bevel=0.003))
     parts.append(cyl('door_hinge_pin', 0.008, -DT - 0.008, hz, 0.011, 0.06, 'black', 'Door', 12))
 # 取っ手と鍵（両面）
 for s in (-1, 1):
@@ -2053,8 +2054,8 @@ def build_flagstone_path():
         y -= dy
         row += 1
 
-    # 2) 広場から手前（-9.4m）へ緩く伸びる小道
-    y = S2 - 1.54
+    # 2) 広場から手前（-9.4m）へ緩く伸びる小道（広場の最後の列と重ならない所から）
+    y = min(S2 - 1.54, y - 0.03)
     while y > -9.4:
         # ほんのり自然な S 字カーブ
         t = (S2 - 1.54 - y) / 4.5
@@ -2091,6 +2092,19 @@ def build_flagstone_path():
     step = 0.05
     bx0, bx1 = min(b[0] for b in boxes) - 0.12, max(b[1] for b in boxes) + 0.12
     by0, by1 = min(b[2] for b in boxes) - 0.12, max(b[3] for b in boxes) + 0.12
+    # 花壇の土に潜る所は作らない（潜った面は真っ黒に焼け、平らな地面の画像の上に黒い抜けとして出る）
+    beds = []
+    for o_ in bpy.data.objects:
+        if o_.name.startswith('bed_') and o_.type == 'MESH':
+            beds.append(BVHTree.FromPolygons([o_.matrix_world @ v.co for v in o_.data.vertices], [tuple(p.vertices) for p in o_.data.polygons]))
+
+    def buried(cs, z):
+        for cx, cy in cs:
+            for t_ in beds:
+                h = t_.ray_cast(Vector((cx, cy, G + 1.0)), Vector((0, 0, -1)))[0]
+                if h is not None and h.z > z - 0.004:
+                    return True
+        return False
     sb = bmesh.new()
     vs = {}
 
@@ -2110,6 +2124,8 @@ def build_flagstone_path():
             cs = [(bx0 + (i + a) * step, by0 + (j + b) * step) for a in (0, 1) for b in (0, 1)]
             if any(all(inside(cx, cy, q) for cx, cy in cs) for a, b, c, e, q in boxes if a < x < b and c < y < e):
                 continue
+            if buried(cs, G + 0.023):
+                continue
             sb.faces.new((V(i, j), V(i + 1, j), V(i + 1, j + 1), V(i, j + 1))).smooth = True
     mesh_obj('joint_sand', sb, ['joint_sand'], 'Yard')
     # 階段と石畳の間: 地面は真上から撮った画像なので、階段の下の暗がりがにじむ。落ち葉の土を実際の面で敷く
@@ -2119,6 +2135,8 @@ def build_flagstone_path():
     grid_ = [[mb.verts.new((mx0 + (mx1 - mx0) * i / nx_, my0 + (my1 - my0) * j / 6, G + 0.012 + rnd.uniform(-0.004, 0.004))) for j in range(7)] for i in range(nx_ + 1)]
     for i in range(nx_):
         for j in range(6):
+            if buried([v.co.xy for v in (grid_[i][j], grid_[i + 1][j], grid_[i + 1][j + 1], grid_[i][j + 1])], G + 0.012):
+                continue
             mb.faces.new((grid_[i][j], grid_[i + 1][j], grid_[i + 1][j + 1], grid_[i][j + 1])).smooth = True
     mesh_obj('step_mulch', mb, ['mulch'], 'Yard')
     # 小石: 目地と石畳の縁に散らす
