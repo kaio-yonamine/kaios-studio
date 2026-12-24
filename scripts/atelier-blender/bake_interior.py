@@ -4,12 +4,17 @@
 #   QUICK=1 で試し焼き（画像 1/4・少ないサンプル）
 import bpy, math, os, sys, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bake_util import finish
+
+WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
+
 QUICK = bool(os.environ.get('QUICK'))
-OUT = '/tmp/blend/out'
+OUT = f'{WORK}/out'
 os.makedirs(OUT, exist_ok=True)
 EXPOSURE = float(os.environ.get('EXPOSURE', '0.4'))
 
-bpy.ops.wm.open_mainfile(filepath='/tmp/blend/atelier.blend')
+bpy.ops.wm.open_mainfile(filepath=f'{WORK}/atelier.blend')
 scene = bpy.context.scene
 prefs = bpy.context.preferences.addons['cycles'].preferences
 try:
@@ -44,8 +49,12 @@ for o in list(IN.all_objects):
         o.hide_render = True
 # いちばん上の親の名前で分ける（それ以外は小物）
 GROUPS = {
-    'Shell': {'floor', 'ceiling', 'wall_back_in', 'wall_right_in', 'wall_left_in', 'wall_front_in', 'window', 'skirting'},
-    'Furniture': {'paper', 'paper_stack', 'rug', 'rug_line', 'shelf'},
+    # 広い面は 1 枚ずつ画像を使い、1m あたりの画素を増やす
+    'Floor': {'floor', 'floor_nail', 'floor_sub'},
+    'Walls': {'ceiling', 'cornice', 'wall_back_in', 'wall_right_in', 'wall_left_in', 'wall_front_in', 'skirting'},
+    'Window': {'window'},
+    'Rug': {'rug', 'rug_line', 'rug_fringe'},
+    'Furniture': {'paper', 'paper_stack', 'shelf'},
     # デスクライトは目に入りやすいので、ひとつだけで 1 枚の画像を使い、細かく焼く
     'Lamp': {'desk_lamp_arm_01_holder', 'lamp_stand'},
     # 椅子も手前に大きく映るので、ひとつで 1 枚の画像を使う
@@ -64,11 +73,16 @@ GROUPS = {
     # 壁の腰板（アンティーク）。四方の壁に回るので、1 枚の大きな画像を使う
     'Wainscot': set(),
 }
-SIZES = {'Shell': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 4096, 'Table': 4096, 'Easel': 4096, 'Tray': 2048, 'Mail': 4096, 'Statue': 4096, 'Wainscot': 4096}
-SAMPLES = {'Shell': 128, 'Furniture': 128, 'Props': 128, 'Lamp': 256, 'Chair': 256, 'Pens': 256, 'Table': 256, 'Easel': 256, 'Tray': 256, 'Mail': 256, 'Statue': 256, 'Wainscot': 128}
+SIZES = {'Floor': 4096, 'Walls': 4096, 'Window': 2048, 'Rug': 4096, 'Furniture': 4096, 'Props': 2048, 'Lamp': 2048, 'Chair': 4096, 'Pens': 4096, 'Table': 4096, 'Easel': 4096, 'Tray': 2048, 'Mail': 4096, 'Statue': 4096, 'Wainscot': 4096}
+SAMPLES = dict.fromkeys(SIZES, int(os.environ.get('SAMPLES', '512')))
+# サイトで映り込みを足すグループ: ワールドの法線と、粗さ（G）・金属度（B）の画像も焼く
+PBR = {'Floor': 2048, 'Table': 2048, 'Wainscot': 2048, 'Mail': 2048, 'Lamp': 1024, 'Pens': 1024}
+# 映り込みが二重にならないよう、光込みの画像からつやを外すグループ（ダビデ像はつや消しの石膏なので、もともと外す）
+NO_GLOSSY = ('Statue', 'Floor', 'Table', 'Wainscot')
 if QUICK:
     SIZES = {k: v // 4 for k, v in SIZES.items()}
-    SAMPLES = {k: 24 for k in SAMPLES}
+    SAMPLES = {k: 32 for k in SAMPLES}
+    PBR = {k: v // 4 for k, v in PBR.items()}
 
 
 def top_parent(o):
@@ -118,9 +132,48 @@ for o in list(IN.all_objects):
             c.matrix_world = mw
         bpy.data.objects.remove(o, do_unlink=True)
 
+# 壁の裏・床板の裏など、部屋から決して見えない面は画像の無駄なので消す（影は外の壁と下地が受け持つ）
+import bmesh
+from mathutils import Vector
+CENTER = Vector((0.05, -0.3, 1.5))
+for o in [o for o in IN.all_objects if o.type == 'MESH' and group_of(o) in ('Floor', 'Walls', 'Wainscot')]:
+    if o.name.startswith('floor_sub'):
+        o['no_bake'] = True
+        continue
+    mw = o.matrix_world
+    nm = mw.to_3x3().inverted().transposed()
+    up = group_of(o) == 'Floor'
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    dead = []
+    for f in bm.faces:
+        n = (nm @ f.normal).normalized()
+        c = mw @ f.calc_center_median()
+        if up:
+            hide = n.z < -0.5
+        elif c.z > 2.8 and abs(n.z) > 0.9:
+            hide = n.z > 0
+        else:
+            hide = abs(n.z) < 0.3 and n.dot((CENTER - c).normalized()) < 0 and (
+                min(c.x + 2.6, 2.7 - c.x) < 0.012 or min(c.y + 2.6, 2.0 - c.y) < 0.012)
+        if hide:
+            dead.append(f)
+    n_dead = len(dead)
+    bmesh.ops.delete(bm, geom=dead, context='FACES')
+    bm.to_mesh(o.data)
+    bm.free()
+    # 面を消すと面取りの法線（角ごとの向き）が崩れるので、広い面を基準に計算し直す
+    if n_dead and any(p.use_smooth for p in o.data.polygons):
+        select_only([o])
+        if o.data.has_custom_normals:
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
+        w = o.modifiers.new('wn', 'WEIGHTED_NORMAL')
+        w.weight = 100
+        bpy.ops.object.modifier_apply(modifier=w.name)
+
 groups = {}
 for o in [o for o in IN.all_objects if o.type == 'MESH']:
-    g = group_of(o)
+    g = None if o.get('no_bake') else group_of(o)
     if g and not o.hide_render:
         groups.setdefault(g, []).append(o)
         o['bake_group'] = g  # 書き出しで、どの画像に焼いたかを知るため
@@ -210,13 +263,15 @@ for g, objs in groups.items():
             bpy.ops.mesh.select_all(action='SELECT')
             bpy.ops.uv.pack_islands(margin=0.0012, rotate=True, shape_method='CONCAVE')
     else:
-        bpy.ops.uv.pack_islands(margin=0.006, rotate=True)
+        # 床板のように部品の多い組は、すき間を詰めて画素を面に回す
+        bpy.ops.uv.average_islands_scale()
+        bpy.ops.uv.pack_islands(margin=0.0016 if g in ('Floor', 'Rug') else 0.0025, rotate=True, shape_method='CONCAVE')
     bpy.ops.object.mode_set(mode='OBJECT')
 
 for n, im in _held:
     n.image = im
 
-scene.render.bake.margin = 16
+scene.render.bake.margin = 0
 scene.render.bake.use_pass_direct = True
 scene.render.bake.use_pass_indirect = True
 scene.render.bake.use_pass_diffuse = True
@@ -226,14 +281,17 @@ scene.render.bake.use_pass_emit = True
 scene.cycles.max_bounces = 6
 scene.cycles.diffuse_bounces = 4
 scene.cycles.use_denoising = False
+scene.cycles.sample_clamp_indirect = 6.0  # 明るい点（ホタル）を抑える
+
 
 images = {}
 ONLY = [g for g in os.environ.get('ONLY', '').split(',') if g]
 for g, objs in groups.items():
     if ONLY and g not in ONLY:
         continue
+    print('START', g, flush=True)
     t0 = time.time()
-    img = bpy.data.images.new(f'bake_{g}', SIZES[g], SIZES[g], alpha=False, float_buffer=True)
+    img = bpy.data.images.new(f'bake_{g}', SIZES[g], SIZES[g], alpha=True, float_buffer=True)
     images[g] = img
     mats = {s.material for o in objs for s in o.material_slots if s.material}
     for m in mats:
@@ -248,13 +306,73 @@ for g, objs in groups.items():
         nt.nodes.active = n
     scene.cycles.samples = SAMPLES[g]
     # ダビデ像はつや消し石膏なので glossy パスを外し、どの角度からも不自然にテカらないように焼く
-    scene.render.bake.use_pass_glossy = g != 'Statue'
+    scene.render.bake.use_pass_glossy = g not in NO_GLOSSY
     select_only(objs)
-    bpy.ops.object.bake(type="COMBINED", use_clear=True, margin=16)
-    img.filepath_raw = f'{OUT}/in_{g}.exr'
-    img.file_format = 'OPEN_EXR'
-    img.save()
+    bpy.ops.object.bake(type="COMBINED", use_clear=True, margin=0)
+    finish(img, f'{OUT}/in_{g}.exr')
     print('BAKED', g, round(time.time() - t0, 1), 's', flush=True)
 
-bpy.ops.wm.save_as_mainfile(filepath='/tmp/blend/atelier-baked.blend')
+# ---------------- 法線と粗さ ----------------
+# 材質の Normal・Roughness・Metallic につながっている値をそのまま発光にして焼く。凹凸（Bump・Normal Map）も入る。
+# 法線は three.js の向き（Y が上）のワールド座標: (x, y, z) = Blender の (x, z, -y)
+def emit_setup(m, kind):
+    nt = m.node_tree
+    L = nt.links
+    out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
+    p = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+    em = nt.nodes.new('ShaderNodeEmission')
+    com = nt.nodes.new('ShaderNodeCombineXYZ')
+    if kind == 'nrm':
+        if p and p.inputs['Normal'].is_linked:
+            src = p.inputs['Normal'].links[0].from_socket
+        else:
+            src = nt.nodes.new('ShaderNodeNewGeometry').outputs['Normal']
+        nz = nt.nodes.new('ShaderNodeVectorMath')
+        nz.operation = 'NORMALIZE'
+        L.new(src, nz.inputs[0])
+        sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+        L.new(nz.outputs[0], sep.inputs[0])
+        for axis, k, sgn in (('X', 0, 0.5), ('Z', 1, 0.5), ('Y', 2, -0.5)):
+            a = nt.nodes.new('ShaderNodeMath')
+            a.operation = 'MULTIPLY_ADD'
+            a.inputs[1].default_value = sgn
+            a.inputs[2].default_value = 0.5
+            L.new(sep.outputs[axis], a.inputs[0])
+            L.new(a.outputs[0], com.inputs[k])
+    else:
+        com.inputs[0].default_value = 1.0
+        for name, k, dflt in (('Roughness', 1, 0.8), ('Metallic', 2, 0.0)):
+            if p and p.inputs[name].is_linked:
+                L.new(p.inputs[name].links[0].from_socket, com.inputs[k])
+            else:
+                com.inputs[k].default_value = p.inputs[name].default_value if p else dflt
+    L.new(com.outputs[0], em.inputs['Color'])
+    old = out.inputs['Surface'].links[0].from_socket if out.inputs['Surface'].is_linked else None
+    L.new(em.outputs[0], out.inputs['Surface'])
+    return lambda: old and L.new(old, out.inputs['Surface'])
+
+
+for g, size in PBR.items():
+    if g not in groups or (ONLY and g not in ONLY):
+        continue
+    objs = groups[g]
+    mats = {s.material for o in objs for s in o.material_slots if s.material}
+    for kind in ('nrm', 'orm'):
+        img = bpy.data.images.new(f'{kind}_{g}', size, size, alpha=True, float_buffer=False)
+        img.colorspace_settings.name = 'Non-Color'
+        undo = []
+        for m in mats:
+            nt = m.node_tree
+            undo.append(emit_setup(m, kind))
+            nt.nodes['bake_target'].image = img
+            nt.nodes.active = nt.nodes['bake_target']
+        scene.cycles.samples = 8 if QUICK else 32
+        select_only(objs)
+        bpy.ops.object.bake(type='EMIT', use_clear=True, margin=0)
+        finish(img, f'{OUT}/{kind}_{g}.png')
+        for u in undo:
+            u()
+    print('PBR', g, size, flush=True)
+
+bpy.ops.wm.save_as_mainfile(filepath=f'{WORK}/atelier-baked.blend')
 print('BAKE OK')

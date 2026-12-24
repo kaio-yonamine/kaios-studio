@@ -2,14 +2,16 @@
 #   python3 botanical_textures.py [出力先]  （PIL と numpy が必要。既定: /tmp/blend/botanical）
 # 紫陽花の鋸歯葉・装飾花（小花）、斑入りギボウシの広い葉、イングリッシュ・ラベンダー、
 # つるアイビー、コテージローズ、デルフィニウム／ジギタリスの花弁をアルファ付き PNG で書き出す。
-import math
+import math, os
+
+WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 import os
 import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp/blend/botanical'
+OUT = sys.argv[1] if len(sys.argv) > 1 else f'{WORK}/botanical'
 os.makedirs(OUT, exist_ok=True)
 
 

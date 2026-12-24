@@ -8,14 +8,16 @@
 # 部屋の寸法（interior.py）と看板・扉の座標（config.ts）を厳密に保つ。
 #   Blender -b --python cottage.py
 import bpy, bmesh, math, os, random, sys
+
+WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 import numpy as np
 from mathutils import Matrix, Vector
 
 ASSETS = os.environ.get('ASSETS', os.path.expanduser('~/開発/atelier-assets/ph'))
-BOTANICAL = os.environ.get('BOTANICAL', '/tmp/blend/botanical')
+BOTANICAL = os.environ.get('BOTANICAL', f'{WORK}/botanical')
 REPO = os.environ.get('REPO', os.path.expanduser('~/開発/kaios-studio'))
 HDRI = os.environ.get('HDRI', 'kloofendal_48d_partly_cloudy_puresky')
-OUT = os.environ.get('OUT', '/tmp/blend/photo.blend')
+OUT = os.environ.get('OUT', f'{WORK}/photo.blend')
 random.seed(21)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -308,8 +310,9 @@ def weathered_cedar_shingle_mat():
     # 杉の温かみと風化板の落ち着いた灰褐色を半々に混ぜ、さらに彩度を穏やかに整える
     col = t.mix(0.48, c_ced, c_wth)
     hsv = t.node('ShaderNodeHueSaturation')
-    hsv.inputs['Saturation'].default_value = 0.78
-    hsv.inputs['Value'].default_value = 1.06
+    hsv.inputs['Hue'].default_value = 0.508
+    hsv.inputs['Saturation'].default_value = 0.76
+    hsv.inputs['Value'].default_value = 1.08
     t.link(col, hsv.inputs['Color'])
     col = hsv.outputs['Color']
 
@@ -326,8 +329,12 @@ def weathered_cedar_shingle_mat():
     splash_shade = t.maprange(P[2], -0.20, 0.35, 0.80, 1.0)
     z_shade = t.math('MULTIPLY', eave_shade, splash_shade)
     col = t.mix(1.0, col, t.comb(z_shade, z_shade, z_shade), 'MULTIPLY')
-    ao = t.maprange(t.ao(0.08, samples=16), 0.12, 0.92, 0.54, 1.0)
+    ao = t.maprange(t.ao(0.05, samples=16), 0.12, 0.92, 0.42, 1.0)
     col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
+    # 細い筋状の木目の濃淡（縦に長い）
+    streak = t.noise(t.comb(t.math('MULTIPLY', P[0], 130.0), t.math('MULTIPLY', P[1], 130.0), t.math('MULTIPLY', P[2], 5.0)), 1.0, 4, 0.65)
+    sk = t.maprange(streak, 0.3, 0.7, 0.80, 1.10)
+    col = t.mix(1.0, col, t.comb(sk, sk, sk), 'MULTIPLY')
     set_in(t, p, 'Base Color', col)
 
     r_ced = t.img(f'{d_ced}/Rough.jpg', uv.outputs['UV'], 'Non-Color').outputs['Color']
@@ -339,7 +346,7 @@ def weathered_cedar_shingle_mat():
     nm.inputs['Strength'].default_value = 0.75
     t.link(t.img(f'{d_ced}/nor_gl.jpg', uv.outputs['UV'], 'Non-Color').outputs['Color'], nm.inputs['Color'])
     grain = t.noise(t.comb(t.math('MULTIPLY', P[0], 60.0), t.math('MULTIPLY', P[1], 60.0), t.math('MULTIPLY', P[2], 6.0)), 1.0, 5, 0.6)
-    t.link(t.bump(grain, 0.18, 0.003, normal=nm.outputs['Normal']), p.inputs['Normal'])
+    t.link(t.bump(grain, 0.42, 0.004, normal=nm.outputs['Normal']), p.inputs['Normal'])
     return m
 
 
@@ -399,7 +406,7 @@ def painted_trim_mat(name='trim', base='#ede8dc', shade='#dcd5c6', rough=0.52):
     p.inputs['Coat Weight'].default_value = 0.08
     # 微細な木目と塗装むら
     grain = t.noise(t.comb(t.math('MULTIPLY', P[0], 18.0), t.math('MULTIPLY', P[1], 18.0), t.math('MULTIPLY', P[2], 90.0)), 1.0, 5, 0.6)
-    t.link(t.bump(grain, 0.05, 0.002), p.inputs['Normal'])
+    t.link(t.bump(grain, 0.14, 0.002), p.inputs['Normal'])
     return m
 
 
@@ -491,13 +498,10 @@ def flagstone_mat():
     mp.inputs['Scale'].default_value = (0.58, 0.58, 0.58)
     t.link(tc.outputs['Object'], mp.inputs['Vector'])
     v = mp.outputs['Vector']
-    d = f'{ASSETS}/tex/stone_pathway_02'
-    raw = t.img(f'{d}/Diffuse.jpg', v, proj='BOX', blend=0.25).outputs['Color']
-    # 暗めの玄武岩色を明るいコッツウォルズ風ベージュグレーへ引き上げる
-    bw = t.node('ShaderNodeRGBToBW')
-    t.link(raw, bw.inputs[0])
-    stone_col = t.ramp(bw.outputs[0], [(0.08, '#7a746a'), (0.35, '#a89f91'), (0.72, '#c8bfb0')])
-    col = t.mix(0.75, raw, stone_col)
+    d = f'{ASSETS}/tex/white_plaster_rough_01'
+    geo_ = t.node('ShaderNodeNewGeometry')
+    f_ = t.math('ADD', t.math('MULTIPLY', t.noise(geo_.outputs['Position'], 7.0, 8, 0.68), 0.7), t.math('MULTIPLY', t.noise(geo_.outputs['Position'], 70.0, 5, 0.7), 0.3))
+    col = t.ramp(f_, [(0.32, '#655f52'), (0.5, '#8d8579'), (0.68, '#ada493')])
     attr = t.node('ShaderNodeAttribute', attribute_name='piece_tint')
     col = t.mix(0.60, col, t.mix(1.0, col, attr.outputs['Color'], 'MULTIPLY'))
     geo = t.node('ShaderNodeNewGeometry')
@@ -508,11 +512,36 @@ def flagstone_mat():
     ao_d = t.maprange(ao, 0.15, 0.94, 0.58, 1.0)
     col = t.mix(1.0, col, t.comb(ao_d, ao_d, ao_d), 'MULTIPLY')
     set_in(t, p, 'Base Color', col)
-    t.link(t.maprange(t.img(f'{d}/Rough.jpg', v, 'Non-Color', 'BOX', 0.25).outputs['Color'], 0.0, 1.0, 0.68, 0.92), p.inputs['Roughness'])
+    p.inputs['Roughness'].default_value = 0.84
     nm = t.node('ShaderNodeNormalMap')
-    nm.inputs['Strength'].default_value = 0.75
+    nm.inputs['Strength'].default_value = 0.6
     t.link(t.img(f'{d}/nor_gl.jpg', v, 'Non-Color', 'BOX', 0.25).outputs['Color'], nm.inputs['Color'])
-    t.link(nm.outputs['Normal'], p.inputs['Normal'])
+    t.link(t.bump(f_, 0.75, 0.018, normal=nm.outputs['Normal']), p.inputs['Normal'])
+    return m
+
+
+def joint_mat():
+    """石畳の目地: 淡い砂に、ところどころ苔"""
+    m, t, p = new_mat('joint_sand')
+    geo = t.node('ShaderNodeNewGeometry')
+    v = geo.outputs['Position']
+    col = t.mix(t.maprange(t.noise(v, 90.0, 4, 0.7), 0.3, 0.7, 0.0, 1.0), hexc('#8d8069'), hexc('#bfb197'))
+    moss = t.maprange(t.noise(v, 3.2, 5, 0.65), 0.47, 0.62, 0.0, 0.85)
+    col = t.mix(moss, col, t.mix(t.noise(v, 60.0, 3, 0.6), hexc('#46582c'), hexc('#7d8f4c')))
+    set_in(t, p, 'Base Color', col)
+    p.inputs['Roughness'].default_value = 0.95
+    p.inputs['Specular IOR Level'].default_value = 0.15
+    t.link(t.bump(t.noise(v, 160.0, 4, 0.7), 0.7, 0.004), p.inputs['Normal'])
+    return m
+
+
+def pebble_mat():
+    m, t, p = new_mat('pebble')
+    attr = t.node('ShaderNodeAttribute', attribute_name='piece_tint')
+    n = t.noise(t.node('ShaderNodeNewGeometry').outputs['Position'], 120.0, 3, 0.6)
+    k = t.maprange(n, 0.3, 0.7, 0.82, 1.12)
+    set_in(t, p, 'Base Color', t.mix(1.0, attr.outputs['Color'], t.comb(k, k, k), 'MULTIPLY'))
+    p.inputs['Roughness'].default_value = 0.8
     return m
 
 
@@ -554,6 +583,32 @@ def glass(name='glass', clear=False):
         p.inputs['Transmission Weight'].default_value = 1.0
         p.inputs['IOR'].default_value = 1.45
     return m
+
+
+def win_inside_mat():
+    """窓の奥の暗い室内: 上は暗く、下へ向かって部屋の灯りがほのかに回る。桟の影が落ちて見えるよう、真っ黒にはしない"""
+    m, t, p = new_mat('win_inside')
+    tc = t.node('ShaderNodeTexCoord')
+    g = t.xyz(tc.outputs['Generated'])
+    n = t.noise(tc.outputs['Object'], 3.0, 3, 0.5)
+    k = t.math('ADD', t.maprange(g[2], 0.0, 1.0, 0.62, 0.0), t.maprange(n, 0.3, 0.7, -0.1, 0.18))
+    col = t.mix(t.maprange(k, 0.0, 0.8, 0.0, 1.0), hexc('#0b0c0e'), hexc('#33281d'))
+    set_in(t, p, 'Base Color', col)
+    p.inputs['Roughness'].default_value = 0.9
+    p.inputs['Specular IOR Level'].default_value = 0.1
+    t.link(col, p.inputs['Emission Color'])
+    p.inputs['Emission Strength'].default_value = 0.12
+    return m
+
+
+def glass_quad(corners):
+    """サイトで空と森を映す窓ガラス 1 枚（焼き込まない。角は外から見て左下から反時計回り）"""
+    me = bpy.data.meshes.new('glass_pane')
+    me.from_pydata([tuple(c) for c in corners], [], [(0, 1, 2, 3)])
+    o = bpy.data.objects.new('glass_pane', me)
+    col('Glass').objects.link(o)
+    o.hide_render = True
+    return o
 
 
 def emit(name, color, strength):
@@ -648,6 +703,9 @@ M = {
     'trim': painted_trim_mat('trim', '#ede8dc', '#ddd6c7', 0.52),
     'door': painted_trim_mat('door_paint', '#f1eee6', '#e3dfd4', 0.34),
     'glass': glass(),
+    'win_inside': win_inside_mat(),
+    'joint_sand': joint_mat(),
+    'pebble': pebble_mat(),
     'clear': glass('clear_glass', clear=True),
     'zinc': plain('zinc_metal', '#282b2e', 0.44, metal=0.82, noise_amt=0.22, noise_scale=22, color2='#3a3e42', ao_dist=0.12, ao_str=0.4),
     'black': plain('black_metal', '#181818', 0.42, metal=0.78, noise_amt=0.2, noise_scale=35, color2='#282624', ao_dist=0.1, ao_str=0.35),
@@ -1482,8 +1540,10 @@ def window(name, xc, zc, w, h, y_face, cols, rows, group, axis='x', casing=0.08,
         B(-hw - casing - 0.025, hw + casing + 0.025, -0.045, 0.0, zc + hh, zc + hh + casing, 'trim', 0.005)
         B(-hw - casing - 0.035, hw + casing + 0.035, -0.068, 0.01, zc - hh - 0.055, zc - hh, 'trim', 0.005)
     # 反射する窓ガラス（奥に暗い室内箱を置いて奥行きを出す）
-    B(-hw, hw, depth, depth + 0.01, zc - hh, zc + hh, 'glass')
-    B(-hw, hw, depth + 0.02, depth + 0.05, zc - hh, zc + hh, 'wall_core')
+    B(-hw, hw, depth + 0.03, depth + 0.05, zc - hh, zc + hh, 'win_inside')
+    gy = y_face + depth - 0.012
+    if axis == 'x':
+        glass_quad([(xc - hw, gy, zc - hh), (xc + hw, gy, zc - hh), (xc + hw, gy, zc + hh), (xc - hw, gy, zc + hh)])
     fw = 0.045
     B(-hw, -hw + fw, depth - 0.035, depth, zc - hh, zc + hh, 'trim', 0.002)
     B(hw - fw, hw, depth - 0.035, depth, zc - hh, zc + hh, 'trim', 0.002)
@@ -1504,6 +1564,8 @@ def window(name, xc, zc, w, h, y_face, cols, rows, group, axis='x', casing=0.08,
 for xo in DWX:
     window('dormer_win', dcx + xo, WZc, DWW, DWH, DYF, 6, 1, 'Front', casing=0.07, depth=0.065)
 
+# 左の窓のガラス（桟は interior.py の窓。外を向く -x の面）
+glass_quad([(X0 - 0.0905, wy1, wz0), (X0 - 0.0905, wy0, wz0), (X0 - 0.0905, wy0, wz1), (X0 - 0.0905, wy1, wz1)])
 # 左側面の窓の外枠（障子と桟は interior.py が作る）
 for (a0, a1) in ((wy0 - 0.115, wy0), (wy1, wy1 + 0.115)):
     box('win_casing', XL - 0.042, XL + 0.002, a0, a1, wz0 - 0.02, wz1 + 0.02, 'trim', 'Rest', bevel=0.005)
@@ -1566,7 +1628,7 @@ for sx in (-1, 1):
 for ang in range(4):
     R = Matrix.Rotation(ang * math.pi / 2, 4, 'Z')
     for (a0, a1, d0, d1, z0, z1, mat) in (
-        (-lb + 0.07, lb - 0.07, -lb - 0.002, -lb + 0.02, lz0 + 0.06, lz1 - 0.06, 'glass'),
+        (-lb + 0.07, lb - 0.07, -lb - 0.002, -lb + 0.02, lz0 + 0.06, lz1 - 0.06, 'win_inside'),
         (-lb + 0.07, lb - 0.07, -lb - 0.016, -lb, lz0 + 0.06, lz0 + 0.088, 'trim'),
         (-lb + 0.07, lb - 0.07, -lb - 0.016, -lb, lz1 - 0.088, lz1 - 0.06, 'trim'),
         (-0.012, 0.012, -lb - 0.016, -lb, lz0 + 0.06, lz1 - 0.06, 'trim'),
@@ -1575,6 +1637,8 @@ for ang in range(4):
         o = box('cupola_win', a0, a1, d0, d1, z0, z1, mat, 'Roof')
         o.data.transform(Matrix.Translation((CUX, CUY, 0)) @ R)
         parts.append(o)
+    glass_quad([Matrix.Translation((CUX, CUY, 0)) @ R @ Vector(c) for c in (
+        (-lb + 0.07, -lb - 0.007, lz0 + 0.06), (lb - 0.07, -lb - 0.007, lz0 + 0.06), (lb - 0.07, -lb - 0.007, lz1 - 0.06), (-lb + 0.07, -lb - 0.007, lz1 - 0.06))])
 # 2 段のクラウンコーニス
 parts.append(box('cupola_cornice1', CUX - cb - 0.03, CUX + cb + 0.03, CUY - cb - 0.03, CUY + cb + 0.03, lz1, lz1 + 0.04, 'trim', 'Roof', bevel=0.006))
 parts.append(box('cupola_cornice2', CUX - cb - 0.068, CUX + cb + 0.068, CUY - cb - 0.068, CUY + cb + 0.068, lz1 + 0.035, lz1 + 0.09, 'trim', 'Roof', bevel=0.008))
@@ -1919,6 +1983,7 @@ def build_flagstone_path():
     rnd = random.Random(401)
     bm = bmesh.new()
     clayer = bm.loops.layers.color.new('piece_tint')
+    SLABS = []
 
     def add_slab(cx, cy, wx, wy, ang, dz, thick=0.032):
         # 6〜8 角形の自然な不規則角丸スラブ
@@ -1936,6 +2001,18 @@ def build_flagstone_path():
             rx = px * ca - py * sa + cx
             ry = px * sa + py * ca + cy
             pts.append((rx, ry))
+        # 角を丸める（踏まれて角の取れた石）: 角ごとに、手前と先の辺の途中を結ぶ弧に置き換える
+        rp = []
+        for i, c in enumerate(pts):
+            a, b = pts[i - 1], pts[(i + 1) % len(pts)]
+            la, lb_ = math.dist(a, c), math.dist(b, c)
+            r = min(0.055, la * 0.3, lb_ * 0.3)
+            s_ = (c[0] + (a[0] - c[0]) / la * r, c[1] + (a[1] - c[1]) / la * r)
+            e_ = (c[0] + (b[0] - c[0]) / lb_ * r, c[1] + (b[1] - c[1]) / lb_ * r)
+            for q in (0.0, 0.5, 1.0):
+                rp.append(tuple((1 - q) ** 2 * s_[k] + 2 * q * (1 - q) * c[k] + q * q * e_[k] for k in (0, 1)))
+        pts = rp
+        SLABS.append(pts)
         cb = bmesh.new()
         bot = [cb.verts.new((x, y, G + dz)) for x, y in pts]
         top = [cb.verts.new((x, y, G + dz + thick)) for x, y in pts]
@@ -1971,7 +2048,7 @@ def build_flagstone_path():
             dx = rnd.uniform(0.38, 0.58)
             if x + dx > x_hi:
                 dx = max(0.24, x_hi - x)
-            add_slab(x + dx * 0.5, y - dy * 0.5, dx - 0.05, dy - 0.05, rnd.uniform(-0.07, 0.07), rnd.uniform(-0.004, 0.006))
+            add_slab(x + dx * 0.5, y - dy * 0.5, dx - 0.05, dy - 0.05, rnd.uniform(-0.05, 0.05), rnd.uniform(-0.002, 0.002))
             x += dx
         y -= dy
         row += 1
@@ -1992,11 +2069,72 @@ def build_flagstone_path():
             if c == n_col - 1:
                 dx = max(0.26, (mid_x + w_path * 0.5) - x)
             add_slab(x + dx * 0.5, y - dy * 0.5 + rnd.uniform(-0.03, 0.03),
-                     dx - 0.06, dy - 0.06, rnd.uniform(-0.10, 0.10), rnd.uniform(-0.005, 0.006))
+                     dx - 0.06, dy - 0.06, rnd.uniform(-0.07, 0.07), rnd.uniform(-0.002, 0.002))
             x += dx
         y -= dy
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return mesh_obj('flagstones', bm, ['flagstone'], 'Yard')
+    st = mesh_obj('flagstones', bm, ['flagstone'], 'Yard')
+
+    # 目地: 石の天端より 8mm ほど下まで砂を詰める（黒い穴に見えないように）。外へ向かって地面へなだらかに落とす
+    def inside(x, y, poly):
+        c, j = False, len(poly) - 1
+        for i in range(len(poly)):
+            (xi, yi), (xj, yj) = poly[i], poly[j]
+            if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+                c = not c
+            j = i
+        return c
+    boxes = [(min(p[0] for p in q), max(p[0] for p in q), min(p[1] for p in q), max(p[1] for p in q), q) for q in SLABS]
+
+    def near_slab(x, y, d):
+        return any(a - d < x < b + d and c - d < y < e + d for a, b, c, e, _ in boxes)
+    step = 0.05
+    bx0, bx1 = min(b[0] for b in boxes) - 0.12, max(b[1] for b in boxes) + 0.12
+    by0, by1 = min(b[2] for b in boxes) - 0.12, max(b[3] for b in boxes) + 0.12
+    sb = bmesh.new()
+    vs = {}
+
+    def V(i, j):
+        if (i, j) not in vs:
+            x, y = bx0 + i * step, by0 + j * step
+            k = 1.0 if near_slab(x, y, 0.035) else 0.0
+            z = G + (0.023 + rnd.uniform(-0.002, 0.003) if k else -0.012)
+            vs[(i, j)] = sb.verts.new((x + rnd.uniform(-0.008, 0.008), y + rnd.uniform(-0.008, 0.008), z))
+        return vs[(i, j)]
+    for i in range(int((bx1 - bx0) / step)):
+        for j in range(int((by1 - by0) / step)):
+            x, y = bx0 + (i + 0.5) * step, by0 + (j + 0.5) * step
+            if not near_slab(x, y, 0.06):
+                continue
+            # 石の真下に隠れる升目は作らない
+            cs = [(bx0 + (i + a) * step, by0 + (j + b) * step) for a in (0, 1) for b in (0, 1)]
+            if any(all(inside(cx, cy, q) for cx, cy in cs) for a, b, c, e, q in boxes if a < x < b and c < y < e):
+                continue
+            sb.faces.new((V(i, j), V(i + 1, j), V(i + 1, j + 1), V(i, j + 1))).smooth = True
+    mesh_obj('joint_sand', sb, ['joint_sand'], 'Yard')
+    # 小石: 目地と石畳の縁に散らす
+    pb = bmesh.new()
+    pl = pb.loops.layers.color.new('piece_tint')
+    n_p = 0
+    for _ in range(9000):
+        if n_p >= 520:
+            break
+        x, y = rnd.uniform(bx0, bx1), rnd.uniform(by0, by1)
+        if not near_slab(x, y, 0.03) or any(inside(x, y, q) for a, b, c, e, q in boxes if a < x < b and c < y < e):
+            continue
+        r = rnd.uniform(0.006, 0.014)
+        M_ = Matrix.Translation((x, y, G + 0.025)) @ Matrix.Rotation(rnd.uniform(0, 6.28), 4, 'Z') @ Matrix.Diagonal((r, r * rnd.uniform(0.6, 0.95), r * 0.55, 1))
+        res = bmesh.ops.create_icosphere(pb, subdivisions=1, radius=1.0, matrix=M_)
+        g = rnd.uniform(0.34, 0.62)
+        tone = (g * 1.05, g * 0.98, g * 0.87, 1.0)
+        for f in {f for v in res['verts'] for f in v.link_faces}:
+            f.smooth = True
+            for lp in f.loops:
+                lp[pl] = tone
+        n_p += 1
+    mesh_obj('pebbles', pb, ['pebble'], 'Yard')
+    print('PATH slabs', len(SLABS), 'pebbles', n_p)
+    return st
 
 
 build_flagstone_path()
@@ -2611,6 +2749,42 @@ def load_model(name):
         c['h'] = max(0.01, max(p.z for p in pts) - min(p.z for p in pts))
         c['z0'] = min(p.z for p in pts)
         out.append(c)
+    # 葉（アルファのある材質）に透過光を足す。元の材質は光を通さず、日陰側が黒くつぶれるため
+    for gg in groups:
+        for o in gg:
+            if o.type != 'MESH':
+                continue
+            for sl in o.material_slots:
+                m = sl.material
+                if not m or not m.use_nodes or m.get('leafy'):
+                    continue
+                nt = m.node_tree
+                p = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+                if not p or not p.inputs['Alpha'].is_linked or not p.inputs['Base Color'].is_linked:
+                    continue
+                m['leafy'] = True
+                src = p.inputs['Base Color'].links[0].from_socket
+                hs = nt.nodes.new('ShaderNodeHueSaturation')
+                tree = 'tree' in name
+                hs.inputs['Hue'].default_value = 0.492
+                hs.inputs['Saturation'].default_value = 1.08
+                hs.inputs['Value'].default_value = 1.7 if tree else 1.2
+                nt.links.new(src, hs.inputs['Color'])
+                nt.links.new(hs.outputs['Color'], p.inputs['Base Color'])
+                p.inputs['Subsurface Weight'].default_value = 0.0
+                out_n = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
+                tl = nt.nodes.new('ShaderNodeBsdfTranslucent')
+                nt.links.new(hs.outputs['Color'], tl.inputs['Color'])
+                tp = nt.nodes.new('ShaderNodeBsdfTransparent')
+                a_mix = nt.nodes.new('ShaderNodeMixShader')
+                nt.links.new(p.inputs['Alpha'].links[0].from_socket, a_mix.inputs[0])
+                nt.links.new(tp.outputs[0], a_mix.inputs[1])
+                nt.links.new(tl.outputs[0], a_mix.inputs[2])
+                mx = nt.nodes.new('ShaderNodeMixShader')
+                mx.inputs[0].default_value = 0.38 if tree else 0.3
+                nt.links.new(p.outputs[0], mx.inputs[1])
+                nt.links.new(a_mix.outputs[0], mx.inputs[2])
+                nt.links.new(mx.outputs[0], out_n.inputs['Surface'])
     VARIANTS[name] = out
     return out
 
@@ -2775,16 +2949,46 @@ def setup_world():
     env = nt.nodes.new('ShaderNodeTexEnvironment')
     env.image = img
     bg = nt.nodes.new('ShaderNodeBackground')
-    bg.inputs['Strength'].default_value = float(os.environ.get('SKY', '1.0'))
+    bg.inputs['Strength'].default_value = float(os.environ.get('SKY', '1.35'))
     out = nt.nodes.new('ShaderNodeOutputWorld')
     nt.links.new(tc.outputs['Generated'], mp.inputs['Vector'])
     nt.links.new(mp.outputs['Vector'], env.inputs['Vector'])
-    nt.links.new(env.outputs['Color'], bg.inputs['Color'])
+    # 空の写真の太陽は高いので、明るさの上限で切って空の光だけにし、日差しは別の太陽で低く当てる
+    clamp = nt.nodes.new('ShaderNodeVectorMath')
+    clamp.operation = 'MINIMUM'
+    clamp.inputs[1].default_value = (3.0, 3.0, 3.0)
+    nt.links.new(env.outputs['Color'], clamp.inputs[0])
+    nt.links.new(clamp.outputs[0], bg.inputs['Color'])
     nt.links.new(bg.outputs['Background'], out.inputs['Surface'])
     scene.world = w
 
 
 setup_world()
+SUN_DIR = Vector((-0.72, -1.0, 0)).normalized()
+SUN_EL = math.radians(float(os.environ.get('SUN_EL', '33')))
+sun_v = SUN_DIR * math.cos(SUN_EL) + Vector((0, 0, math.sin(SUN_EL)))
+sl_ = bpy.data.lights.new('sun', 'SUN')
+sl_.energy = float(os.environ.get('SUN', '6.2'))
+sl_.color = (1.0, 0.84, 0.64)
+sl_.angle = math.radians(0.7)
+so_ = bpy.data.objects.new('sun', sl_)
+so_.rotation_euler = sun_v.to_track_quat('Z', 'Y').to_euler()
+scene.collection.objects.link(so_)
+# 木漏れ日: カメラに写らない木を、日差しの通り道に置いて影だけ落とす
+gob = col('Gobo')
+for (tx, tz, dist, h_, var) in ((-2.7, 3.0, 11.0, 6.4, 0), (3.7, 3.7, 12.0, 6.4, 0)):
+    src = load_model('tree_small_02')[var]
+    foot = Vector((tx, YF, tz)) + sun_v * dist
+    e = bpy.data.objects.new('gobo', None)
+    e.instance_type = 'COLLECTION'
+    e.instance_collection = src
+    k = h_ / src['h']
+    e.scale = (k, k, k)
+    e.location = (foot.x, foot.y, foot.z - h_ * 0.62)
+    e.rotation_euler = (0, 0, tx)
+    e.visible_camera = False
+    e.visible_glossy = False
+    gob.objects.link(e)
 scene.render.engine = 'CYCLES'
 scene.view_settings.view_transform = 'AgX'
 scene.view_settings.look = 'AgX - Medium High Contrast'

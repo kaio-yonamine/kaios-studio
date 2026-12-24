@@ -7,12 +7,17 @@
 #   STEP=export   glTF に書き出す（OUT・TEXSCALE）
 #   QUICK=1 で試し（画像 1/4・少ないサンプル）
 import bpy, bmesh, json, math, os, sys, time
+
+WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 import numpy as np
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bake_util import fill_empty, finish, load_linear
+
 STEP = os.environ.get('STEP', 'renders')
 QUICK = bool(os.environ.get('QUICK'))
-W = '/tmp/blend/web'
+W = f'{WORK}/web'
 os.makedirs(W, exist_ok=True)
 Q = 4 if QUICK else 1
 
@@ -50,7 +55,8 @@ def open_scene(path):
 
 
 def classify(scene):
-    insts = [o for o in scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection]
+    insts = [o for o in scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection
+             and not (o.users_collection and o.users_collection[0].name == 'Gobo')]
     rest_insts = [o for o in insts if o.users_collection and o.users_collection[0].name == 'Rest']
     near = [o for o in rest_insts if 'tree' in o.instance_collection.name and (Vector((o.location.x, o.location.y)) - HOUSE).length < NEAR]
     far = [o for o in rest_insts if o not in near]
@@ -202,7 +208,7 @@ def unwrap_zero_overlap(o, angle_deg=66, margin=0.0016, repair=True, shape='CONC
 
 # =====================================================================
 if STEP == 'renders':
-    scene = open_scene('/tmp/blend/atelier.blend')
+    scene = open_scene(f'{WORK}/atelier.blend')
     insts, near, far, plant_insts, yard_insts, building, ground = classify(scene)
     bpy.data.collections['Interior'].hide_render = True
     print('near_trees', len(near), 'far_trees', len(far), 'plant_insts', len(plant_insts), 'yard_insts', len(yard_insts))
@@ -219,7 +225,7 @@ if STEP == 'renders':
         hills.visible_camera = False
     x0, x1, y0, y1 = GROUND
     camera(scene, 'cam_ground', ((x0 + x1) / 2, (y0 + y1) / 2, 40), rot=(0, 0, 0), ortho=x1 - x0)
-    render(scene, f'{W}/ground.png', 4096 // Q, 4096 // Q, 16 if QUICK else 96)
+    render(scene, f'{W}/ground.png', 4096 // Q, 4096 // Q, 16 if QUICK else 256)
     if hills:
         hills.visible_camera = True
 
@@ -250,7 +256,7 @@ if STEP == 'renders':
     cb.data.latitude_max = math.radians(LAT[1])
     cb.data.longitude_min = -math.pi
     cb.data.longitude_max = math.pi
-    render(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 80)
+    render(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 256)
 
     # ---- 近くの木: 形違いごとに正面から撮った高精細アルファ板（根元スカートをカットして接地を綺麗に） ----
     keep = {o.name: o.hide_render for o in scene.objects}
@@ -274,10 +280,10 @@ if STEP == 'renders':
             lo.z += (hi.z - lo.z) * 0.024
         bw, bh = hi.x - lo.x, hi.z - lo.z
         c['bb'] = (lo.x, lo.z, bw, bh)
-        res_h = 1280 // Q
+        res_h = 2048 // Q
         res_w = max(64, int(res_h * bw / bh))
         camera(scene, 'cam_bb', ((lo.x + hi.x) / 2, lo.y - 50, (lo.z + hi.z) / 2), rot=(math.pi / 2, 0, 0), ortho=max(bw, bh))
-        render(scene, f'{W}/bb_{v}.png', res_w, res_h, 16 if QUICK else 64, transparent=True)
+        render(scene, f'{W}/bb_{v}.png', res_w, res_h, 16 if QUICK else 192, transparent=True)
         bpy.data.objects.remove(e, do_unlink=True)
         print('BB', v, [round(x, 2) for x in c['bb']], flush=True)
     for o in scene.objects:
@@ -288,7 +294,7 @@ if STEP == 'renders':
 
 # =====================================================================
 elif STEP == 'bake':
-    scene = open_scene('/tmp/blend/atelier.blend')
+    scene = open_scene(f'{WORK}/atelier.blend')
     insts, near, far, plant_insts, yard_insts, building, ground = classify(scene)
     bpy.data.collections['Interior'].hide_render = True
     # 遠くの木と林縁低木は焼き込みを遅くするだけなので外す（近くの木の影は残す）
@@ -346,10 +352,12 @@ elif STEP == 'bake':
         'Plants_Hero': 4096, 'Plants_Border': 4096, 'Plants_Shrubs': 4096,
     }
     SAMPLES = {
-        'Front': 128, 'Roof': 128, 'Rest': 112, 'Yard': 112,
-        'Door': 128, 'Sign': 128,
-        'Plants_Hero': 96, 'Plants_Border': 64, 'Plants_Shrubs': 64,
+        'Front': 512, 'Roof': 384, 'Rest': 384, 'Yard': 384,
+        'Door': 512, 'Sign': 512,
+        'Plants_Hero': 320, 'Plants_Border': 256, 'Plants_Shrubs': 256,
     }
+    if os.environ.get('SPP'):  # 画素数はそのままで、サンプルだけ減らして確かめる
+        SAMPLES = {k: int(os.environ['SPP']) for k in SAMPLES}
     if QUICK:
         SIZES = {k: max(512, v // 4) for k, v in SIZES.items()}
         SAMPLES = {k: 16 for k in SAMPLES}
@@ -394,12 +402,17 @@ elif STEP == 'bake':
         is_plant = g.startswith('Plants_')
         # 扉や正面・窓まわりの焼き込みには室内の明かりを生かす
         bpy.data.collections['Interior'].hide_render = is_plant
-        img = bpy.data.images.new(f'ext_{g}', SIZES[g], SIZES[g], alpha=False, float_buffer=True)
+        img = bpy.data.images.new(f'ext_{g}', SIZES[g], SIZES[g], alpha=True, float_buffer=True)
         target(o, img)
         scene.cycles.samples = SAMPLES[g]
-        scene.render.bake.margin = 10 if is_plant else 16
+        scene.render.bake.margin = 0
+        # 葉のつやは見る向きで変わる白い照り返しなので焼かない（白っぽく抜けて見えるため）
+        scene.render.bake.use_pass_glossy = not is_plant
         select_only([o])
         bpy.ops.object.bake(type='COMBINED', use_clear=True, margin=scene.render.bake.margin)
+        # 葉は細かい島の集まりなので、ノイズ取りで隣の葉とにじませない
+        finish(img, f'{W}/ext_{g}.exr', clean=not is_plant)
+        img = load_linear(f'{W}/ext_{g}.exr')
         img.save_render(f'{W}/ext_{g}.png', scene=scene)
         print('BAKED', g, SIZES[g], f'{SAMPLES[g]}spp', round(time.time() - t, 1), 's', flush=True)
 
@@ -436,8 +449,10 @@ elif STEP == 'bake':
         col.pixels.foreach_get(c)
         al = np.empty(n * n * 4, np.float32)
         alpha.pixels.foreach_get(al)
-        c = c.reshape(-1, 4)
-        c[:, 3] = al.reshape(-1, 4)[:, 0]
+        av = al.reshape(n, n, 4)[..., 0]
+        # 葉の透けた所の色は背景が混ざっているので、葉の内側の色で埋めてから透けを付ける
+        c = fill_empty(c.reshape(n, n, 4), av > 0.85).reshape(-1, 4)
+        c[:, 3] = av.ravel()
         out_img = bpy.data.images.new(f'{g}_rgba', n, n, alpha=True)
         out_img.pixels.foreach_set(c.ravel())
         out_img.filepath_raw = f'{W}/ext_{g}_rgba.png'
@@ -450,7 +465,7 @@ elif STEP == 'bake':
 
 # =====================================================================
 elif STEP == 'export':
-    out_path = os.environ.get('OUT', '/tmp/blend/out/exterior-web.glb')
+    out_path = os.environ.get('OUT', f'{WORK}/out/exterior-web.glb')
     scale = float(os.environ.get('TEXSCALE', '1'))
     webp_q = int(os.environ.get('WEBP_Q', '86'))
     scene = open_scene(f'{W}/ext_baked.blend')
@@ -504,7 +519,7 @@ elif STEP == 'export':
         keep.append(o)
         return o
 
-    for n in ('Ground', 'Backdrop'):
+    for n in ('Ground', 'Backdrop', 'Glass'):
         if n in bpy.data.objects:
             bpy.data.objects[n].name = n + '_src'
     UV4 = ((0, 0), (1, 0), (1, 1), (0, 1))
@@ -572,6 +587,19 @@ elif STEP == 'export':
         k += 1
     print('TREES', k)
 
+    # 窓ガラス: 材質なし・外向き。サイト側で空と森を映す
+    panes = [o for o in bpy.data.collections['Glass'].objects if o.type == 'MESH']
+    for o in panes:
+        o.hide_render = False
+        o.hide_set(False)
+    select_only(panes)
+    bpy.ops.object.join()
+    gl = bpy.context.view_layer.objects.active
+    gl.name = 'Glass'
+    gl.data.materials.clear()
+    keep.append(gl)
+    print('GLASS panes', len(gl.data.polygons))
+
     # 扉の蝶番親ノードを維持（量子化で回転軸がずれないように）
     d = bpy.data.objects['Door']
     d.name = 'DoorMesh'
@@ -588,6 +616,6 @@ elif STEP == 'export':
     bpy.ops.export_scene.gltf(
         filepath=out_path, export_format='GLB', use_selection=True, export_apply=True,
         export_draco_mesh_compression_enable=False,
-        export_image_format='WEBP', export_image_quality=webp_q, export_normals=False, export_materials='EXPORT',
+        export_image_format=os.environ.get('IMGFMT', 'WEBP'), export_image_quality=webp_q, export_normals=False, export_materials='EXPORT',
         export_yup=True)
     print('EXPORTED', out_path, os.path.getsize(out_path))

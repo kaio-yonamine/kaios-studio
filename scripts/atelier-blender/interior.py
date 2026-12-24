@@ -3,6 +3,8 @@
 # 質感と小物は Poly Haven（CC0）。光は外の空（HDRI）が窓と扉から入る＋デスクライト。
 #   Blender -b --python interior.py
 import bpy, bmesh, math, os, random, sys
+
+WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -10,7 +12,7 @@ ASSETS = os.environ.get('ASSETS', os.path.expanduser('~/開発/atelier-assets/ph
 REPO = os.environ.get('REPO', os.path.expanduser('~/開発/kaios-studio'))
 random.seed(5)
 
-bpy.ops.wm.open_mainfile(filepath='/tmp/blend/photo.blend')
+bpy.ops.wm.open_mainfile(filepath=f'{WORK}/photo.blend')
 scene = bpy.context.scene
 
 # 外観用に置いた仮の室内（床と点光源）を消す
@@ -213,6 +215,44 @@ if ANTIQUE:
     M['sage'] = flat('in_sage', P['sage'], 0.45, noise=0.08)
     M['sageDeep'] = flat('in_sagedeep', P['sageDeep'], 0.5)
     M['metal'] = flat('in_metal', 0xb38f55, 0.34, metal=1.0)  # 真鍮
+    def _brass(m):
+        nt = m.node_tree
+        L = nt.links
+        p = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+        tc = nt.nodes.new('ShaderNodeTexCoord')
+        a = nt.nodes.new('ShaderNodeTexNoise')
+        a.inputs['Scale'].default_value = 38.0
+        a.inputs['Detail'].default_value = 7.0
+        L.new(tc.outputs['Object'], a.inputs['Vector'])
+        mx = nt.nodes.new('ShaderNodeMix')
+        mx.data_type = 'RGBA'
+        f = nt.nodes.new('ShaderNodeMapRange')
+        f.inputs['From Min'].default_value = 0.45
+        f.inputs['From Max'].default_value = 0.75
+        f.inputs['To Max'].default_value = 0.6
+        L.new(a.outputs['Fac'], f.inputs['Value'])
+        L.new(f.outputs['Result'], mx.inputs['Factor'])
+        mx.inputs['A'].default_value = hexc(0xb8945a)
+        mx.inputs['B'].default_value = hexc(0x7a5c34)
+        L.new(mx.outputs['Result'], p.inputs['Base Color'])
+        mp = nt.nodes.new('ShaderNodeMapping')
+        mp.inputs['Scale'].default_value = (1800.0, 60.0, 900.0)
+        L.new(tc.outputs['Object'], mp.inputs['Vector'])
+        sc = nt.nodes.new('ShaderNodeTexNoise')
+        sc.inputs['Scale'].default_value = 1.0
+        L.new(mp.outputs[0], sc.inputs['Vector'])
+        r = nt.nodes.new('ShaderNodeMath')
+        r.operation = 'MULTIPLY_ADD'
+        r.inputs[1].default_value = 0.22
+        r.inputs[2].default_value = 0.20
+        L.new(sc.outputs['Fac'], r.inputs[0])
+        r2 = nt.nodes.new('ShaderNodeMath')
+        r2.operation = 'MULTIPLY_ADD'
+        r2.inputs[1].default_value = 0.25
+        L.new(f.outputs['Result'], r2.inputs[0])
+        L.new(r.outputs['Value'], r2.inputs[2])
+        L.new(r2.outputs['Value'], p.inputs['Roughness'])
+    _brass(M['metal'])
     M['wainscot'] = pbr('in_wainscot', 'oak_veneer_01', 1.4, hexc(0x4a3222), 0.8, normal=0.5, rough_mul=0.8, spec=0.5)
     M['rug_navy'] = flat('in_rug_navy', 0x2b3248, 0.95, spec=0.2)
 
@@ -306,7 +346,7 @@ RW, RD = x1 - x0, z1 - z0
 RCX, RCZ = (x0 + x1) / 2, (z0 + z1) / 2
 E = 0.004  # 外観の壁の内側に、少しだけ浮かせて貼る
 
-box(RW, 0.02, RD, M['floor'], pos=(RCX, -0.01, RCZ), bevel=0, name='floor')
+box(RW, 0.02, RD, M['floor'], pos=(RCX, -0.01 - (0.006 if ANTIQUE else 0), RCZ), bevel=0, name='floor_sub' if ANTIQUE else 'floor')
 box(RW, 0.02, RD, M['white'], pos=(RCX, H + 0.01, RCZ), bevel=0, name='ceiling')
 box(RW, H, 0.01, M['wall'], pos=(RCX, H / 2, z0 + E), bevel=0, name='wall_back_in')
 box(0.01, H, RD, M['wall'], pos=(x1 - E, H / 2, RCZ), bevel=0, name='wall_right_in')
@@ -329,6 +369,8 @@ for (dx, dy, dz, w, h, d) in (
 ):
     box(w, h, d, M['white'], win, (dx, dy, dz), bevel=0.004)
 box(0.2, 0.03, WWd + 0.2, M['white'], win, (0.07, -WHt / 2 - 0.045, 0), bevel=0.004, name='sill')  # 窓台
+# 外壁のくり抜きの面（暗い下地）と下枠の上の面が同じ高さで重なり、黒い帯に見えるので、薄い板で覆う
+box(T + 0.02, 0.006, WWd - 0.002, M['white'], win, (-T / 2, -WHt / 2 + 0.003, 0), bevel=0.001, name='sill_liner')
 gx = -T * 0.55
 mid_y = WHt / 2 - TRANS - 0.025  # 欄間と下の窓の間の横木
 low_h = WHt - TRANS - 0.05
@@ -584,6 +626,199 @@ timber('table_stretcher', 2 * ix - st, st, st, desk, (0, 0, sz), 'x', 0.004)
 for sx in (-1, 1):
     for sy in (-1, 1):
         box(LEG - 0.01, 0.004, LEG - 0.01, M['dark'], desk, (sx * ix, 0.002, -sy * iy), bevel=0.001, name='table_foot')
+
+# ---------------- 床板・廻り縁（アンティーク） ----------------
+def age(m, edge=None, edge_amt=0.5, radius=0.004, dirt=None, dirt_amt=0.4, dist=0.03, rough_edge=None):
+    """使い込んだ跡: 角は擦れて明るく（Bevel で角を見つける）、溝やきわは埃で暗く（AO）。やり過ぎないよう、むらで途切れさせる"""
+    nt = m.node_tree
+    L = nt.links
+    p = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    inp = p.inputs['Base Color']
+    src = inp.links[0].from_socket if inp.is_linked else None
+    base = tuple(inp.default_value)
+
+    def N(kind, **kw):
+        n = nt.nodes.new(kind)
+        for k, v in kw.items():
+            if k.startswith('i_'):
+                n.inputs[k[2:].replace('__', ' ')].default_value = v
+            else:
+                setattr(n, k, v)
+        return n
+    tc = N('ShaderNodeTexCoord')
+    brk = N('ShaderNodeTexNoise', i_Scale=23.0, i_Detail=6.0, i_Roughness=0.7)
+    L.new(tc.outputs['Object'], brk.inputs['Vector'])
+
+    def layer(col, fac, color, blend='MIX'):
+        mx = N('ShaderNodeMix', data_type='RGBA', blend_type=blend)
+        L.new(fac, mx.inputs['Factor'])
+        if col is None:
+            mx.inputs['A'].default_value = base
+        else:
+            L.new(col, mx.inputs['A'])
+        mx.inputs['B'].default_value = hexc(color)
+        return mx.outputs['Result']
+    if dirt is not None:
+        ao = N('ShaderNodeAmbientOcclusion', samples=12)
+        ao.inputs['Distance'].default_value = dist
+        f = N('ShaderNodeMapRange', i_From__Min=0.35, i_From__Max=0.95, i_To__Min=dirt_amt, i_To__Max=0.0)
+        L.new(ao.outputs['AO'], f.inputs['Value'])
+        src = layer(src, f.outputs['Result'], dirt)
+    if edge is not None:
+        bv = N('ShaderNodeBevel', samples=8)
+        bv.inputs['Radius'].default_value = radius
+        geo = N('ShaderNodeNewGeometry')
+        dot = N('ShaderNodeVectorMath', operation='DOT_PRODUCT')
+        L.new(bv.outputs['Normal'], dot.inputs[0])
+        L.new(geo.outputs['Normal'], dot.inputs[1])
+        e = N('ShaderNodeMapRange', i_From__Min=0.90, i_From__Max=0.995, i_To__Min=1.0, i_To__Max=0.0)
+        L.new(dot.outputs['Value'], e.inputs['Value'])
+        g = N('ShaderNodeMapRange', i_From__Min=0.42, i_From__Max=0.66, i_To__Min=0.0, i_To__Max=edge_amt)
+        L.new(brk.outputs['Fac'], g.inputs['Value'])
+        mul = N('ShaderNodeMath', operation='MULTIPLY')
+        L.new(e.outputs['Result'], mul.inputs[0])
+        L.new(g.outputs['Result'], mul.inputs[1])
+        src = layer(src, mul.outputs['Value'], edge)
+    L.new(src, inp)
+    return m
+
+
+if ANTIQUE:
+    M['board'] = oak_mat('in_board', tint=0.46, warm=0.16)
+    age(M['board'], edge=0x9a7048, edge_amt=0.35, radius=0.003, dirt=0x1d130b, dirt_amt=0.6, dist=0.012)
+
+    def board_sheen(m):
+        """床板: 1 枚ごとの明るさの差を広げ、人の歩く所（扉から机まで）は磨かれて艶が出て、壁ぎわは曇る"""
+        nt = m.node_tree
+        L = nt.links
+        p = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+        oi = nt.nodes.new('ShaderNodeObjectInfo')
+        v = nt.nodes.new('ShaderNodeMapRange')
+        v.inputs['To Min'].default_value = 0.74
+        v.inputs['To Max'].default_value = 1.2
+        L.new(oi.outputs['Random'], v.inputs['Value'])
+        mx = nt.nodes.new('ShaderNodeVectorMath')
+        mx.operation = 'SCALE'
+        L.new(p.inputs['Base Color'].links[0].from_socket, mx.inputs[0])
+        L.new(v.outputs['Result'], mx.inputs['Scale'])
+        warm = nt.nodes.new('ShaderNodeVectorMath')  # 部屋の木部に合わせて、少し赤みの茶へ
+        warm.operation = 'MULTIPLY'
+        warm.inputs[1].default_value = (0.98, 0.84, 0.76)
+        L.new(mx.outputs[0], warm.inputs[0])
+        L.new(warm.outputs[0], p.inputs['Base Color'])
+        geo = nt.nodes.new('ShaderNodeNewGeometry')
+        mp = nt.nodes.new('ShaderNodeMapping')
+        # 通り道: 中心 (0.2, -0.6)、x に狭く y に長い楕円（Blender の座標）
+        mp.inputs['Location'].default_value = (-0.2 / 1.5, 0.6 / 2.4, 0)
+        mp.inputs['Scale'].default_value = (1 / 1.5, 1 / 2.4, 0)
+        L.new(geo.outputs['Position'], mp.inputs['Vector'])
+        ln = nt.nodes.new('ShaderNodeVectorMath')
+        ln.operation = 'LENGTH'
+        L.new(mp.outputs[0], ln.inputs[0])
+        ns = nt.nodes.new('ShaderNodeTexNoise')
+        ns.inputs['Scale'].default_value = 3.0
+        ns.inputs['Detail'].default_value = 5.0
+        L.new(geo.outputs['Position'], ns.inputs['Vector'])
+        ad = nt.nodes.new('ShaderNodeMath')
+        ad.operation = 'MULTIPLY_ADD'
+        ad.inputs[1].default_value = 0.6
+        L.new(ns.outputs['Fac'], ad.inputs[0])
+        L.new(ln.outputs['Value'], ad.inputs[2])
+        r = nt.nodes.new('ShaderNodeMapRange')
+        r.inputs['From Min'].default_value = 0.4
+        r.inputs['From Max'].default_value = 1.4
+        r.inputs['To Min'].default_value = -0.10
+        r.inputs['To Max'].default_value = 0.14
+        L.new(ad.outputs['Value'], r.inputs['Value'])
+        a2 = nt.nodes.new('ShaderNodeMath')
+        a2.operation = 'ADD'
+        L.new(p.inputs['Roughness'].links[0].from_socket, a2.inputs[0])
+        L.new(r.outputs['Result'], a2.inputs[1])
+        L.new(a2.outputs['Value'], p.inputs['Roughness'])
+    board_sheen(M['board'])
+    M['nail'] = flat('in_nail', 0x1b1714, 0.5, metal=0.8, noise=0.1)
+    _r = random.Random(41)
+    BW, BT, GAP = 0.142, 0.018, 0.0012
+    rows = math.ceil(RD / BW)
+    bw_ = RD / rows
+    nails = bmesh.new()
+    for i in range(rows):
+        zc = z0 + (i + 0.5) * bw_
+        x = x0 - _r.uniform(0.0, 1.2)
+        while x < x1:
+            ln_ = _r.uniform(1.3, 2.3)
+            a, b_ = max(x, x0), min(x + ln_, x1)
+            if x1 - b_ < 0.3:
+                b_ = x1
+            if b_ - a > 0.12:
+                lift = _r.uniform(-0.0006, 0.0)  # 古い床のわずかな段差
+                o = timber('floor', b_ - a - GAP, bw_ - GAP, BT, None, ((a + b_) / 2, -zc, lift - BT / 2), 'x', 0.0016, 2, mat=M['board'])
+                for xe in (a + 0.028, b_ - 0.028):
+                    for dy in (-bw_ * 0.28, bw_ * 0.28):
+                        bmesh.ops.create_circle(nails, cap_ends=True, segments=8, radius=0.0032, matrix=Matrix.Translation(
+                            (xe + _r.uniform(-0.003, 0.003), -zc + dy + _r.uniform(-0.003, 0.003), lift + 0.0003)))
+            if b_ == x1:
+                break
+            x += ln_
+    no_ = from_bm('floor_nail', nails)
+    no_.data.materials.append(M['nail'])
+    IN.objects.link(no_)
+    # 廻り縁: 漆喰を型で引いた、控えめな蛇腹。部屋をひと回りする 1 本の形
+    prof = [(0, -0.085), (0.010, -0.085), (0.010, -0.074), (0.016, -0.070), (0.021, -0.058), (0.030, -0.044), (0.043, -0.034),
+            (0.056, -0.029), (0.060, -0.024), (0.060, -0.014), (0.070, -0.014), (0.070, 0.0)]
+    bm = bmesh.new()
+    loops = []
+    for d_, h_ in prof:
+        loops.append([bm.verts.new((x, y, H + h_)) for x, y in ((x0 + E + d_, -(z0 + E + d_)), (x1 - E - d_, -(z0 + E + d_)),
+                                                             (x1 - E - d_, -(z1 - E - d_)), (x0 + E + d_, -(z1 - E - d_)))])
+    for A_, B_ in zip(loops, loops[1:]):
+        for k in range(4):
+            bm.faces.new((A_[k], A_[(k + 1) % 4], B_[(k + 1) % 4], B_[k]))
+    bm.normal_update()
+    if sum(f.normal.z * f.calc_area() for f in bm.faces) > 0:  # 下・部屋の中を向ける
+        bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+    co_ = from_bm('cornice', bm)
+    co_.data.materials.append(M['white'])
+    IN.objects.link(co_)
+    age(M['wainscot'], edge=0x8a6440, edge_amt=0.5, radius=0.005, dirt=0x140c07, dirt_amt=0.5, dist=0.022)
+    age(M['oak'], edge=0xb08a5e, edge_amt=0.5, radius=0.006, dirt=0x2a1a0e, dirt_amt=0.3, dist=0.03)
+    age(M['oak_top'], edge=0xb08a5e, edge_amt=0.5, radius=0.006)
+
+    def trowel(m):
+        """漆喰: こてで撫でた跡（ゆるいうねりと細い筋）と、ごく薄い色むら"""
+        nt = m.node_tree
+        L = nt.links
+        p = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+        geo = nt.nodes.new('ShaderNodeNewGeometry')
+        a = nt.nodes.new('ShaderNodeTexNoise')
+        a.inputs['Scale'].default_value = 5.5
+        a.inputs['Detail'].default_value = 3.0
+        a.inputs['Distortion'].default_value = 1.4
+        L.new(geo.outputs['Position'], a.inputs['Vector'])
+        bp = nt.nodes.new('ShaderNodeBump')
+        bp.inputs['Strength'].default_value = 0.35
+        bp.inputs['Distance'].default_value = 0.012
+        L.new(a.outputs['Fac'], bp.inputs['Height'])
+        if p.inputs['Normal'].is_linked:
+            L.new(p.inputs['Normal'].links[0].from_socket, bp.inputs['Normal'])
+        L.new(bp.outputs['Normal'], p.inputs['Normal'])
+        b = nt.nodes.new('ShaderNodeTexNoise')
+        b.inputs['Scale'].default_value = 1.3
+        b.inputs['Detail'].default_value = 6.0
+        L.new(geo.outputs['Position'], b.inputs['Vector'])
+        r = nt.nodes.new('ShaderNodeMapRange')
+        r.inputs['From Min'].default_value = 0.3
+        r.inputs['From Max'].default_value = 0.7
+        r.inputs['To Min'].default_value = 0.93
+        r.inputs['To Max'].default_value = 1.04
+        L.new(b.outputs['Fac'], r.inputs['Value'])
+        sc = nt.nodes.new('ShaderNodeVectorMath')
+        sc.operation = 'SCALE'
+        L.new(p.inputs['Base Color'].links[0].from_socket, sc.inputs[0])
+        L.new(r.outputs['Result'], sc.inputs['Scale'])
+        L.new(sc.outputs[0], p.inputs['Base Color'])
+    trowel(M['wall'])
+    trowel(M['sageWall'])
 
 # ---------------- 机の上 ----------------
 PAPER = dict(x=0, y=0.782, z=-1.25, w=0.62, d=0.44)
@@ -1749,7 +1984,7 @@ def layout(count):
 
 
 COVERS = [f'{REPO}/public/works/taskmemo/board.webp']
-SKETCH = '/tmp/blend/sketch.png'
+SKETCH = f'{WORK}/sketch.png'
 if not os.path.exists(SKETCH):
     # 下描きの紙（鉛筆の線）を作る
     w, h = 256, 360
@@ -2176,7 +2411,7 @@ box(x1 - DOOR_X1, 0.08, 0.015, M['white'], pos=((DOOR_X1 + x1) / 2, 0.04, z1 - 0
 
 MAIL_X, MAIL_Y = 1.33, 1.08
 # 郵便物の絵柄（手書きの宛名・切手・消印・裏のふた・絵はがき・真鍮の名札）は mail_textures.py で先に作っておく
-MAILTEX = '/tmp/blend/mail'
+MAILTEX = f'{WORK}/mail'
 SLOT_W, SLOT_H, SLOT_CY = 0.29, 0.036, MAIL_Y + 0.015  # 投函口の穴（外の mail_flap と同じ高さ）
 cut(front_in, MAIL_X - SLOT_W / 2, MAIL_X + SLOT_W / 2, -z1 - 0.05, -z1 + 0.05, SLOT_CY - SLOT_H / 2, SLOT_CY + SLOT_H / 2)
 
@@ -2370,16 +2605,140 @@ g = node('mail_env', mail, (0.12, FY, 0.112), (-0.36, 0, 0.08))
 sheet('mail_env', g, 0.15, 0.105, MAILP['env_white_back'], MAILP['env_white_front'], bow=0.002, curl=0.003)
 
 # ---------------- ラグ ----------------
-box(1.9, 0.008, 1.35, M['rug'], pos=(0.05, 0.004, -0.95), bevel=0.003, name='rug')
-for dz in (-0.575, 0.575):
-    box(1.7, 0.009, 0.035, M['terracotta'], pos=(0.05, 0.0046, -0.95 + dz), bevel=0, name='rug_line')
-if ANTIQUE:  # 縁取り（紺と黄土）
-    for dz in (-0.62, 0.62):
-        box(1.85, 0.0092, 0.05, M['rug_navy'], pos=(0.05, 0.0047, -0.95 + dz), bevel=0, name='rug_line')
-    for dx in (-0.87, 0.87):
-        box(0.05, 0.0092, 1.28, M['rug_navy'], pos=(0.05 + dx, 0.0047, -0.95), bevel=0, name='rug_line')
-        box(0.035, 0.009, 1.1, M['terracotta'], pos=(0.05 + dx * 0.9, 0.0046, -0.95), bevel=0, name='rug_line')
+def rug_antique():
+    """えんじの平織りの敷物。1 枚の布に縁の柄（紺・黄土）を織り込み、端は房。わずかに波打って床になじむ"""
+    CX, CZ, RWd, RDp = 0.05, -0.95, 1.9, 1.35
+    m, nt, p, L, N = mat_nodes('in_rug_woven')
+    tc = N('ShaderNodeTexCoord')
+    sp = N('ShaderNodeSeparateXYZ')
+    L.new(tc.outputs['Object'], sp.inputs[0])
 
+    def math_(op, a, b=None, c=None):
+        n = N('ShaderNodeMath', operation=op)
+        for i, v in enumerate((a, b, c)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                L.new(v, n.inputs[i])
+        return n.outputs['Value']
+    # 糸のゆれ: 柄の境目がまっすぐ過ぎないように
+    wb = N('ShaderNodeTexNoise', i_Scale=14.0, i_Detail=3.0)
+    L.new(tc.outputs['Object'], wb.inputs['Vector'])
+    wob = math_('MULTIPLY_ADD', wb.outputs['Fac'], 0.008, -0.004)
+    ax = math_('ABSOLUTE', sp.outputs['X'])
+    ay = math_('ABSOLUTE', sp.outputs['Y'])
+    # 縁からの距離
+    d = math_('ADD', math_('MINIMUM', math_('SUBTRACT', RWd / 2, ax), math_('SUBTRACT', RDp / 2, ay)), wob)
+    # 経糸と緯糸（織り目 約 4mm）
+    wx = math_('SINE', math_('MULTIPLY', sp.outputs['X'], 2 * math.pi / 0.0085))
+    wy = math_('SINE', math_('MULTIPLY', sp.outputs['Y'], 2 * math.pi / 0.0085))
+    weave = math_('MULTIPLY_ADD', math_('MULTIPLY', wx, wy), 0.5, 0.5)
+    ribs = math_('ABSOLUTE', math_('SINE', math_('MULTIPLY', sp.outputs['Y'], math.pi / 0.0085)))
+    col = None
+    base = N('ShaderNodeRGB')
+    base.outputs[0].default_value = hexc(0x5c2320)
+    col = base.outputs[0]
+
+    def band(col, lo, hi, color):
+        f = math_('MULTIPLY', math_('GREATER_THAN', d, lo), math_('LESS_THAN', d, hi))
+        mx = N('ShaderNodeMix', data_type='RGBA')
+        L.new(f, mx.inputs['Factor'])
+        L.new(col, mx.inputs['A'])
+        mx.inputs['B'].default_value = hexc(color)
+        return mx.outputs['Result']
+    col = band(col, 0.032, 0.080, 0x2b3248)
+    col = band(col, 0.100, 0.132, 0xa8773c)
+    col = band(col, 0.144, 0.149, 0xa8773c)
+    # 色むら（草木染めのアブラッシュ: 緯糸の向きに濃淡の帯）と、踏まれて褪せた所
+    ab = N('ShaderNodeMapping')
+    ab.inputs['Scale'].default_value = (1.2, 26.0, 1.0)
+    L.new(tc.outputs['Object'], ab.inputs['Vector'])
+    abn = N('ShaderNodeTexNoise', i_Scale=1.0, i_Detail=4.0)
+    L.new(ab.outputs[0], abn.inputs['Vector'])
+    big = N('ShaderNodeTexNoise', i_Scale=2.2, i_Detail=5.0)
+    L.new(tc.outputs['Object'], big.inputs['Vector'])
+    fibre = N('ShaderNodeTexNoise', i_Scale=420.0, i_Detail=2.0)
+    L.new(tc.outputs['Object'], fibre.inputs['Vector'])
+    val = math_('ADD', math_('ADD', math_('MULTIPLY_ADD', abn.outputs['Fac'], 0.6, 0.28), math_('MULTIPLY', big.outputs['Fac'], 0.35)),
+                math_('ADD', math_('MULTIPLY_ADD', weave, 0.34, -0.17), math_('MULTIPLY_ADD', fibre.outputs['Fac'], 0.4, -0.2)))
+    sc = N('ShaderNodeVectorMath', operation='SCALE')
+    L.new(col, sc.inputs[0])
+    L.new(val, sc.inputs['Scale'])
+    L.new(sc.outputs[0], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.95
+    p.inputs['Specular IOR Level'].default_value = 0.15
+    p.inputs['Sheen Weight'].default_value = 0.25
+    p.inputs['Sheen Roughness'].default_value = 0.5
+    bp = N('ShaderNodeBump', i_Strength=0.9, i_Distance=0.0016)
+    L.new(math_('ADD', math_('MULTIPLY', weave, 0.6), math_('ADD', math_('MULTIPLY', ribs, 0.5), math_('MULTIPLY', fibre.outputs['Fac'], 0.35))), bp.inputs['Height'])
+    L.new(bp.outputs['Normal'], p.inputs['Normal'])
+    # 布: 細かい格子を、ごくゆるく波打たせる（縁は丸く床へ落とす）
+    rr = random.Random(12)
+    ph = [rr.uniform(0, 6.28) for _ in range(4)]
+    nx, ny = 76, 54
+    bm = bmesh.new()
+
+    def top(x, y):
+        e = min(RWd / 2 - abs(x), RDp / 2 - abs(y))
+        w = 0.0011 * (math.sin(x * 5.1 + ph[0]) * math.sin(y * 6.3 + ph[1]) + 0.6 * math.sin(x * 9.7 + y * 4.0 + ph[2]))
+        return 0.0072 * min(1.0, 0.25 + math.sqrt(max(0, e) / 0.012)) + w * min(1, e / 0.1) + 0.0004
+    vs = [[bm.verts.new((RWd * (i / nx - 0.5), RDp * (j / ny - 0.5), top(RWd * (i / nx - 0.5), RDp * (j / ny - 0.5)))) for j in range(ny + 1)] for i in range(nx + 1)]
+    for i in range(nx):
+        for j in range(ny):
+            bm.faces.new((vs[i][j], vs[i + 1][j], vs[i + 1][j + 1], vs[i][j + 1]))
+    rim = [vs[i][0] for i in range(nx + 1)] + [vs[nx][j] for j in range(1, ny + 1)] + [vs[i][ny] for i in range(nx - 1, -1, -1)] + [vs[0][j] for j in range(ny - 1, 0, -1)]
+    low = [bm.verts.new((v.co.x, v.co.y, 0.0002)) for v in rim]
+    for k in range(len(rim)):
+        j = (k + 1) % len(rim)
+        bm.faces.new((rim[j], rim[k], low[k], low[j]))
+    o = from_bm('rug', bm)
+    for f in o.data.polygons:
+        f.use_smooth = True
+    o.data.materials.append(m)
+    put(o, None, (CX, 0, CZ), (0, 0, 0))
+    # 房: 生成りの糸を 2 本ずつ撚った束。端ごとに向きと長さが少し違う
+    fm = flat('in_rug_fringe', 0xc9b48e, 0.95, spec=0.15)
+    bm = bmesh.new()
+    n = 92
+    for sx in (-1, 1):
+        for k in range(n):
+            y = RDp * ((k + 0.5) / n - 0.5) + rr.uniform(-0.002, 0.002)
+            ln_, dy = rr.uniform(0.045, 0.062), rr.uniform(-0.011, 0.011)
+            prev = None
+            for t, r_, zz in ((0, 0.0030, 0.0042), (0.25, 0.0040, 0.0040), (0.45, 0.0030, 0.0033), (0.8, 0.0044, 0.0036), (1.0, 0.0050, 0.0022)):
+                cx, cy = sx * (RWd / 2 - 0.004 + ln_ * t), y + dy * t * t
+                ring = [bm.verts.new((cx, cy + r_ * math.cos(q), max(0.0003, zz + 0.6 * r_ * math.sin(q)))) for q in (0.3, 1.57, 2.84, 4.71)]
+                if prev:
+                    for q in range(4):
+                        bm.faces.new((prev[q], prev[(q + 1) % 4], ring[(q + 1) % 4], ring[q]))
+                prev = ring
+    bm.normal_update()
+    # 左右の端で面の向きが逆になるので、糸の芯から外を向くようにそろえる
+    per = 4 * 4
+    fs = bm.faces[:]
+    for k in range(0, len(fs), per):
+        tube_ = fs[k:k + per]
+        out_ = 0.0
+        for q in range(0, per, 4):
+            c = sum((f.calc_center_median() for f in tube_[q:q + 4]), Vector()) / 4
+            out_ += sum(f.normal.dot(f.calc_center_median() - c) for f in tube_[q:q + 4])
+        if out_ < 0:
+            bmesh.ops.reverse_faces(bm, faces=tube_)
+    fr = from_bm('rug_fringe', bm)
+    for f in fr.data.polygons:
+        f.use_smooth = True
+    fr.data.materials.append(fm)
+    put(fr, None, (CX, 0, CZ), (0, 0, 0))
+
+
+if ANTIQUE:
+    rug_antique()
+else:
+    box(1.9, 0.008, 1.35, M['rug'], pos=(0.05, 0.004, -0.95), bevel=0.003, name='rug')
+    for dz in (-0.575, 0.575):
+        box(1.7, 0.009, 0.035, M['terracotta'], pos=(0.05, 0.0046, -0.95 + dz), bevel=0, name='rug_line')
 
 # ---------------- Poly Haven のモデル ----------------
 def import_model(name):
@@ -2708,5 +3067,5 @@ fo.visible_camera = False
 if ANTIQUE:  # 白い幅木は腰板の中に埋まるので消す
     for o in [o for o in bpy.data.objects if o.name.startswith('skirting')]:
         bpy.data.objects.remove(o, do_unlink=True)
-bpy.ops.wm.save_as_mainfile(filepath=os.environ.get('SAVE', '/tmp/blend/atelier.blend'))
+bpy.ops.wm.save_as_mainfile(filepath=os.environ.get('SAVE', f'{WORK}/atelier.blend'))
 print('INTERIOR OK')

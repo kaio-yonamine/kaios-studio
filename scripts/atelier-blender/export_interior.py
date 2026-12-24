@@ -3,10 +3,12 @@
 #   OUT=out/interior.glb TEXSCALE=1 Blender -b --python export_interior.py
 import bpy, os
 
-out = os.environ.get('OUT', '/tmp/blend/out/interior.glb')
+WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
+
+out = os.environ.get('OUT', f'{WORK}/out/interior.glb')
 scale = float(os.environ.get('TEXSCALE', '1'))
-D = '/tmp/blend/out'
-bpy.ops.wm.open_mainfile(filepath='/tmp/blend/atelier-baked.blend')
+D = f'{WORK}/out'
+bpy.ops.wm.open_mainfile(filepath=f'{WORK}/atelier-baked.blend')
 scene = bpy.context.scene
 scene.view_settings.exposure = float(os.environ.get('EXPOSURE', '0.4'))
 scene.render.image_settings.file_format = 'PNG'
@@ -16,16 +18,12 @@ IN = bpy.data.collections['Interior']
 baked = {}
 # ONLY で一部のグループだけ焼き直したときは、ほかのグループの画像を前に焼いた EXR から読む
 import glob
-for f in glob.glob(f'{D}/in_*.exr'):
+for img in [i for i in bpy.data.images if i.name.startswith('bake_')]:
+    bpy.data.images.remove(img)
+for f in sorted(glob.glob(f'{D}/in_*.exr')):
     g = os.path.basename(f)[3:-4]
-    if f'bake_{g}' not in bpy.data.images:
-        bpy.data.images.load(f).name = f'bake_{g}'
-for img in list(bpy.data.images):
-    if not img.name.startswith('bake_'):
-        continue
-    g = img.name[5:]
-    img.filepath = f'{D}/in_{g}.exr'
-    img.reload()
+    img = bpy.data.images.load(f, check_existing=False)
+    img.colorspace_settings.name = 'Linear Rec.709'
     # 表示用の色（AgX）にして PNG で保存し、それを読み直して貼る
     img.save_render(f'{D}/in_{g}.png', scene=scene)
     png = bpy.data.images.load(f'{D}/in_{g}.png')
@@ -33,6 +31,16 @@ for img in list(bpy.data.images):
     if scale != 1:
         png.scale(max(256, int(png.size[0] * scale)), max(256, int(png.size[1] * scale)))
     baked[g] = (img, png)
+
+# 法線・粗さの画像（あるグループだけ）。色ではないので変換せずに貼る
+extra = {}
+for f in glob.glob(f'{D}/nrm_*.png') + glob.glob(f'{D}/orm_*.png'):
+    kind, g = os.path.basename(f)[:-4].split('_', 1)
+    im = bpy.data.images.load(f)
+    im.colorspace_settings.name = 'Non-Color'
+    if scale != 1:
+        im.scale(max(256, int(im.size[0] * scale)), max(256, int(im.size[1] * scale)))
+    extra[(kind, g)] = im
 
 # どのグループの画像に焼いたか（bake_interior.py が bake_group に書いておく）
 groups = {}
@@ -59,6 +67,20 @@ for g, objs in groups.items():
     t = nt.nodes.new('ShaderNodeTexImage')
     t.image = baked[g][1]
     nt.links.new(t.outputs['Color'], p.inputs['Base Color'])
+    if ('nrm', g) in extra:
+        # 接線空間ではなくワールドの法線。サイト側（three.js）で読み替える
+        n = nt.nodes.new('ShaderNodeTexImage')
+        n.image = extra[('nrm', g)]
+        nm = nt.nodes.new('ShaderNodeNormalMap')
+        nt.links.new(n.outputs['Color'], nm.inputs['Color'])
+        nt.links.new(nm.outputs['Normal'], p.inputs['Normal'])
+    if ('orm', g) in extra:
+        r = nt.nodes.new('ShaderNodeTexImage')
+        r.image = extra[('orm', g)]
+        sp = nt.nodes.new('ShaderNodeSeparateColor')
+        nt.links.new(r.outputs['Color'], sp.inputs['Color'])
+        nt.links.new(sp.outputs['Green'], p.inputs['Roughness'])
+        nt.links.new(sp.outputs['Blue'], p.inputs['Metallic'])
     for o in objs:
         # 焼き込み用の UV だけ残す
         for uv in [u for u in o.data.uv_layers if u.name != 'bake']:
@@ -80,6 +102,6 @@ for o in bpy.context.view_layer.objects:
 bpy.ops.export_scene.gltf(
     filepath=out, export_format='GLB', use_selection=True, export_apply=True,
     export_draco_mesh_compression_enable=False,
-    export_image_format='WEBP', export_image_quality=85, export_normals=False, export_materials='EXPORT',
+    export_image_format=os.environ.get('IMGFMT', 'WEBP'), export_image_quality=int(os.environ.get('WEBP_Q', '90')), export_normals=False, export_materials='EXPORT',
     export_yup=True)
 print('EXPORTED', out, os.path.getsize(out))

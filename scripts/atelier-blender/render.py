@@ -3,19 +3,21 @@
 #   MODE=seq     … 外観 → 扉の前（扉が開く）までの連番。FRAMES 枚、OUT に書き出す
 # W, H, SAMPLES, FRAMES, START, END で大きさ・質・範囲を変えられる
 import bpy, math, os, sys
+
+WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 from mathutils import Vector
 
-sys.path.insert(0, '/tmp/blend')
+sys.path.insert(0, WORK)
 from light import three_to_blender
 
 MODE = os.environ.get('MODE', 'still')
 W = int(os.environ.get('W', 1280))
 H = int(os.environ.get('H', 800))
 SAMPLES = int(os.environ.get('SAMPLES', 128))
-OUT = os.environ.get('OUT', '/tmp/blend/out')
+OUT = os.environ.get('OUT', f'{WORK}/out')
 FOV = float(os.environ.get('FOV', 38))
 
-bpy.ops.wm.open_mainfile(filepath=os.environ.get('SRC', '/tmp/blend/photo.blend'))
+bpy.ops.wm.open_mainfile(filepath=os.environ.get('SRC', f'{WORK}/photo.blend'))
 s = bpy.context.scene
 prefs = bpy.context.preferences.addons['cycles'].preferences
 try:

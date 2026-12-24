@@ -2,7 +2,8 @@
 //   node polish.mjs <書き出した glb のフォルダ> <出力フォルダ> [名前...]（一度通した glb は通さない）
 // やること:
 //  1. 焼き込み画像の使っていない所（黒）を、隣の色で埋める。縮小表示のとき黒がにじんで縁が暗くなるのを防ぐ
-//  2. 室内の漆喰壁と天井は、圧縮で出たむら（四角い模様）をならす。漆喰の細かい凹凸はサイト側（surface.ts）で足す
+//     法線（nrm_*）と粗さ・金属度（orm_*）の画像にも、この穴埋めだけを行う（ぼかしは掛けない）
+//  2. 室内の漆喰壁と天井（in_Walls）は、圧縮で出たむら（四角い模様）をならす。漆喰の細かい凹凸はサイト側（surface.ts）で足す
 //  3. 葉の画像の透けた所を隣の色で埋めて縁の筋をなくし、透け（アルファ）を軽く圧縮し直す
 //  4. 草花と庭の細かい形を間引く（スマホ用 -sm は多めに）
 // 必要なもの: npm i @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer sharp
@@ -22,7 +23,7 @@ const io = new NodeIO()
   .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 
 /** 画像の質（既定 84）。面の広い背景と、近くで見るものは高めにする */
-const QUALITY = { backdrop: 80, ground_a: 82, in_Shell: 92, in_Mail: 90, in_Statue: 82, in_Wainscot: 90 };
+const QUALITY = { backdrop: 80, ground_a: 82, in_Walls: 92, in_Floor: 88, in_Rug: 86, in_Window: 90, in_Mail: 90, in_Statue: 82, in_Wainscot: 90 };
 /** 縮める画像の大きさ（低い草と灌木は画面で小さく写るので、4096px は要らない） */
 const MAX_SIZE = { ext_Plants_Border_rgba: 3072, ext_Plants_Shrubs_rgba: 3072 };
 /** 残す三角形の割合（PC 用・スマホ用） */
@@ -184,7 +185,8 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
     const before = tex.getImage();
     const { data, info } = await sharp(before).raw().toBuffer({ resolveWithObject: true });
     const N = info.width;
-    const quality = QUALITY[name] ?? 84;
+    const isData = /^(nrm|orm)_/.test(name);
+    const quality = isData ? 88 : (QUALITY[name] ?? 84) - (small ? 6 : 0);
     let out;
     if (info.channels === 4) {
       // 葉の透けた所の色も隣の葉の色で埋める（縁に白や黒の筋が出ないように）
@@ -209,20 +211,24 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
       const c = await sharp(color).resize({ width: w }).raw().toBuffer({ resolveWithObject: true });
       out = await sharp(c.data, { raw: c.info })
         .joinChannel(a, { raw: { width: c.info.width, height: c.info.height, channels: 1 } })
-        .webp({ quality: small ? 78 : quality, alphaQuality: small ? 50 : 60, effort: 5, exact: true }).toBuffer();
+        .webp({ quality: small ? 76 : quality, alphaQuality: small ? 50 : 60, effort: 5, exact: true }).toBuffer();
     } else if (name === 'backdrop') {
-      out = before;
+      // 書き出しを PNG（劣化なし）にしたときは、ここで初めて WebP にする
+      out = tex.getMimeType() === 'image/webp' ? before : await sharp(before).webp({ quality: small ? 74 : quality, effort: 6 }).toBuffer();
     } else {
       const nodes = root.listNodes().filter((n) =>
-        n.getMesh()?.listPrimitives().some((p) => p.getMaterial()?.getBaseColorTexture() === tex));
+        n.getMesh()?.listPrimitives().some((p) => {
+          const m = p.getMaterial();
+          return m && [m.getBaseColorTexture(), m.getNormalTexture(), m.getMetallicRoughnessTexture()].includes(tex);
+        }));
       const cover = new Uint8Array(N * N);
       const wall = new Uint8Array(N * N);
       for (const n of nodes) {
         const t = triangles(n, N);
         rasterize(cover, N, t.all);
-        if (name === 'in_Shell') rasterize(wall, N, t.plaster);
+        if (name === 'in_Walls') rasterize(wall, N, t.plaster);
       }
-      if (name === 'in_Shell') {
+      if (name === 'in_Walls') {
         // 壁の縁の画素には、圧縮で隣の黒が混ざっている。縁を除いてぼかし、縁は内側の色で埋め直す
         // 腰板や郵便受けの裏に隠れた真っ暗な画素も除く（ぼかすと、まわりの壁へ黒くにじむため）
         const lit = new Uint8Array(N * N);
@@ -238,7 +244,7 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
       fillEmpty(data, cover, N);
       out = await sharp(data, { raw: info }).webp({ quality, smartSubsample: true, effort: 6 }).toBuffer();
     }
-    if (info.channels === 4 || out.length < before.length || name.startsWith('in_')) tex.setImage(out).setMimeType('image/webp');
+    if (info.channels === 4 || out.length < before.length || isData || name.startsWith('in_')) tex.setImage(out).setMimeType('image/webp');
     console.log(f, name, `${before.length >> 10}KB → ${tex.getImage().length >> 10}KB`);
   }
 
