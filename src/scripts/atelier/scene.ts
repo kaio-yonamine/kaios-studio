@@ -14,11 +14,16 @@ import {
   SRGBColorSpace,
   Texture,
   TextureLoader,
+  Vector3,
+  type Scene,
+  type WebGLRenderer,
 } from 'three';
 import { DEFAULT_SHOT_HEIGHT, DEFAULT_SHOT_WIDTH } from '../../shared/shot';
 import { buildExterior, evictCachedGltf, preloadExterior } from './exterior';
+import { ROOM } from './config';
 import { PALETTE } from './palette';
 import { drawAppSketch, makeShadowTexture, makeTapeTexture, sheetGeometry } from './paper';
+import { EnvProbe, glassMaterial } from './reflection';
 import { enrich, loadSurface, type SurfaceKind } from './surface';
 
 /** PC 用と、スマホ用（画像を半分の大きさにしたもの） */
@@ -59,6 +64,8 @@ export interface AtelierScene {
   setOutside: (visible: boolean) => void;
   /** 窓の外の写真板を見せるか（外にいる間は隠して描画を省く） */
   setWindowView: (visible: boolean) => void;
+  /** 映り込み用に、まわりの景色を写し取る（中身が変わったときだけ）。描く前に毎回呼ぶ */
+  updateReflections: (renderer: WebGLRenderer, scene: Scene) => void;
   dispose: () => void;
 }
 
@@ -157,6 +164,22 @@ export function buildAtelier(opts: {
   // 壁・木・芝に重ねる質感の画像
   const surface = track(loadSurface(() => opts.onInvalidate?.()));
 
+  // 部屋の中の映り込み。中身（部屋・窓の外・作品の画像）が届くたびに写し直す
+  const probe = track(
+    new EnvProbe(
+      new Vector3(0.2, 1.35, 0.3),
+      new Vector3(ROOM.x0, 0, ROOM.z0),
+      new Vector3(ROOM.x1, ROOM.h, ROOM.z1),
+      opts.light ? 128 : 256,
+    ),
+  );
+  let roomReady = false;
+  let probeDirty = false;
+  const roomChanged = () => {
+    probeDirty = true;
+    opts.onInvalidate?.();
+  };
+
   // ---- 外観 ----
   const exterior = buildExterior({
     src: opts.exteriorSrc,
@@ -174,15 +197,25 @@ export function buildAtelier(opts: {
       gltf.scene.traverse((o) => {
         const m = o as Mesh;
         if (!m.isMesh) return;
-        const src = m.material as MeshBasicMaterial & { map: Texture | null };
+        const src = m.material as MeshBasicMaterial & {
+          map: Texture | null;
+          normalMap?: Texture | null;
+          roughnessMap?: Texture | null;
+        };
+        const normal = src.normalMap ?? null;
+        const orm = src.roughnessMap ?? null;
         // 光は画像に入っているので、照明の計算はしない
         const name = `${m.name} ${m.parent?.name ?? ''}`;
-        const kind: SurfaceKind = /In_Shell/.test(name)
+        const kind: SurfaceKind = /In_(Shell|Floor|Walls)/.test(name)
           ? 'plaster'
           : /In_(Wainscot|Table|Chair)/.test(name)
             ? 'wood'
-            : 'indoor';
-        const mat = track(enrich(new MeshBasicMaterial({ map: src.map, fog: false }), kind, surface));
+            : normal && orm
+              ? 'gloss'
+              : 'indoor';
+        const mat = track(
+          enrich(new MeshBasicMaterial({ map: src.map, fog: false }), kind, surface, { env: probe.uniforms, normal, orm }),
+        );
         if (/In_Easel/.test(name)) {
           // 画板の裏の脚を真横に近い向きから見ると、奥行きの計算の誤差で手前へ突き抜け、絵の上に点線が出る。
           // 視線に対して急な面ほど奥へずらして防ぐ
@@ -190,15 +223,17 @@ export function buildAtelier(opts: {
           mat.polygonOffsetFactor = 1;
         }
         m.material = mat;
-        if (src.map) {
-          src.map.anisotropy = anisotropy;
-          track(src.map);
+        for (const t of [src.map, normal, orm]) {
+          if (!t) continue;
+          t.anisotropy = anisotropy;
+          track(t);
         }
         src.dispose();
         track(m.geometry);
       });
       interior.add(gltf.scene);
-      opts.onInvalidate?.();
+      roomReady = true;
+      roomChanged();
     })
     .catch((err) => {
       console.warn('[atelier] interior failed to load', err);
@@ -215,7 +250,7 @@ export function buildAtelier(opts: {
           tex.dispose();
           return;
         }
-        opts.onInvalidate?.();
+        roomChanged();
       });
       tex.colorSpace = SRGBColorSpace;
       tex.anisotropy = anisotropy;
@@ -336,6 +371,13 @@ export function buildAtelier(opts: {
     });
   }
 
+  // ---- 窓ガラス ----（interior.py の窓の寸法 WY・WZ・WWd・WHt と揃える）
+  const windowGlass = new Mesh(track(new PlaneGeometry(1.2, 1.55)), track(glassMaterial(probe.uniforms, 0.65)));
+  windowGlass.rotation.y = Math.PI / 2;
+  windowGlass.position.set(ROOM.x0 - 0.0825, 1.62, -0.6);
+  windowGlass.renderOrder = 2;
+  interior.add(windowGlass);
+
   // ---- 窓の外 ----
   // 窓の位置から外を写した写真を、窓の外 D m に立てた板に貼る（写真の画角と同じ大きさにすると、窓からの見え方が合う）
   let windowViewMesh: Mesh;
@@ -367,6 +409,16 @@ export function buildAtelier(opts: {
     },
     setWindowView(visible: boolean) {
       if (windowViewMesh.visible !== visible) windowViewMesh.visible = visible;
+    },
+    updateReflections(renderer: WebGLRenderer, scene: Scene) {
+      exterior.updateReflections(renderer, scene, interior);
+      if (!roomReady || !probeDirty) return;
+      probeDirty = false;
+      // 部屋の中から見た状態（外観は隠し、窓の外の写真を見せる）で写す
+      const wasView = windowViewMesh.visible;
+      windowViewMesh.visible = true;
+      probe.capture(renderer, scene, [exterior.group, windowGlass]);
+      windowViewMesh.visible = wasView;
     },
     dispose() {
       disposed = true;
