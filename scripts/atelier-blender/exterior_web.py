@@ -223,9 +223,16 @@ if STEP == 'renders':
     hills = bpy.data.objects.get('distant_hills')
     if hills:
         hills.visible_camera = False
+    # 石畳と目地は地面にぴったり載っているので、影も落とさない（真下の真っ黒な影が、縁からのぞくため）
+    PAVE = [o for o in scene.objects if o.name.startswith(('flagstones', 'joint_sand', 'step_mulch', 'pebbles'))]
+    print('PAVE', [o.name for o in PAVE])
+    for o in PAVE:
+        o.hide_render = True
     x0, x1, y0, y1 = GROUND
     camera(scene, 'cam_ground', ((x0 + x1) / 2, (y0 + y1) / 2, 40), rot=(0, 0, 0), ortho=x1 - x0)
     render(scene, f'{W}/ground.png', 4096 // Q, 4096 // Q, 16 if QUICK else 256)
+    for o in PAVE:
+        o.hide_render = False
     if hills:
         hills.visible_camera = True
 
@@ -367,7 +374,7 @@ elif STEP == 'bake':
         pin_source_uvs(o)
         t_u = time.time()
         is_plant = g.startswith('Plants_')
-        unwrap_zero_overlap(o, angle_deg=66, margin=0.0015 if not is_plant else 0.0012,
+        unwrap_zero_overlap(o, angle_deg=66, margin=0.0007 if not is_plant else 0.0004,
                             repair=not is_plant, shape='CONVEX' if is_plant else 'CONCAVE')
         o['bake_group'] = g
         print(f'UV {g}: {len(o.data.polygons)} tris ({round(time.time()-t_u, 1)}s)', flush=True)
@@ -413,7 +420,16 @@ elif STEP == 'bake':
         # 葉は細かい島の集まりなので、ノイズ取りで隣の葉とにじませない
         finish(img, f'{W}/ext_{g}.exr', clean=not is_plant)
         img = load_linear(f'{W}/ext_{g}.exr')
+        if is_plant:  # 強い日差しで抜けた花と葉の色みを戻す
+            px = np.empty(SIZES[g] * SIZES[g] * 4, np.float32)
+            img.pixels.foreach_get(px)
+            px = px.reshape(-1, 4)
+            lum = px[:, :3] @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+            px[:, :3] = np.maximum(0, lum[:, None] + (px[:, :3] - lum[:, None]) * 1.3)
+            img.pixels.foreach_set(px.ravel())
+        scene.view_settings.exposure = -0.3 if is_plant else 0.0  # 日なたの花びらと葉が白く飛ばないように
         img.save_render(f'{W}/ext_{g}.png', scene=scene)
+        scene.view_settings.exposure = 0.0
         print('BAKED', g, SIZES[g], f'{SAMPLES[g]}spp', round(time.time() - t, 1), 's', flush=True)
 
     bpy.data.collections['Interior'].hide_render = True
@@ -527,7 +543,7 @@ elif STEP == 'export':
     x0, x1, y0, y1 = GROUND
     gz = GLEVEL + 0.002
     g_img = bpy.data.images.load(f'{W}/ground_a.png', check_existing=False)
-    g_sz = 2048 if scale >= 1 else 1536
+    g_sz = 3072 if scale >= 1 else 1536
     if g_img.size[0] > g_sz:
         g_img.scale(g_sz, g_sz)
     quad('Ground', ((x0, y0, gz), (x1, y0, gz), (x1, y1, gz), (x0, y1, gz)), UV4,

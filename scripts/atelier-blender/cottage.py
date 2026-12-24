@@ -2112,6 +2112,15 @@ def build_flagstone_path():
                 continue
             sb.faces.new((V(i, j), V(i + 1, j), V(i + 1, j + 1), V(i, j + 1))).smooth = True
     mesh_obj('joint_sand', sb, ['joint_sand'], 'Yard')
+    # 階段と石畳の間: 地面は真上から撮った画像なので、階段の下の暗がりがにじむ。落ち葉の土を実際の面で敷く
+    mb = bmesh.new()
+    mx0, mx1, my0, my1 = SW0 - 0.75, SW1 + 1.55, S2 - 0.32, S2 + 0.06
+    nx_ = 48
+    grid_ = [[mb.verts.new((mx0 + (mx1 - mx0) * i / nx_, my0 + (my1 - my0) * j / 6, G + 0.012 + rnd.uniform(-0.004, 0.004))) for j in range(7)] for i in range(nx_ + 1)]
+    for i in range(nx_):
+        for j in range(6):
+            mb.faces.new((grid_[i][j], grid_[i + 1][j], grid_[i + 1][j + 1], grid_[i][j + 1])).smooth = True
+    mesh_obj('step_mulch', mb, ['mulch'], 'Yard')
     # 小石: 目地と石畳の縁に散らす
     pb = bmesh.new()
     pl = pb.loops.layers.color.new('piece_tint')
@@ -2767,8 +2776,8 @@ def load_model(name):
                 hs = nt.nodes.new('ShaderNodeHueSaturation')
                 tree = 'tree' in name
                 hs.inputs['Hue'].default_value = 0.492
-                hs.inputs['Saturation'].default_value = 1.08
-                hs.inputs['Value'].default_value = 1.7 if tree else 1.2
+                hs.inputs['Saturation'].default_value = 1.08 if tree else 1.3
+                hs.inputs['Value'].default_value = 2.1 if tree else 0.78
                 nt.links.new(src, hs.inputs['Color'])
                 nt.links.new(hs.outputs['Color'], p.inputs['Base Color'])
                 p.inputs['Subsurface Weight'].default_value = 0.0
@@ -2781,7 +2790,7 @@ def load_model(name):
                 nt.links.new(tp.outputs[0], a_mix.inputs[1])
                 nt.links.new(tl.outputs[0], a_mix.inputs[2])
                 mx = nt.nodes.new('ShaderNodeMixShader')
-                mx.inputs[0].default_value = 0.38 if tree else 0.3
+                mx.inputs[0].default_value = 0.38 if tree else 0.24
                 nt.links.new(p.outputs[0], mx.inputs[1])
                 nt.links.new(a_mix.outputs[0], mx.inputs[2])
                 nt.links.new(mx.outputs[0], out_n.inputs['Surface'])
