@@ -23,13 +23,17 @@ import {
   ShaderMaterial,
   SRGBColorSpace,
   Texture,
+  Vector3,
   ZeroFactor,
+  type Scene,
+  type WebGLRenderer,
 } from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LOGO, LOGO_INK } from '../../data/logo';
 import { DOOR, ROOM, SIGN } from './config';
 import { buildGrass } from './grass';
+import { EnvProbe, glassMaterial } from './reflection';
 import { enrich } from './surface';
 
 export { DOOR, ROOM, SIGN };
@@ -64,6 +68,8 @@ export interface Exterior {
   ready: Promise<void>;
   /** 扉の開き具合（0→1） */
   setDoor: (open: number) => void;
+  /** 窓ガラスに映る空と森を写し取る（一度だけ）。interior は写さない */
+  updateReflections: (renderer: WebGLRenderer, scene: Scene, interior: Object3D) => void;
   dispose: () => void;
 }
 
@@ -134,6 +140,13 @@ export function buildExterior(opts: {
     group.add(under);
   }
 
+  // 窓ガラスに映る景色。建物は写さず、家の前に立って見た空と森だけを写す
+  const probe = track(
+    new EnvProbe(new Vector3(0, 1.8, 5), new Vector3(-25, -1, -25), new Vector3(25, 40, 30), opts.light ? 128 : 256),
+  );
+  const buildings: Object3D[] = [];
+  let probeDirty = false;
+
   const api: Exterior = {
     group,
     ready: Promise.resolve(),
@@ -142,6 +155,11 @@ export function buildExterior(opts: {
       lastDoorOpen = open;
       // 内側へ開く（蝶番は左）
       door.rotation.y = open * 1.75;
+    },
+    updateReflections(renderer, scene, interior) {
+      if (!probeDirty || !group.visible) return;
+      probeDirty = false;
+      probe.capture(renderer, scene, [interior, ...buildings]);
     },
     dispose() {
       disposed = true;
@@ -181,6 +199,15 @@ export function buildExterior(opts: {
       // 木の板と植え込み・花は、画像の透けたところを切り抜く
       for (const m of meshes) {
         const src = m.material as MeshBasicMaterial & { map: Texture | null };
+        if (named(m, /^Glass/)) {
+          src.dispose();
+          m.material = track(glassMaterial(probe.uniforms, 1.6));
+          m.renderOrder = 2;
+          track(m.geometry);
+          buildings.push(m);
+          probeDirty = true;
+          continue;
+        }
         const cutout = named(m, /^(Tree|Plants)/);
         const tree = named(m, /^Tree/);
         const ground = named(m, /^(Ground|Backdrop)/);
@@ -213,6 +240,7 @@ export function buildExterior(opts: {
         src.dispose();
         m.material = mat;
         track(m.geometry);
+        if (!ground && !cutout) buildings.push(m);
         // 背景（空と遠くの森）と地面は奥行きを書かずに先に描く。地面の縁は透けて背景になじむ
         if (ground) {
           m.renderOrder = back ? -3 : -2;

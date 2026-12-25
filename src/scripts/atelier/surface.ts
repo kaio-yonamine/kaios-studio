@@ -15,6 +15,7 @@ import {
   type Texture,
 } from 'three';
 import { ROOM } from './config';
+import { REFLECT_GLSL, type EnvUniforms } from './reflection';
 
 export const SURFACE_SRC = '/atelier/surface.webp';
 
@@ -22,12 +23,13 @@ export const SURFACE_SRC = '/atelier/surface.webp';
  * plaster: 漆喰の壁と天井（部屋の殻。床には木目）
  * wood: 木の家具・腰板
  * paper: 壁に貼った紙（紙の目）
+ * gloss: 艶のあるもの（真鍮・塗装・陶器）。粗さと金属度の画像がある前提
  * indoor: 室内のそのほか（質感は足さず、色だけそろえる）
  * outdoor: 建物・草花
  * tree: 近くの木の板
  * ground / backdrop: 地面と、遠くの空・森
  */
-export type SurfaceKind = 'plaster' | 'wood' | 'paper' | 'indoor' | 'outdoor' | 'tree' | 'ground' | 'backdrop';
+export type SurfaceKind = 'plaster' | 'gloss' | 'wood' | 'paper' | 'indoor' | 'outdoor' | 'tree' | 'ground' | 'backdrop';
 
 export function loadSurface(onLoad: () => void): Texture {
   const t = new TextureLoader().load(SURFACE_SRC, onLoad);
@@ -98,7 +100,7 @@ const BODY: Record<SurfaceKind, string> = {
         }
         diffuseColor.rgb *= 1.0 - shade * vec3(0.85, 1.0, 1.12);
       } else if (floorA > 0.5) {
-        float g = surf(vec2(w.x * 0.55, w.z * 5.0)).z * 0.6 + surf(vec2(w.x * 1.7, w.z * 17.0)).z * 0.4;
+        float g = surf(vec2(w.z * 0.55, w.x * 5.0)).z * 0.6 + surf(vec2(w.z * 1.7, w.x * 17.0)).z * 0.4;
         diffuseColor.rgb *= 1.0 + g * 0.16;
       }
     }
@@ -116,6 +118,7 @@ const BODY: Record<SurfaceKind, string> = {
   paper: /* glsl */ `
     diffuseColor.rgb *= 1.0 + dot(surf(vWorld.xy * 7.0).xy, vec2(-0.5, 0.8)) * 0.030 + surf(vWorld.xy * 3.0).z * 0.012;
   `,
+  gloss: '',
   indoor: '',
   outdoor: /* glsl */ `
     diffuseColor.rgb = lift(diffuseColor.rgb, 0.012, vec3(0.8, 0.95, 1.15)) * vec3(1.08, 1.05, 1.01);
@@ -163,18 +166,68 @@ const INDOOR_TAIL = /* glsl */ `
   }
 `;
 
-/** 焼き込み画像を貼った材質に、質感と色の調整を足す */
-export function enrich(mat: MeshBasicMaterial, kind: SurfaceKind, surface: Texture): MeshBasicMaterial {
-  const indoor = kind === 'plaster' || kind === 'wood' || kind === 'indoor';
+export interface EnrichOptions {
+  /** 映り込みの元（無ければ映さない） */
+  env?: EnvUniforms;
+  /** 世界座標の法線（xyz を 0〜1 に写した画像） */
+  normal?: Texture | null;
+  /** 粗さ（G）と金属度（B） */
+  orm?: Texture | null;
+}
+
+/** 法線・粗さの画像がないときの、面の種類ごとの既定の艶（粗さ、正面の反射率） */
+const SHEEN: Partial<Record<SurfaceKind, [number, number]>> = {
+  plaster: [0.42, 0.03],
+  wood: [0.55, 0.035],
+  gloss: [0.3, 0.05],
+};
+
+/** 焼き込み画像を貼った材質に、質感・色の調整・映り込みを足す */
+export function enrich(
+  mat: MeshBasicMaterial,
+  kind: SurfaceKind,
+  surface: Texture,
+  opts: EnrichOptions = {},
+): MeshBasicMaterial {
+  const indoor = kind === 'plaster' || kind === 'wood' || kind === 'indoor' || kind === 'gloss';
+  const { env, normal, orm } = opts;
+  const sheen = env ? SHEEN[kind] : undefined;
+  let head = HEAD;
+  let gloss = '';
+  if (env && sheen) {
+    head += `\n${REFLECT_GLSL}`;
+    if (normal) head += '\nuniform sampler2D uNormalW;';
+    if (orm) head += '\nuniform sampler2D uOrm;';
+    gloss = /* glsl */ `
+      {
+        vec3 geo = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+        ${normal ? 'vec3 nw = normalize(texture2D(uNormalW, vMapUv).xyz * 2.0 - 1.0);' : 'vec3 nw = geo;'}
+        ${orm ? 'vec2 rm = texture2D(uOrm, vMapUv).gb;' : `vec2 rm = vec2(${f(sheen[0])}, 0.0);`}
+        ${
+          kind === 'plaster'
+            ? // 映り込むのは床だけ（壁と天井はつや消し）。木目でわずかに揺らす
+              /* glsl */ `
+          if (abs(vWorld.y) < 0.012) {
+            vec3 g = surf(vec2(vWorld.x * 9.0, vWorld.z * 0.8));
+            vec3 fn = normalize(vec3(g.x * 0.02, 1.0, g.y * 0.02));
+            diffuseColor.rgb = withReflection(diffuseColor.rgb, fn, clamp(rm.x + g.z * 0.08, 0.05, 1.0), 0.0, ${f(sheen[1])});
+          }`
+            : `diffuseColor.rgb = withReflection(diffuseColor.rgb, nw, rm.x, rm.y, ${f(sheen[1])});`
+        }
+      }`;
+  }
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSurface = { value: surface };
+    if (gloss) Object.assign(shader.uniforms, env);
+    if (gloss && normal) shader.uniforms.uNormalW = { value: normal };
+    if (gloss && orm) shader.uniforms.uOrm = { value: orm };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${HEAD}`)
-      .replace('#include <map_fragment>', `#include <map_fragment>\n${BODY[kind]}${indoor ? INDOOR_TAIL : ''}`);
+      .replace('#include <common>', `#include <common>\n${head}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>\n${BODY[kind]}${indoor ? INDOOR_TAIL : ''}${gloss}`);
   };
-  mat.customProgramCacheKey = () => `atelier-${kind}`;
+  mat.customProgramCacheKey = () => `atelier-${kind}-${gloss ? 1 : 0}${normal ? 'n' : ''}${orm ? 'r' : ''}`;
   return mat;
 }
