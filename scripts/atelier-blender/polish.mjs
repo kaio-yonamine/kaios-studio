@@ -27,8 +27,8 @@ const QUALITY = { backdrop: 80, ground_a: 82, in_Walls: 92, in_Floor: 88, in_Rug
 /** 縮める画像の大きさ（低い草と灌木は画面で小さく写るので、4096px は要らない） */
 const MAX_SIZE = { ext_Plants_Border_rgba: 3072, ext_Plants_Shrubs_rgba: 3072 };
 /** 残す三角形の割合（PC 用・スマホ用） */
-const KEEP = { Plants_Border: 0.6, Plants_Shrubs: 0.75, Yard: 0.6 };
-const KEEP_SM = { Plants_Border: 0.45, Plants_Shrubs: 0.6, Plants_Hero: 0.7, Yard: 0.5 };
+const KEEP = { Plants_Border: 0.55, Plants_Shrubs: 0.75, Yard: 0.45 };
+const KEEP_SM = { Plants_Border: 0.45, Plants_Shrubs: 0.6, Plants_Hero: 0.7, Yard: 0.35 };
 const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
 
 /** 三角形を UV の上に塗って、画像の使っている所を調べる */

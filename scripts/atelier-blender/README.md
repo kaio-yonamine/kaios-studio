@@ -47,29 +47,33 @@ npx gltf-transform optimize out/sm.glb exterior-sm.glb --compress meshopt --text
 Blender はアプリに入っているものをそのまま使います（`B=/Applications/Blender.app/Contents/MacOS/Blender`）。
 Mac では Metal（GPU）で描きます。
 
+作業フォルダは環境変数 `WORK`（既定は `/tmp/blend`）で変えられます。`/tmp` は再起動で消えるので、別の場所をすすめます。
+スクリプトはコピーせず、そのまま実行できます。室内と外観を並行して作るときは `WORK` を分けてください。
+
 ```sh
-cp scripts/atelier-blender/*.py /tmp/blend/ && cd /tmp/blend
-$B -b --python cottage.py              # 外観（杉板の小屋・塔・看板・植え込み・柵・木）→ photo.blend
-# （確認用の静止画: CAMS=q34,front,sign $B -b --python cot_prev.py は /tmp/blend に置いた試し用）
-$B -b --python interior.py             # 室内 → atelier.blend
-# 外観（地面・背景・木の板を描き → 建物と草花を焼き込み → 書き出す。約 30 分。QUICK=1 で試し）
-STEP=renders $B -b --python exterior_web.py
-STEP=bake $B -b --python exterior_web.py
-STEP=export OUT=out/exterior-web.glb $B -b --python exterior_web.py
-STEP=export OUT=out/exterior-web-sm.glb TEXSCALE=0.5 $B -b --python exterior_web.py
-# （確認用）サイトの道順どおりの連番。MODE=path SRC=atelier.blend FRAMES=72 END=2.4 OUT=seq、縦長は ORIENT=portrait W=720 H=1440 FOV=52
+export WORK=~/開発/atelier-work/blend SC=$PWD/scripts/atelier-blender && mkdir -p $WORK/out
+$B -b --python $SC/cottage.py           # 外観（小屋・植え込み・石畳・木）→ photo.blend
+$B -b --python $SC/interior.py          # 室内 → atelier.blend
+# 外観（地面・背景・木の板 → 建物と草花の焼き込み → 書き出し。M5 の Mac で約 40 分）
+STEP=renders $B -b --python $SC/exterior_web.py   # QUICK=1 で試し
+STEP=bake $B -b --python $SC/exterior_web.py      # ONLY_GROUPS=Yard,Door で一部だけ、SPP=40 で試し
+STEP=export IMGFMT=AUTO OUT=$WORK/out/exterior.glb $B -b --python $SC/exterior_web.py
+STEP=export IMGFMT=AUTO OUT=$WORK/out/exterior-sm.glb TEXSCALE=0.5 $B -b --python $SC/exterior_web.py
+# 室内（512 サンプルで約 3 時間。SAMPLES=32 QUICK=1 で試し）
+$B -b --python $SC/bake_interior.py
+IMGFMT=AUTO OUT=$WORK/out/interior.glb $B -b --python $SC/export_interior.py
+IMGFMT=AUTO OUT=$WORK/out/interior-sm.glb TEXSCALE=0.5 $B -b --python $SC/export_interior.py
 # 左の窓から見える外（サイトでは窓の外の板に貼る）
-MODE=window SRC=atelier.blend W=1600 H=1000 OUT=out $B -b --python render.py
-# 室内の止まる場所の静止画（確認用）
-MODE=stops SRC=atelier.blend OUT=stops $B -b --python render.py
-# 室内の光を焼き込む（約 15 分。QUICK=1 で試し焼き）→ glTF に書き出す
-$B -b --python bake_interior.py
-OUT=out/interior.glb $B -b --python export_interior.py
-OUT=out/interior-sm.glb TEXSCALE=0.5 $B -b --python export_interior.py
-# glTF は meshopt と WebP で軽くして public/atelier/ へ（exterior・interior とそれぞれの -sm）
-npx gltf-transform optimize out/interior.glb ../../public/atelier/interior.glb --compress meshopt --texture-compress webp \
-  --simplify false --join false --instance false --flatten false
+MODE=window SRC=$WORK/atelier.blend W=1600 H=1000 OUT=$WORK/out $B -b --python $SC/render.py
 ```
+
+- `IMGFMT=AUTO` は画像を PNG のまま書き出します。圧縮は下の `polish.mjs` で 1 回だけ掛けます（`gltf-transform optimize` は通しません）。
+- 室内は `In_Floor`・`In_Walls`・`In_Window`・`In_Rug`・`In_Wainscot`・`In_Table`・`In_Furniture`・`In_Pens`・`In_Easel`・`In_Mail`・`In_Statue`・`In_Chair`・`In_Lamp`・`In_Tray` に分けて焼きます。
+- 床・郵便受け・ランプ・筆立て・机・腰板には、光の画像のほかに法線と粗さ・金属の画像が付きます。
+  `normalTexture` は接空間ではなくワールド法線（three.js の Y 上向き、`xyz * 0.5 + 0.5`）、`metallicRoughnessTexture` は G が粗さ、B が金属です。
+  床・机・腰板の光の画像にはつやが入っていないので、サイト側で足します。
+- 外観の `Glass` は窓ガラスだけの形です（素材なし、外向きの法線）。ガラスの奥は暗い室内を焼いてあります。
+- 花壇に潜る面を作ると真っ黒に焼けて抜けに見えます。庭の形を変えるときは `cottage.py` の `buried()` で外してください。
 
 - 看板の文字（ロゴ）は焼き込まず、`scripts/logo/build.py` が作る `src/data/logo.ts`・`logo-strokes.ts`
   （ロゴの形と、Kaio's を筆で書く順）をサイトで描きます。オープニングでは同じ形を白い画面に一画ずつ書き、カメラが引くと看板の文字に重なります。
