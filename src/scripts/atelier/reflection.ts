@@ -97,15 +97,19 @@ export const REFLECT_GLSL = /* glsl */ `
   // 面に映り込みを重ねる。base は焼き込んだ明るさ、rough は粗さ（0 で鏡）、metal は金属度
   vec3 withReflection(vec3 base, vec3 n, float rough, float metal, float f0) {
     if (uEnvOn < 0.5) return base;
+    // 焼き込みで真っ暗な所（机の下など）は、まわりの光も届かないので映り込みを弱める
+    float open = mix(smoothstep(0.004, 0.06, dot(base, vec3(0.30, 0.59, 0.11))), 1.0, metal * 0.6);
     vec3 v = normalize(vWorld - cameraPosition);
     if (dot(n, v) > 0.0) n = normalize(n - v * dot(n, v) * 1.02);
     float c = clamp(-dot(v, n), 0.0, 1.0);
     float f = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - c, 5.0);
     vec3 e = envAt(vWorld, reflect(v, n), rough);
-    // 金属は、元の色で染まった景色を映す
-    vec3 hue = base / max(0.02, max(base.r, max(base.g, base.b)));
-    vec3 asMetal = base * 0.45 + e * hue * (0.62 + 0.38 * f);
-    return mix(base * (1.0 - f * 0.6) + e * f, asMetal, metal);
+    // 金属は、元の色で染まった景色を映す。黄みの金属は真鍮の色へ寄せる（ライトの緑の塗装はそのまま）
+    vec3 hue = mix(base / max(0.02, max(base.r, max(base.g, base.b))), vec3(1.0, 0.76, 0.36), 0.7 * smoothstep(1.0, 1.25, base.r / max(1e-3, base.g)));
+    float el = dot(e, vec3(0.30, 0.59, 0.11));
+    // 映る明暗の差を強めて、平らな塗り色でなく金属に見せる
+    vec3 asMetal = dot(base, vec3(0.45, 0.45, 0.10)) * hue * 0.75 + e * hue * smoothstep(0.0, 0.5, el) * 0.95;
+    return mix(base * (1.0 - f * 0.6 * open) + e * f * open, asMetal * mix(0.35, 1.0, open), metal);
   }
 `;
 

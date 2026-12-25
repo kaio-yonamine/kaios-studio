@@ -23,6 +23,7 @@ import {
   ShaderMaterial,
   SRGBColorSpace,
   Texture,
+  TextureLoader,
   Vector3,
   ZeroFactor,
   type Scene,
@@ -32,9 +33,9 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LOGO, LOGO_INK } from '../../data/logo';
 import { DOOR, ROOM, SIGN } from './config';
-import { buildGrass } from './grass';
+import { buildGrass, GRASS_MASK_SRC } from './grass';
 import { EnvProbe, glassMaterial } from './reflection';
-import { enrich } from './surface';
+import { enrich, type SurfaceKind } from './surface';
 
 export { DOOR, ROOM, SIGN };
 
@@ -68,6 +69,8 @@ export interface Exterior {
   ready: Promise<void>;
   /** 扉の開き具合（0→1） */
   setDoor: (open: number) => void;
+  /** 扉をくぐったら、部屋の中からは見えない側（奥と横の壁・屋根・木）を隠す */
+  setInside: (inside: boolean) => void;
   /** 窓ガラスに映る空と森を写し取る（一度だけ）。interior は写さない */
   updateReflections: (renderer: WebGLRenderer, scene: Scene, interior: Object3D) => void;
   dispose: () => void;
@@ -146,6 +149,7 @@ export function buildExterior(opts: {
   );
   const buildings: Object3D[] = [];
   let probeDirty = false;
+  const hiddenInside: Object3D[] = [];
 
   const api: Exterior = {
     group,
@@ -155,6 +159,9 @@ export function buildExterior(opts: {
       lastDoorOpen = open;
       // 内側へ開く（蝶番は左）
       door.rotation.y = open * 1.75;
+    },
+    setInside(inside: boolean) {
+      for (const o of hiddenInside) o.visible = !inside;
     },
     updateReflections(renderer, scene, interior) {
       if (!probeDirty || !group.visible) return;
@@ -201,7 +208,7 @@ export function buildExterior(opts: {
         const src = m.material as MeshBasicMaterial & { map: Texture | null };
         if (named(m, /^Glass/)) {
           src.dispose();
-          m.material = track(glassMaterial(probe.uniforms, 1.6));
+          m.material = track(glassMaterial(probe.uniforms, 0.6));
           m.renderOrder = 2;
           track(m.geometry);
           buildings.push(m);
@@ -231,7 +238,10 @@ export function buildExterior(opts: {
             fog: false,
           }),
         );
-        enrich(mat, back ? 'backdrop' : ground ? 'ground' : tree ? 'tree' : 'outdoor', opts.surface);
+        const kind: SurfaceKind = back ? 'backdrop' : ground ? 'ground' : tree ? 'tree' : cutout ? 'plants' : 'outdoor';
+        enrich(mat, kind, opts.surface, {
+          grassMask: kind === 'ground' ? track(new TextureLoader().load(GRASS_MASK_SRC, opts.onInvalidate)) : undefined,
+        });
         if (src.map) {
           // 杉シングル・スレート屋根・石畳など斜めから見る面がぼやけないよう異方性フィルタを有効化
           src.map.anisotropy = opts.light ? 4 : 8;
@@ -241,6 +251,7 @@ export function buildExterior(opts: {
         m.material = mat;
         track(m.geometry);
         if (!ground && !cutout) buildings.push(m);
+        if (named(m, /^(Rest|Roof|Tree)/)) hiddenInside.push(m);
         // 背景（空と遠くの森）と地面は奥行きを書かずに先に描く。地面の縁は透けて背景になじむ
         if (ground) {
           m.renderOrder = back ? -3 : -2;

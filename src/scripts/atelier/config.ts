@@ -46,7 +46,9 @@ export interface ScreenRect {
 /** スマホなど、画像サイズと描画解像度を抑える端末か */
 export function isLightDevice(): boolean {
   const coarse = window.matchMedia('(pointer: coarse)').matches;
-  return coarse || Math.min(window.innerWidth, window.innerHeight) < 600;
+  // メモリの少ない PC（Chrome 系だけが値を返す）も、画像の軽いほうを使う
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  return coarse || memory <= 4 || Math.min(window.innerWidth, window.innerHeight) < 600;
 }
 
 /** WebGL2 が利用可能か（Three.js を読み込む前に即座に判定できる） */

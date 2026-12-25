@@ -409,6 +409,7 @@ export function buildAtelier(opts: {
     },
     setWindowView(visible: boolean) {
       if (windowViewMesh.visible !== visible) windowViewMesh.visible = visible;
+      exterior.setInside(visible);
     },
     updateReflections(renderer: WebGLRenderer, scene: Scene) {
       exterior.updateReflections(renderer, scene, interior);

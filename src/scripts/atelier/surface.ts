@@ -25,11 +25,12 @@ export const SURFACE_SRC = '/atelier/surface.webp';
  * paper: 壁に貼った紙（紙の目）
  * gloss: 艶のあるもの（真鍮・塗装・陶器）。粗さと金属度の画像がある前提
  * indoor: 室内のそのほか（質感は足さず、色だけそろえる）
- * outdoor: 建物・草花
+ * outdoor: 建物
+ * plants: 花壇の草花
  * tree: 近くの木の板
  * ground / backdrop: 地面と、遠くの空・森
  */
-export type SurfaceKind = 'plaster' | 'gloss' | 'wood' | 'paper' | 'indoor' | 'outdoor' | 'tree' | 'ground' | 'backdrop';
+export type SurfaceKind = 'plaster' | 'gloss' | 'wood' | 'paper' | 'indoor' | 'outdoor' | 'plants' | 'tree' | 'ground' | 'backdrop';
 
 export function loadSurface(onLoad: () => void): Texture {
   const t = new TextureLoader().load(SURFACE_SRC, onLoad);
@@ -123,8 +124,18 @@ const BODY: Record<SurfaceKind, string> = {
   outdoor: /* glsl */ `
     diffuseColor.rgb = lift(diffuseColor.rgb, 0.012, vec3(0.8, 0.95, 1.15)) * vec3(1.08, 1.05, 1.01);
   `,
+  plants: /* glsl */ `
+    {
+      vec3 c = diffuseColor.rgb;
+      // 日の当たった葉が黄色く光りすぎるので、黄緑の所だけを落ち着いた緑へ寄せる（花の白・紫は変えない）
+      float leaf = smoothstep(0.25, 0.7, (min(c.r, c.g) - c.b) / max(1e-3, max(c.r, c.g)));
+      vec3 g = dot(c, vec3(0.30, 0.59, 0.11)) * vec3(0.80, 1.16, 0.34);
+      c = mix(c, g, leaf * 0.62);
+      diffuseColor.rgb = lift(c, 0.012, vec3(0.8, 1.0, 0.9)) * vec3(1.06, 1.05, 1.01);
+    }
+  `,
   tree: /* glsl */ `
-    diffuseColor.rgb = lift(diffuseColor.rgb, 0.011, vec3(0.75, 1.0, 0.8)) * vec3(1.16, 1.14, 0.90);
+    diffuseColor.rgb = lift(diffuseColor.rgb, 0.011, vec3(0.75, 1.0, 0.8)) * vec3(1.02, 1.08, 0.94);
   `,
   ground: /* glsl */ `
     {
@@ -134,6 +145,10 @@ const BODY: Record<SurfaceKind, string> = {
       float r2g = diffuseColor.r / max(1e-3, diffuseColor.g);
       // 砂利（橙が強い）と石畳のすき間はそのまま
       float grass = 1.0 - smoothstep(1.42, 1.62, r2g);
+      // 芝の範囲の画像があれば、日なたの赤みがかった芝も芝として扱う
+      #ifdef USE_GRASS_MASK
+        grass = max(grass, texture2D(uGrassMask, vec2((uv.x + 13.0) / 26.0, 1.0 - (uv.y + 11.0) / 24.0)).r);
+      #endif
       vec3 g3 = grassTone(diffuseColor.rgb, n) * (1.0 + grit * 0.28);
       diffuseColor.rgb = lift(mix(diffuseColor.rgb * 1.08, g3, grass), 0.008, vec3(0.8, 1.0, 0.8));
     }
@@ -173,6 +188,8 @@ export interface EnrichOptions {
   normal?: Texture | null;
   /** 粗さ（G）と金属度（B） */
   orm?: Texture | null;
+  /** 芝の範囲（ground だけ） */
+  grassMask?: Texture;
 }
 
 /** 法線・粗さの画像がないときの、面の種類ごとの既定の艶（粗さ、正面の反射率） */
@@ -192,7 +209,7 @@ export function enrich(
   const indoor = kind === 'plaster' || kind === 'wood' || kind === 'indoor' || kind === 'gloss';
   const { env, normal, orm } = opts;
   const sheen = env ? SHEEN[kind] : undefined;
-  let head = HEAD;
+  let head = opts.grassMask ? `#define USE_GRASS_MASK\nuniform sampler2D uGrassMask;\n${HEAD}` : HEAD;
   let gloss = '';
   if (env && sheen) {
     head += `\n${REFLECT_GLSL}`;
@@ -218,6 +235,7 @@ export function enrich(
   }
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSurface = { value: surface };
+    if (opts.grassMask) shader.uniforms.uGrassMask = { value: opts.grassMask };
     if (gloss) Object.assign(shader.uniforms, env);
     if (gloss && normal) shader.uniforms.uNormalW = { value: normal };
     if (gloss && orm) shader.uniforms.uOrm = { value: orm };
@@ -228,6 +246,6 @@ export function enrich(
       .replace('#include <common>', `#include <common>\n${head}`)
       .replace('#include <map_fragment>', `#include <map_fragment>\n${BODY[kind]}${indoor ? INDOOR_TAIL : ''}${gloss}`);
   };
-  mat.customProgramCacheKey = () => `atelier-${kind}-${gloss ? 1 : 0}${normal ? 'n' : ''}${orm ? 'r' : ''}`;
+  mat.customProgramCacheKey = () => `atelier-${kind}-${gloss ? 1 : 0}${normal ? 'n' : ''}${orm ? 'r' : ''}${opts.grassMask ? 'g' : ''}`;
   return mat;
 }

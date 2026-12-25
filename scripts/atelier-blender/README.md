@@ -100,3 +100,5 @@ node polish.mjs <書き出した glb のフォルダ> <出力先>
   使う画像 `public/atelier/surface.webp` は `python surface_tile.py <出力>` で作ります（numpy と Pillow）。
 - 芝生は `src/scripts/atelier/grass.ts` が 1 本ずつ生やします。生やす場所 `public/atelier/grass-mask.png` は、
   地面の画像 `ground_a` から `python grass_mask.py <ground_a> <出力>` で作ります。庭の形を変えたら作り直してください。
+- 仕上げの最後に `python3 scripts/atelier-blender/fill_hidden.py` を実行します。壁と窓枠の画像で、ほかの部品に隠れて黒く焼けた所を近くの色で塗り、部屋の角に出る黒い点線を防ぎます（glb の画像だけを入れ替え、頂点は再圧縮しません）。
+- `In_Furniture`・`In_Easel`・`Rest` の画像は、PC の表示メモリを抑えるため 2048px にしています。
