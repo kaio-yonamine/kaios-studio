@@ -85,11 +85,13 @@ MODE=window SRC=$WORK/atelier.blend W=1600 H=1000 OUT=$WORK/out $B -b --python $
 ## 仕上げ（焼き直しなしの画像の手直しと軽量化）
 
 書き出して圧縮した glTF は、最後に `polish.mjs` を通してから `public/atelier/` へ置きます。
-壁の圧縮のむらをならし、葉の縁の筋を消し、草花の細かい形を間引きます（外観 PC 用 15.3MB → 12.1MB、スマホ用 8.7MB → 6.1MB）。
+使っていない画素を埋め、画像を WebP に、草花と庭の細かい形を間引き、座標を全部品で共通の目盛りへ 1 回だけ丸めます
+（PC 用: 外観 140MB → 13.9MB・室内 156MB → 9.0MB、スマホ用: 外観 6.5MB・室内 3.6MB）。
+法線と粗さの画像（`nrm_*`・`orm_*`）は色を変えず、弱めに圧縮します。
 **一度通した glb をもう一度通さないでください**（画像が二重に圧縮されて荒れます）。元の glb は Blender から書き出したものを使います。
 
 ```sh
-mkdir -p /tmp/polish && cp scripts/atelier-blender/polish.mjs /tmp/polish/ && cd /tmp/polish && npm init -y
+mkdir -p ~/開発/atelier-work/polish && cp scripts/atelier-blender/polish.mjs $_ && cd $_ && npm init -y
 npm i @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer sharp
 node polish.mjs <書き出した glb のフォルダ> <出力先>
 ```

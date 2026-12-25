@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, EXTMeshoptCompression, EXTTextureWebP, KHRMeshQuantization } from '@gltf-transform/extensions';
 import { prune, reorder, simplifyPrimitive, weldPrimitive } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
@@ -23,12 +23,17 @@ const io = new NodeIO()
   .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 
 /** 画像の質（既定 84）。面の広い背景と、近くで見るものは高めにする */
-const QUALITY = { backdrop: 80, ground_a: 82, in_Walls: 92, in_Floor: 88, in_Rug: 86, in_Window: 90, in_Mail: 90, in_Statue: 82, in_Wainscot: 90 };
+const QUALITY = { backdrop: 82, ground_a: 72, ext_Front: 92, ext_Plants_Border_rgba: 80, ext_Plants_Hero_rgba: 76, ext_Plants_Shrubs_rgba: 78, in_Walls: 92, in_Floor: 88, in_Rug: 86, in_Window: 90, in_Mail: 90, in_Statue: 82, in_Wainscot: 90 };
 /** 縮める画像の大きさ（低い草と灌木は画面で小さく写るので、4096px は要らない） */
-const MAX_SIZE = { ext_Plants_Border_rgba: 3072, ext_Plants_Shrubs_rgba: 3072 };
+const MAX_SIZE = {
+  ext_Plants_Border_rgba: 2048, ext_Plants_Shrubs_rgba: 2048, ext_Plants_Hero_rgba: 3072,
+  in_Chair: 2048, in_Mail: 3072, in_Pens: 3072, in_Statue: 3072, orm_Wainscot: 1024,
+};
 /** 残す三角形の割合（PC 用・スマホ用） */
-const KEEP = { Plants_Border: 0.55, Plants_Shrubs: 0.75, Yard: 0.45 };
-const KEEP_SM = { Plants_Border: 0.45, Plants_Shrubs: 0.6, Plants_Hero: 0.7, Yard: 0.35 };
+const KEEP = { Plants_Border: 0.5, Plants_Shrubs: 0.75, Yard: 0.45 };
+const KEEP_SM = { Plants_Border: 0.32, Plants_Shrubs: 0.5, Plants_Hero: 0.55, Yard: 0.35, In_Statue: 0.6 };
+/** 座標を丸める目盛り（m）。全部品で共通の目盛りなので、部品どうしの継ぎ目はずれない */
+const GRID = (name) => (name === 'In_Statue' ? 2 ** -14 : name.startsWith('In_') ? 2 ** -15 : name.startsWith('Plants_') ? 2 ** -11 : 2 ** -13);
 const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
 
 /** 三角形を UV の上に塗って、画像の使っている所を調べる */
@@ -204,14 +209,14 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
           solid[q] = data[p + 3] > (name === 'ground_a' ? 8 : 200) ? 1 : 0;
         }
       fillEmpty(rgb, solid, size);
-      const w = Math.min(N, MAX_SIZE[name] ?? N);
+      const w = Math.min(N, small ? (MAX_SIZE[name] ?? N * 2) / 2 : (MAX_SIZE[name] ?? N));
       const color = await sharp(rgb, { raw: { width: size, height: size, channels: 3 } })
         .extract({ left: 0, top: 0, width: N, height: H }).png({ compressionLevel: 1 }).toBuffer();
       const a = await sharp(alpha, { raw: { width: N, height: H, channels: 1 } }).resize({ width: w }).toColourspace('b-w').raw().toBuffer();
       const c = await sharp(color).resize({ width: w }).raw().toBuffer({ resolveWithObject: true });
       out = await sharp(c.data, { raw: c.info })
         .joinChannel(a, { raw: { width: c.info.width, height: c.info.height, channels: 1 } })
-        .webp({ quality: small ? 76 : quality, alphaQuality: small ? 50 : 60, effort: 5, exact: true }).toBuffer();
+        .webp({ quality: small ? 69 : quality, alphaQuality: small ? 50 : 60, effort: 5, exact: true }).toBuffer();
     } else if (name === 'backdrop') {
       // 書き出しを PNG（劣化なし）にしたときは、ここで初めて WebP にする
       out = tex.getMimeType() === 'image/webp' ? before : await sharp(before).webp({ quality: small ? 74 : quality, effort: 6 }).toBuffer();
@@ -228,7 +233,8 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
         rasterize(cover, N, t.all);
         if (name === 'in_Walls') rasterize(wall, N, t.plaster);
       }
-      if (name === 'in_Walls') {
+      // ぼかすのは、圧縮済みの画像のむらを消すときだけ。劣化なしの PNG では、こて跡が消えてしまうので掛けない
+      if (name === 'in_Walls' && tex.getMimeType() === 'image/webp') {
         // 壁の縁の画素には、圧縮で隣の黒が混ざっている。縁を除いてぼかし、縁は内側の色で埋め直す
         // 腰板や郵便受けの裏に隠れた真っ暗な画素も除く（ぼかすと、まわりの壁へ黒くにじむため）
         const lit = new Uint8Array(N * N);
@@ -242,7 +248,8 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
           if (wall[p] && !core[p]) for (let k = 0; k < 3; k++) data[p * 3 + k] = inner[p * 3 + k];
       }
       fillEmpty(data, cover, N);
-      out = await sharp(data, { raw: info }).webp({ quality, smartSubsample: true, effort: 6 }).toBuffer();
+      const w = Math.min(N, small ? (MAX_SIZE[name] ?? N * 2) / 2 : (MAX_SIZE[name] ?? N));
+      out = await sharp(data, { raw: info }).resize({ width: w }).webp({ quality, smartSubsample: true, effort: 6 }).toBuffer();
     }
     if (info.channels === 4 || out.length < before.length || isData || name.startsWith('in_')) tex.setImage(out).setMimeType('image/webp');
     console.log(f, name, `${before.length >> 10}KB → ${tex.getImage().length >> 10}KB`);
@@ -259,7 +266,26 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
     }
   }
 
-  // 座標は書き出したときの整数のまま触らない（丸め直すと、細い部品や面の継ぎ目に筋が出る）
+  // 座標は小数のまま、共通の目盛りへ 1 回だけ丸める（部品ごとの整数化は、細い部品が崩れたり継ぎ目に筋が出たりする）。
+  // UV は 16bit の整数にする（4096px の画像で 1/16 画素の細かさ）
+  let short = false;
+  for (const n of root.listNodes()) {
+    if (!n.getMesh()) continue;
+    const grid = 2 ** Math.round(Math.log2(GRID(n.getName()) / Math.max(...n.getWorldScale())));
+    for (const p of n.getMesh().listPrimitives()) {
+      const pos = p.getAttribute('POSITION');
+      const a = pos.getArray();
+      if (a instanceof Float32Array) pos.setArray(a.map((v) => Math.round(v / grid) * grid));
+      const uv = p.getAttribute('TEXCOORD_0');
+      const u = uv?.getArray();
+      if (u instanceof Float32Array && u.every((v) => v >= -1e-4 && v <= 1.0001)) {
+        uv.setArray(Uint16Array.from(u, (v) => Math.round(Math.min(1, Math.max(0, v)) * 65535))).setNormalized(true);
+        short = true;
+      }
+    }
+  }
+  if (short) doc.createExtension(KHRMeshQuantization).setRequired(true);
+  doc.createExtension(EXTTextureWebP).setRequired(true);
   await doc.transform(prune(), reorder({ encoder: MeshoptEncoder, target: 'size' }));
   doc.createExtension(EXTMeshoptCompression).setRequired(true)
     .setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });

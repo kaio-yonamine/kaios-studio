@@ -1,7 +1,7 @@
 # 焼き込んだ室内を glTF に書き出す（atelier-baked.blend → out/interior.glb）
 # 焼いた画像（EXR）は写真と同じ見え方（AgX・露出）で PNG にしてから貼る。
 #   OUT=out/interior.glb TEXSCALE=1 Blender -b --python export_interior.py
-import bpy, os
+import bpy, bmesh, os
 
 WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 
@@ -95,6 +95,17 @@ for g, objs in groups.items():
     j = bpy.context.object
     j.name = f'In_{g}'
     j.data.uv_layers[0].name = 'UVMap'
+    if g == 'Walls':
+        # 左の窓の縦の切り口は、窓枠の板とまったく同じ面にあってちらつく。隠れる壁の側を外す
+        mw = j.matrix_world
+        bm = bmesh.new()
+        bm.from_mesh(j.data)
+        cut = [f for f in bm.faces if all((mw @ v.co).x < -2.58 and min(abs((mw @ v.co).y), abs((mw @ v.co).y - 1.2)) < 5e-4 for v in f.verts)
+               and len({round((mw @ v.co).y, 3) for v in f.verts}) == 1]
+        print('CUT', len(cut), flush=True)
+        bmesh.ops.delete(bm, geom=cut, context='FACES')
+        bm.to_mesh(j.data)
+        bm.free()
     keep.append(j)
 
 for o in bpy.context.view_layer.objects:
