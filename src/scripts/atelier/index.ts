@@ -774,6 +774,7 @@ export function startAtelier(opts: AtelierOptions) {
         camera.lookAt(panTarget);
       }
 
+      atelier.updateReflections(renderer, scene);
       renderer.render(scene, camera);
       dirty = false;
 

@@ -4,10 +4,12 @@
 # 宛名は読める文字ではなく、手書きの筆記体に見える線（近くで読まれない大きさで写る）。
 import math, os, random, sys
 
+WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
+
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp/blend/mail'
+OUT = sys.argv[1] if len(sys.argv) > 1 else f'{WORK}/mail'
 os.makedirs(OUT, exist_ok=True)
 SERIF = '/System/Library/Fonts/Supplemental/Georgia.ttf'
 SERIF_B = '/System/Library/Fonts/Supplemental/Georgia Bold.ttf'

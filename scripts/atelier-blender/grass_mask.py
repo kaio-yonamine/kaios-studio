@@ -8,8 +8,13 @@ im = Image.open(sys.argv[1]).convert('RGBA').resize((512, 512), Image.BOX)
 soft = np.asarray(im.filter(ImageFilter.GaussianBlur(2.5))).astype(float)
 r, g, al = soft[..., 0], soft[..., 1], soft[..., 3]
 lum = np.asarray(im.convert('L')).astype(float)
-# 砂利は橙が強く、石畳と建物の下は真っ黒。石畳の小道は砂利の色が芝に近いので、場所で除く
+# 花壇の落ち葉は橙が強い。夕方寄りの日差しでは芝も橙に見えるので、花壇のある範囲だけで見分ける。
+# 建物の下と石畳の小道は、色では見分けられないので場所で除く
 off = (r > g * 1.225) | (lum < 9)
+bed = np.zeros_like(off)
+bed[178:328, 156:450] = True
+off &= bed
+off[193:292, 201:313] = True
 off[306:438, 238:290] = True
 off = Image.fromarray(np.uint8(off * 255)).filter(ImageFilter.MedianFilter(7)).filter(ImageFilter.MaxFilter(3))
 m = np.where(np.asarray(off) > 0, 0, 255) * (al > 60)
