@@ -2869,8 +2869,8 @@ def tree_bark(name, tint):
     big = t.maprange(t.noise(tc.outputs['Object'], 0.8, 4, 0.6), 0.3, 0.7, 0.82, 1.16)
     lum = t.math('MULTIPLY', lum, big)
     # 縦に割れた厚い樹皮（割れ目は暗く、板の面は明るい）
-    wv = t.comb(t.math('ADD', t.math('MULTIPLY', X[0], 5.2), t.math('MULTIPLY', wob, 1.6)), t.math('ADD', t.math('MULTIPLY', X[1], 5.2), t.math('MULTIPLY', wob, 1.6)), t.math('MULTIPLY', X[2], 1.15))
-    plate = t.maprange(t.voronoi(vec=wv, scale=1.0, feature='DISTANCE_TO_EDGE', dim='3D')['Distance'], 0.02, 0.20, 0.0, 1.0)
+    wv = t.comb(t.math('ADD', t.math('MULTIPLY', X[0], 13.0), t.math('MULTIPLY', wob, 3.0)), t.math('ADD', t.math('MULTIPLY', X[1], 13.0), t.math('MULTIPLY', wob, 3.0)), t.math('MULTIPLY', X[2], 4.2))
+    plate = t.maprange(t.voronoi(vec=wv, scale=1.0, feature='DISTANCE_TO_EDGE', dim='3D')['Distance'], 0.03, 0.24, 0.0, 1.0)
     fine = t.noise(t.comb(t.math('MULTIPLY', X[0], 30.0), t.math('MULTIPLY', X[1], 30.0), t.math('MULTIPLY', X[2], 7.0)), 1.0, 5, 0.65)
     k2 = t.math('ADD', t.math('MULTIPLY', plate, 0.98), t.maprange(fine, 0.3, 0.7, 0.10, 0.50))
     lum = t.math('MULTIPLY', lum, k2)
@@ -2880,8 +2880,8 @@ def tree_bark(name, tint):
     N_ = t.xyz(geo.outputs['Normal'])
     pz = t.xyz(geo.outputs['Position'])[2]
     low = t.maprange(pz, 3.6, 0.2, 0.0, 1.0)
-    mo = t.math('MULTIPLY', t.maprange(t.math('ADD', t.noise(tc.outputs['Object'], 4.0, 5, 0.7), t.math('MULTIPLY', N_[0], 0.10)), 0.47, 0.60, 0.0, 0.85), low)
-    col = t.mix(mo, col, t.mix(fine, hexc('#39481f'), hexc('#76853c')))
+    mo = t.math('MULTIPLY', t.maprange(t.math('ADD', t.noise(tc.outputs['Object'], 4.0, 5, 0.7), t.math('MULTIPLY', N_[0], 0.10)), 0.50, 0.66, 0.0, 0.55), low)
+    col = t.mix(mo, col, t.mix(fine, hexc('#3a4326'), hexc('#6b7345')))
     set_in(t, p, 'Base Color', col)
     p.inputs['Roughness'].default_value = 0.92
     nm = t.node('ShaderNodeNormalMap')
@@ -3328,7 +3328,7 @@ def load_model(name):
                 nt.links.new(a_mix.outputs[0], mx.inputs[2])
                 nt.links.new(mx.outputs[0], out_n.inputs['Surface'])
     if name in ('pine_tree_01', 'fir_tree_01'):
-        bark = M.get('tree_' + name) or tree_bark('tree_' + name, '#6a5a4b' if 'fir' in name else '#745745')
+        bark = M.get('tree_' + name) or tree_bark('tree_' + name, '#6a5d50' if 'fir' in name else '#6f5b4c')
         M['tree_' + name] = bark
         for gg in groups:
             for o in gg:

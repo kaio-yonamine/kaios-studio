@@ -497,15 +497,23 @@ def stem(name, pts, r, mat, parent, seg=5):
     return grid_mesh(name, seg, max(4, n * 3), pt, mat, parent, closed_u=True), at
 
 
-def petals(name, items, mat, parent):
-    """葉・花びらをまとめて 1 つの形に。items: (付け根, 向き, 面の向き, 長さ, 幅, 反り)"""
+def petals(name, items, mat, parent, tiny=False):
+    """葉・花びらをまとめて 1 つの形に。tiny は中折れのひし形（三角形 2 枚）だけの小さな花・細い葉。面の向きは日の当たる側（nrm）にそろえる。items: (付け根, 向き, 面の向き, 長さ, 幅, 反り)"""
     bm = bmesh.new()
     for a, d, nrm, ln, wd, curl in items:
         a, d, nrm = Vector(a), Vector(d).normalized(), Vector(nrm)
         sd = d.cross(nrm).normalized()
         up = sd.cross(d).normalized()
+        if tiny:
+            q = [bm.verts.new(tb(tuple(c))) for c in (a, a + d * ln * 0.55 + sd * wd / 2, a + d * ln + up * curl * ln, a + d * ln * 0.55 - sd * wd / 2)]
+            for t_ in ((q[0], q[1], q[2]), (q[0], q[2], q[3])):
+                f = bm.faces.new(t_)
+                f.normal_update()
+                if f.normal.dot(tb(tuple(up))) < 0:
+                    f.normal_flip()
+            continue
         rows = []
-        for t, w in ((0.0, 0.12), (0.35, 0.85), (0.7, 1.0), (0.93, 0.55)):
+        for t, w in ((0.0, 0.12), (0.5, 1.0), (0.88, 0.70)):
             c = a + d * ln * t + up * curl * ln * t * t
             rows.append((c - sd * wd * w / 2, c + up * wd * -0.10 * w, c + sd * wd * w / 2))
         tip = a + d * ln + up * curl * ln
@@ -516,12 +524,15 @@ def petals(name, items, mat, parent):
                 bm.faces.new((A_[k], A_[k + 1], B_[k + 1], B_[k])).smooth = True
         for k in (0, 1):
             bm.faces.new((V_[-1][k], V_[-1][k + 1], vt)).smooth = True
+        n_ = len(bm.faces)
+        bm.faces.ensure_lookup_table()
+        for f in bm.faces[n_ - 6:]:
+            f.normal_update()
+            if f.normal.dot(tb(tuple(up))) < 0:
+                f.normal_flip()
     bm.normal_update()
     o = from_bm(name, bm)
     o.data.materials.append(mat)
-    # 薄い面は裏からも見えるので、わずかに厚みを付ける（裏返しのまま焼くと黒くなる）
-    q = o.modifiers.new('solid', 'SOLIDIFY')
-    q.thickness = 0.0006
     return put(o, parent, (0, 0, 0), (0, 0, 0))
 
 
@@ -552,11 +563,12 @@ M['lav_stem'] = leafy('in_lav_stem', 0x8a8a62, 0xa5a076, 0.85)
 M['pollen'] = flat('in_pollen', 0xc8962e, 0.9)
 M['clear_bottle'] = bottle_mat('in_clear_bottle', 0xb9cdc4)
 
-# ---- 引き出しの真鍮のつまみ ----
+# ---- 引き出しの真鍮のつまみ（机の組はつやを焼かないので、金属にすると真っ黒になる。真鍮色の塗りにする） ----
+M['knob'] = age(flat('in_knob', 0xb08a4a, 0.32, noise=0.08), dirt=0x4a3516, dirt_amt=0.5, dist=0.012)
 for sx in (-1, 1):
     for q in (-0.14, 0.14):
         kb = node('table_knob', desk, (sx * DRX + q, DRZ, -DRY + 0.010), (math.pi / 2, 0, 0))
-        lathe('table_knob', [(0.0105, 0), (0.0105, 0.002), (0.005, 0.0045), (0.0045, 0.011), (0.011, 0.017), (0.0125, 0.021), (0.010, 0.0255), (0, 0.027)], M['metal'], kb, (0, 0, 0), 20)
+        lathe('table_knob', [(0.0105, 0), (0.0105, 0.002), (0.005, 0.0045), (0.0045, 0.011), (0.011, 0.017), (0.0125, 0.021), (0.010, 0.0255), (0, 0.027)], M['knob'], kb, (0, 0, 0), 20)
 
 # ---- 額装の素描 2 点（石膏像とランプの間の壁）。作品の紙の範囲 x -0.95〜 には掛からない ----
 fr_ = node('frames')
@@ -615,7 +627,7 @@ def pot(x, z, r, h, seed, kind):
                 t = 0.18 + 0.82 * k / 16
                 b = k * 2.4
                 it.append((at(t), Vector((math.cos(b), 0.9, math.sin(b))), (0, 1, 0), rr.uniform(0.016, 0.024), 0.0032, -0.1))
-    petals('sill_leaf', it, M['herb'] if kind == 'basil' else M['herb_gray'], g)
+    petals('sill_leaf', it, M['herb'] if kind == 'basil' else M['herb_gray'], g, tiny=kind != 'basil')
 
 
 pot(-2.475, -1.02, 0.052, 0.092, 3, 'basil')
@@ -731,4 +743,4 @@ for i in range(30):  # 花を下にして干した束: 上に茎の切り口、�
         for k in range(5):
             b = k * 1.257 + t * 40
             bl_.append((c_, (math.cos(b), -1.0, math.sin(b)), (math.cos(b), 0.5, math.sin(b)), _lr.uniform(0.010, 0.014), 0.0062, 0.05))
-petals('lav_bloom', bl_, M['lav_dry'], lv)
+petals('lav_bloom', bl_, M['lav_dry'], lv, tiny=True)

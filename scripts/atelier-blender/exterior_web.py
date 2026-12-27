@@ -169,13 +169,14 @@ def air(scene):
     u, v = m('DIVIDE', sp.outputs['X'], zz), m('DIVIDE', sp.outputs['Y'], zz)
     L(m('ADD', m('MULTIPLY', u, 0.55), m('MULTIPLY', v, 0.25)), cb.inputs[0])
     L(m('ADD', m('MULTIPLY', v, 1.5), m('MULTIPLY', u, -0.7)), cb.inputs[1])
+    cb.inputs[2].default_value = float(os.environ.get('CIRRUS', '3.1'))  # 雲の模様の位置（家の上に薄く掛かる所を選ぶ）
     ns = N('ShaderNodeTexNoise')
     ns.inputs['Scale'].default_value = 0.85
     ns.inputs['Detail'].default_value = 9.0
     ns.inputs['Roughness'].default_value = 0.60
     ns.inputs['Distortion'].default_value = 0.7
     L(cb.outputs[0], ns.inputs['Vector'])
-    cl = m('MULTIPLY', mr(ns.outputs['Fac'], 0.46, 0.78, 0.0, 0.85), mr(sp.outputs['Z'], 0.08, 0.30, 0.0, 1.0))
+    cl = m('MULTIPLY', mr(ns.outputs['Fac'], 0.42, 0.72, 0.0, 0.85), mr(sp.outputs['Z'], 0.08, 0.30, 0.0, 1.0))
     col = mix(cl, col, (0.86, 0.84, 0.80, 1))
     col = mix(mr(sp.outputs['Z'], 0.04, 0.42, 1.0, 0.0), col, (0.80, 0.74, 0.61, 1))
     L(col, bg.inputs['Color'])
