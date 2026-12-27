@@ -23,8 +23,8 @@ const io = new NodeIO()
   .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 
 /** 画像の質（既定 84）。面の広い背景と、近くで見るものは高めにする */
-const QUALITY = { backdrop: 82, ground_a: 72, ext_Front: 92, ext_Plants_Border_rgba: 72, ext_Plants_Hero_rgba: 66, ext_Plants_Shrubs_rgba: 74, in_Walls: 92, in_Floor: 88, in_Rug: 86, in_Window: 90, in_Mail: 90, in_Statue: 82, in_Wainscot: 90 };
-/** 縮める画像の大きさ。表示メモリ（幅×高さ×4×1.33）の合計を PC 1,100MB・スマホ 380MB に収める。
+const QUALITY = { backdrop: 77, ground_a: 72, ext_Front: 89, ext_Plants_Border_rgba: 66, ext_Plants_Hero_rgba: 58, ext_Plants_Shrubs_rgba: 74, in_Walls: 95, in_Floor: 85, in_Rug: 82, in_Window: 88, in_Mail: 88, in_Statue: 82, in_Wainscot: 87 };
+/** 縮める画像の大きさ。表示メモリ（幅×高さ×4×1.33）の合計を PC 1,100MB・スマホ 300MB に収める。
  * 4096px は、床・壁・机・腰板・建物の正面・屋根・背景だけに使う。スマホ用はこの半分 */
 const MAX_SIZE = {
   ext_Plants_Border_rgba: 2048, ext_Plants_Shrubs_rgba: 1536, ext_Plants_Hero_rgba: 2560, ground_a: 2560,
@@ -38,8 +38,8 @@ const MAX_SIZE = {
 /** スマホ縦の画面では、下の 1/3 が石の小道と芝になる。ここだけ半分より大きく残す */
 const MAX_SIZE_SM = { ext_Yard: 2048, ground_a: 1792 };
 /** 残す三角形の割合（PC 用・スマホ用） */
-const KEEP = { In_Statue: 0.85, In_Pens: 0.75, Plants_Border: 0.42, Plants_Shrubs: 0.75, Plants_Hero: 0.76, Yard: 0.41 };
-const KEEP_SM = { Plants_Border: 0.32, Plants_Shrubs: 0.5, Plants_Hero: 0.38, Yard: 0.42, In_Statue: 0.6, In_Pens: 0.55 };
+const KEEP = { In_Statue: 0.80, In_Pens: 0.62, Plants_Border: 0.42, Plants_Shrubs: 0.75, Plants_Hero: 0.76, Yard: 0.41 };
+const KEEP_SM = { Plants_Border: 0.27, Plants_Shrubs: 0.42, Plants_Hero: 0.52, Yard: 0.42, In_Statue: 0.55, In_Pens: 0.45 };
 /** 座標を丸める目盛り（m）。全部品で共通の目盛りなので、部品どうしの継ぎ目はずれない */
 const GRID = (name) => (name === 'In_Statue' ? 2 ** -14 : name.startsWith('In_') ? 2 ** -15 : name.startsWith('Plants_') ? 2 ** -11 : 2 ** -13);
 const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
@@ -199,7 +199,7 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
     const { data, info } = await sharp(before).raw().toBuffer({ resolveWithObject: true });
     const N = info.width;
     const isData = /^(nrm|orm)_/.test(name);
-    const quality = isData ? 88 : (QUALITY[name] ?? 84) - (small ? 6 : 0);
+    const quality = isData ? 88 : (QUALITY[name] ?? 84) - (small && name !== 'in_Walls' ? 6 : 0); // 白い漆喰は、圧縮の四角いむらが目立つので下げない
     let out;
     if (info.channels === 4) {
       // 葉の透けた所の色も隣の葉の色で埋める（縁に白や黒の筋が出ないように）

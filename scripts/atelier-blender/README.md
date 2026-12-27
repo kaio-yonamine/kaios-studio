@@ -61,7 +61,8 @@ STEP=export IMGFMT=AUTO OUT=$WORK/out/exterior.glb $B -b --python $SC/exterior_w
 STEP=export IMGFMT=AUTO OUT=$WORK/out/exterior-sm.glb TEXSCALE=0.5 $B -b --python $SC/exterior_web.py
 # 室内（512 サンプルで約 4 時間半。SAMPLES=32 QUICK=1 で試し）
 $B -b --python $SC/bake_interior.py              # 分けて焼くときは UV_LOCK=$WORK/uv.npz ONLY=Floor,Rug のように
-UV_LOCK=$WORK/uv.npz $B -b --python $SC/touchup_walls.py   # 天井ぎわの飾りの粒と、角の染みを直す（UV_LOCK で焼いたときだけ使える）
+UV_LOCK=$WORK/uv.npz $B -b --python $SC/touchup_walls.py   # 天井ぎわの飾りの粒と、角の染みを直す（UV_LOCK で焼いたときだけ使える。1 回だけ掛ける）
+UV_LOCK=$WORK/uv.npz $B -b --python $SC/touchup_beams.py   # 天井の梁の木目が見えるよう明るくする（BEAM=倍率。元の画像は $WORK/in_Wainscot.orig.exr に残る）
 IMGFMT=AUTO OUT=$WORK/out/interior.glb $B -b --python $SC/export_interior.py
 IMGFMT=AUTO OUT=$WORK/out/interior-sm.glb TEXSCALE=0.5 $B -b --python $SC/export_interior.py
 # 左の窓から見える外（サイトでは窓の外の板に貼る）
@@ -74,10 +75,12 @@ STEP=window $B -b --python $SC/exterior_web.py    # → $WORK/web/window.png。W
   `normalTexture` は接空間ではなくワールド法線（three.js の Y 上向き、`xyz * 0.5 + 0.5`）、`metallicRoughnessTexture` は G が粗さ、B が金属です。
   床・机・腰板の光の画像にはつやが入っていないので、サイト側で足します。
 - 室内をグループごとに分けて焼くときは、必ず同じ `UV_LOCK` を付けます。UV の詰め方は実行のたびに変わることがあり、付けないと絵がずれて貼られます。1 組だけ UV の並べ方を作り直すときは `UV_REDO=Window ONLY=Window` のように名指しし、その組を焼き直します。
-  部屋の形を変えたら、そのファイルを消して全部焼き直します。外観は 1 回の実行で全部焼きます。`QUICK=1 QDIV=2` で画像が半分の試し焼きになります。
+  部屋の形を変えたら、そのファイルを消して全部焼き直します。外観は `RESUME=1` を付けると、焼き終えた組を飛ばして続きから再開できます。
+  外観の場面（`cottage.py`）を組み直すと、面取りした部品の面の順番が変わり、前に焼いた画像と合わなくなることがあります（軒下の垂木の先が黒く抜けます）。
+  1 組だけ焼き直したときは、`node regeo.mjs <前に焼いたときの glb> <新しい glb> <出力>` で庭（`Yard`）以外の形を前のものに戻してください。`QUICK=1 QDIV=2` で画像が半分の試し焼きになります。
 - カーテンは `cloth_uv()` で 1 枚の布として並べます。自動の UV ではひだごとに細切れになり、ノイズ除去が効かずざらつきます。
 - 室内だけの光（窓からの日差し・手元のランプ・扉からの外光）は `interior_light.py`、仕事場の小物（梁・カーテン・棚・かご・エプロンなど）は `interior_props.py` にあります。
-- 小道の曲がり方は `cottage.py` の `path_mid()` です。変えたら `grass_mask.py` の同じ式も直します。
+- 小道の曲がり方は `garden_path.py` にあります（`cottage.py` と `grass_mask.py` の両方が使います）。
 - 背景の中心と半径（`exterior_web.py` の `C`・`BACK_R`）より内側の木は立て板、外側の森は背景の画像になります。内側に低木を植えると、背景で斜めに伸びて見えます。
 - 外観の `Glass` は窓ガラスだけの形です（素材なし、外向きの法線）。ガラスの奥は暗い室内を焼いてあります。
 - 花壇に潜る面を作ると真っ黒に焼けて抜けに見えます。庭の形を変えるときは `cottage.py` の `buried()` で外してください。
@@ -93,7 +96,7 @@ STEP=window $B -b --python $SC/exterior_web.py    # → $WORK/web/window.png。W
 
 書き出して圧縮した glTF は、最後に `polish.mjs` を通してから `public/atelier/` へ置きます。
 使っていない画素を埋め、画像を WebP に、草花と庭の細かい形を間引き、座標を全部品で共通の目盛りへ 1 回だけ丸めます
-（PC 用: 外観 140MB → 13.9MB・室内 156MB → 9.0MB、スマホ用: 外観 6.5MB・室内 3.6MB）。
+（PC 用: 外観 14.0MB・室内 6.8MB、スマホ用: 外観 7.1MB・室内 3.4MB）。
 法線と粗さの画像（`nrm_*`・`orm_*`）は色を変えず、弱めに圧縮します。
 **一度通した glb をもう一度通さないでください**（画像が二重に圧縮されて荒れます）。元の glb は Blender から書き出したものを使います。
 
@@ -108,4 +111,4 @@ node polish.mjs <書き出した glb のフォルダ> <出力先>
 - 芝生は `src/scripts/atelier/grass.ts` が 1 本ずつ生やします。生やす場所 `public/atelier/grass-mask.png` は、
   地面の画像 `ground_a` から `python grass_mask.py <ground_a> <出力>` で作ります。庭の形を変えたら作り直してください。
 - 壁と窓枠で、ほかの部品に隠れて黒く焼けた所は、焼き込みのとき（`bake_util.py` の `finish(dark=…)`）に近くの色で塗ります。そのため `fill_hidden.py` は、古い焼き込みを使うときだけ実行します。
-- 画像の大きさは `polish.mjs` の `MAX_SIZE` で決めます。表示メモリ（幅×高さ×4×1.33）の合計を PC 1,100MB・スマホ 380MB 以下にしています。
+- 画像の大きさは `polish.mjs` の `MAX_SIZE` で決めます。表示メモリ（幅×高さ×4×1.33）の合計を PC 1,100MB・スマホ 300MB 以下にしています（いまは PC 1,063MB・スマホ 283MB）。

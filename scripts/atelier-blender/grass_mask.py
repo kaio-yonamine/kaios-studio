@@ -3,7 +3,7 @@
 import os
 import sys
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from garden_path import WIDTH, dist
@@ -34,4 +34,8 @@ for row in range(px_y(S2 - 1.3), 512):
             off[row, c] = True
 off = Image.fromarray(np.uint8(off * 255)).filter(ImageFilter.MedianFilter(7)).filter(ImageFilter.MaxFilter(3))
 m = np.where(np.asarray(off) > 0, 0, 255) * (al > 60)
+# 外の芝とつながっていない白い穴（階段や花壇の下）には生やさない
+fill = Image.fromarray(np.uint8(m)).copy()
+ImageDraw.floodfill(fill, (40, 40), 128)
+m = np.where(np.asarray(fill) == 128, 255, 0)
 Image.fromarray(np.uint8(m)).resize((256, 256), Image.BOX).save(sys.argv[2], optimize=True)

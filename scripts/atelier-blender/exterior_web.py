@@ -578,12 +578,24 @@ elif STEP == 'bake':
 
     # RESUME=1: 組ごとに済みの印（ext_<組>.done）を残し、途中で止まっても続きから焼く。UV の並びは ext_uv.npz に固定する
     RESUME = bool(os.environ.get('RESUME'))
+
+    def corner_points(o):
+        """面の角ごとの頂点の位置（面の順番が同じかを確かめる）"""
+        me = o.data
+        vi, co = np.empty(len(me.loops), np.int32), np.empty(len(me.vertices) * 3, np.float32)
+        me.loops.foreach_get('vertex_index', vi)
+        me.vertices.foreach_get('co', co)
+        return co.reshape(-1, 3)[vi]
+
     if RESUME:
         lock = f'{W}/ext_uv.npz'
         if os.path.exists(lock):
             saved = np.load(lock)
             for g, o in groups.items():
                 assert len(saved[g]) == len(o.data.loops) * 2, f'{g} の形が変わっています。{lock} と *.done を外して焼き直してください'
+                if g + '_co' in saved.files:  # 場面を組み直すと、面取りした部品の面の順番が変わることがある。その組の UV と画像はもう合わない
+                    co = corner_points(o)
+                    assert np.abs(co - saved[g + '_co']).max() < 1e-3, f'{g} の面の順番が変わっています。焼いたときの場面を使うか、{lock} と *.done を外して全部焼き直してください'
                 o.data.uv_layers['bake'].data.foreach_set('uv', saved[g])
                 o.data.update()
             print('UV LOCKED', flush=True)
@@ -592,6 +604,7 @@ elif STEP == 'bake':
             for g, o in groups.items():
                 out_[g] = np.empty(len(o.data.loops) * 2, np.float32)
                 o.data.uv_layers['bake'].data.foreach_get('uv', out_[g])
+                out_[g + '_co'] = corner_points(o)
             np.savez(lock, **out_)
             print('UV SAVED', flush=True)
 
