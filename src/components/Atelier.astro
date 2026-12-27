@@ -167,6 +167,61 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
 
   const ink = inkCanvas ? createInkRenderer(inkCanvas) : null;
 
+  // ---- 筆の進み ----
+  // スクロール量をそのまま筆に映すと、ホイールの 1 目盛りごとにカクッと進んで見える。
+  // ばね（臨界減衰）で追いかけ、どんな入力でも筆が途切れずに滑るようにする
+  /** 筆が追いつく速さ。95% まで進む時間は約 4.7 / 値 秒 */
+  const INK_OMEGA = 11;
+  /** 筆の速さの上限（1 秒あたりの割合）。一気にスクロールしても、書いている様子が見えるようにする */
+  const INK_MAX_SPEED = 1.1;
+  /** これ以上書けたら、カメラが看板から離れてよい */
+  const INK_DONE = 0.998;
+  let inkAt = 0;
+  let inkVel = 0;
+  let inkRaf = 0;
+  let inkLast = 0;
+  let inkMovedAt = -Infinity;
+  /** カメラの位置（0 が看板の前）。離れている間は、文字は書き終えた形のままにする */
+  let cameraParam = 0;
+  /** 筆が書き終わったときに、待っているカメラを起こす */
+  let wakeCamera: (() => void) | undefined;
+
+  const inkGoal = () => (reduceMotion || cameraParam > 0.02 ? 1 : writeProgress());
+  const inkFrame = (now: number) => {
+    inkRaf = 0;
+    const dt = Math.min(0.05, Math.max(0.001, (now - inkLast) / 1000));
+    inkLast = now;
+    const goal = inkGoal();
+    const from = inkAt;
+    const gap = inkAt - goal;
+    const k = Math.exp(-INK_OMEGA * dt);
+    const c = inkVel + INK_OMEGA * gap;
+    inkAt = goal + (gap + c * dt) * k;
+    inkVel = (inkVel - INK_OMEGA * c * dt) * k;
+    const maxStep = INK_MAX_SPEED * dt;
+    if (Math.abs(inkAt - from) > maxStep) inkAt = from + Math.sign(inkAt - from) * maxStep;
+    inkVel = Math.min(INK_MAX_SPEED, Math.max(-INK_MAX_SPEED, inkVel));
+    const settled = Math.abs(inkAt - goal) < 2e-4 && Math.abs(inkVel) < 2e-3;
+    if (settled) {
+      inkAt = goal;
+      inkVel = 0;
+    }
+    ink?.draw(inkAt);
+    if (inkAt !== from) inkMovedAt = now;
+    if (from < INK_DONE && inkAt >= INK_DONE) wakeCamera?.();
+    if (!settled) inkRaf = requestAnimationFrame(inkFrame);
+  };
+  const wakeInk = () => {
+    if (inkRaf || inkAt === inkGoal()) return;
+    inkLast = performance.now();
+    inkRaf = requestAnimationFrame(inkFrame);
+  };
+  /** 筆が動いている最中か。この間は 3D の準備（画像の転送など、画面が止まる処理）を進めない */
+  const inkBusy = () => inkAt < INK_DONE && performance.now() - inkMovedAt < 150;
+  const inkRest = async () => {
+    while (inkBusy()) await new Promise((r) => setTimeout(r, 50));
+  };
+
   const syncInkViewport = () => {
     if (!canvas || !ink) return;
     const w = canvas.clientWidth || window.innerWidth;
@@ -183,8 +238,8 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
 
   const placeInk = (r: ScreenRect, param: number, ready: boolean) => {
     if (!white || !inkCanvas || !ink) return;
-    const write = reduceMotion ? 1 : writeProgress();
-    ink.draw(write);
+    cameraParam = param;
+    wakeInk();
     ink.place(r);
 
     // 引きはじめ（param 0→0.2）で白い画面が消えて看板が現れ、そのあと筆の文字は 3D の看板の文字と入れ替わる
@@ -262,17 +317,17 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     const initRect = syncInkViewport();
     if (initRect && ink) {
       ink.place(initRect);
-      ink.draw(reduceMotion ? 1 : writeProgress());
+      inkAt = inkGoal();
+      ink.draw(inkAt);
     }
     showPanels([1]);
 
-    // 書いている区間（カメラが止まっている間）も requestAnimationFrame でまとめて滑らかに筆を進める
-    let inkRaf = 0;
+    let hintRaf = 0;
     const onScrollInk = () => {
-      if (inkRaf) return;
-      inkRaf = requestAnimationFrame(() => {
-        inkRaf = 0;
-        ink?.draw(reduceMotion ? 1 : writeProgress());
+      wakeInk();
+      if (hintRaf || root.classList.contains('is-atelier-ready')) return;
+      hintRaf = requestAnimationFrame(() => {
+        hintRaf = 0;
         // Three.js 起動前でもスクロール案内が自然に消えるようにする
         if (!root.classList.contains('is-atelier-ready')) showPanels([1]);
       });
@@ -280,6 +335,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     const onResizeLayout = () => {
       measureLayout();
       syncInkViewport();
+      wakeInk();
     };
     window.addEventListener('scroll', onScrollInk, { passive: true });
     window.addEventListener('resize', onResizeLayout, { passive: true });
@@ -295,15 +351,20 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     // /#about などで開かれたときは、その場所へ移る（3D の読み込みを待たずに移り、カメラは最初からその場所で描く）
     if (hasSectionHash) {
       document.getElementById(hashId)?.scrollIntoView();
+      inkAt = inkGoal();
+      ink?.draw(inkAt);
     }
 
     // Three.js と外観・室内の glTF を読み込む（筆で書いている間に読み終える）。読み込みに失敗したら普通のページで見せる
     try {
       const mod = await import('../scripts/atelier');
       mod.preloadAtelier();
+      await inkRest();
       const pinnedWorks: PinnedWork[] = JSON.parse(wrap.dataset.works || '[]');
-      mod.startAtelier({
+      const atelier = mod.startAtelier({
         canvas,
+        isBusy: inkBusy,
+        canLeaveSign: () => inkAt >= INK_DONE,
         getProgress: progress,
         works: pinnedWorks,
         reduceMotion,
@@ -327,6 +388,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
           window.scrollTo({ top: Math.round(top), behavior: 'instant' });
         },
       });
+      wakeCamera = atelier.renderNow;
     } catch (err) {
       console.warn('[atelier] WebGL failed, showing plain content', err);
       window.removeEventListener('scroll', onScrollInk);
