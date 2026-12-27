@@ -3,13 +3,16 @@
 #   Blender -b --python bake_interior.py
 #   QUICK=1 で試し焼き（画像 1/4・少ないサンプル）
 import bpy, math, os, sys, time
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_util import finish
+from interior_light import prepare
 
 WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 
 QUICK = bool(os.environ.get('QUICK'))
+QDIV = int(os.environ.get('QDIV', '4'))  # 試し焼きで画像を何分の 1 にするか
 OUT = f'{WORK}/out'
 os.makedirs(OUT, exist_ok=True)
 EXPOSURE = float(os.environ.get('EXPOSURE', '0.4'))
@@ -33,10 +36,8 @@ door.rotation_euler.z += 1.75
 
 IN = bpy.data.collections['Interior']
 
-# 外の草と木（大量の複製）は焼き込みを何倍も遅くするだけで、室内の光にはほとんど効かないので外す
-for o in list(scene.objects):
-    if o.instance_type == 'COLLECTION' or any(m.type == 'NODES' for m in getattr(o, 'modifiers', [])):
-        o.hide_render = True
+# 外の草と木は焼き込みを何倍も遅くし、窓の日差しも細切れにするので外す。日差しと補いの明かりもここで決める
+prepare(scene)
 
 # サイト側で別に描くもの（画像そのもの・ガラス）は焼かない
 SKIP = ('window_glass', 'jar', 'cover', 'sketch', 'portrait')
@@ -52,9 +53,9 @@ GROUPS = {
     # 広い面は 1 枚ずつ画像を使い、1m あたりの画素を増やす
     'Floor': {'floor', 'floor_nail', 'floor_sub'},
     'Walls': {'ceiling', 'cornice', 'wall_back_in', 'wall_right_in', 'wall_left_in', 'wall_front_in', 'skirting'},
-    'Window': {'window'},
+    'Window': {'window', 'curtain'},
     'Rug': {'rug', 'rug_line', 'rug_fringe'},
-    'Furniture': {'paper', 'paper_stack', 'shelf'},
+    'Furniture': {'paper', 'paper_stack', 'shelf', 'wall_shelf', 'canvases', 'basket', 'hook', 'floor_cloth'},
     # デスクライトは目に入りやすいので、ひとつだけで 1 枚の画像を使い、細かく焼く
     'Lamp': {'desk_lamp_arm_01_holder', 'lamp_stand'},
     # 椅子も手前に大きく映るので、ひとつで 1 枚の画像を使う
@@ -80,9 +81,9 @@ PBR = {'Floor': 2048, 'Table': 2048, 'Wainscot': 2048, 'Mail': 2048, 'Lamp': 102
 # 映り込みが二重にならないよう、光込みの画像からつやを外すグループ（ダビデ像はつや消しの石膏なので、もともと外す）
 NO_GLOSSY = ('Statue', 'Floor', 'Table', 'Wainscot')
 if QUICK:
-    SIZES = {k: v // 4 for k, v in SIZES.items()}
+    SIZES = {k: v // QDIV for k, v in SIZES.items()}
     SAMPLES = {k: 32 for k in SAMPLES}
-    PBR = {k: v // 4 for k, v in PBR.items()}
+    PBR = {k: v // QDIV for k, v in PBR.items()}
 
 
 def top_parent(o):
@@ -170,6 +171,29 @@ for o in [o for o in IN.all_objects if o.type == 'MESH' and group_of(o) in ('Flo
         w = o.modifiers.new('wn', 'WEIGHTED_NORMAL')
         w.weight = 100
         bpy.ops.object.modifier_apply(modifier=w.name)
+
+# 腰板に隠れる壁の下と、目の高さから決して見えない下向きの面（机の裏・敷物の裏など）も消して、画素を見える面に回す
+for o in [o for o in IN.all_objects if o.type == 'MESH' and not o.hide_render]:
+    n_ = o.name.split('.')[0]
+    wall = n_ in ('wall_back_in', 'wall_left_in', 'wall_right_in')
+    if not wall and group_of(o) not in ('Table', 'Rug', 'Furniture', 'Chair', 'Pens', 'Tray', 'Wainscot', 'Lamp'):
+        continue
+    mw = o.matrix_world
+    nm = mw.to_3x3().inverted().transposed()
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    if wall:
+        inv = mw.inverted()
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=inv @ Vector((0, 0, 0.70)),
+                               plane_no=(mw.to_3x3().transposed() @ Vector((0, 0, -1))).normalized(), clear_outer=True)
+    else:
+        dead = [f for f in bm.faces if (nm @ f.normal).normalized().z < -0.97 and (mw @ f.calc_center_median()).z < 1.15]
+        if not dead or len(dead) == len(bm.faces):
+            bm.free()
+            continue
+        bmesh.ops.delete(bm, geom=dead, context='FACES')
+    bm.to_mesh(o.data)
+    bm.free()
 
 groups = {}
 for o in [o for o in IN.all_objects if o.type == 'MESH']:
@@ -271,6 +295,28 @@ for g, objs in groups.items():
 for n, im in _held:
     n.image = im
 
+# UV の詰め方は実行のたびに変わることがある。グループごとに分けて焼くときは UV_LOCK=ファイル.npz を付けて、最初の並びを使い回す
+# （付けないと、先に焼いた画像と書き出す UV が食い違って、絵がばらばらに貼られる）
+if os.environ.get('UV_LOCK'):
+    lock = os.environ['UV_LOCK']
+    objs_ = [o for ob in groups.values() for o in ob]
+    if os.path.exists(lock):
+        saved = np.load(lock)
+        for o in objs_:
+            d = saved[o.name]
+            assert len(d) == len(o.data.loops) * 2, f'UV_LOCK: {o.name} の形が変わっています。{lock} を消して全部焼き直してください'
+            o.data.uv_layers['bake'].data.foreach_set('uv', d)
+            o.data.update()
+        print('UV LOCKED', len(objs_), flush=True)
+    else:
+        out_ = {}
+        for o in objs_:
+            d = np.empty(len(o.data.loops) * 2, np.float32)
+            o.data.uv_layers['bake'].data.foreach_get('uv', d)
+            out_[o.name] = d
+        np.savez(lock, **out_)
+        print('UV SAVED', len(objs_), flush=True)
+
 scene.render.bake.margin = 0
 scene.render.bake.use_pass_direct = True
 scene.render.bake.use_pass_indirect = True
@@ -309,7 +355,7 @@ for g, objs in groups.items():
     scene.render.bake.use_pass_glossy = g not in NO_GLOSSY
     select_only(objs)
     bpy.ops.object.bake(type="COMBINED", use_clear=True, margin=0)
-    finish(img, f'{OUT}/in_{g}.exr')
+    finish(img, f'{OUT}/in_{g}.exr', dark=0.010 if g in ('Walls', 'Window') else 0.0)
     print('BAKED', g, round(time.time() - t0, 1), 's', flush=True)
 
 # ---------------- 法線と粗さ ----------------

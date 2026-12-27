@@ -365,9 +365,9 @@ def slate_roof_mat():
     # スレート特有の深いブルーチャコールへ色調変換
     bw = t.node('ShaderNodeRGBToBW')
     t.link(rock, bw.inputs[0])
-    slate_base = t.ramp(bw.outputs[0], [(0.2, '#252a30'), (0.55, '#3b424a'), (0.85, '#525961')])
+    slate_base = t.ramp(bw.outputs[0], [(0.2, '#2c3138'), (0.55, '#4a525b'), (0.85, '#69717a')])
     attr = t.node('ShaderNodeAttribute', attribute_name='piece_tint')
-    col = t.mix(0.75, slate_base, t.mix(1.0, slate_base, attr.outputs['Color'], 'MULTIPLY'))
+    col = t.mix(0.95, slate_base, t.mix(1.0, slate_base, attr.outputs['Color'], 'MULTIPLY'))
 
     # 層状の鉱物すじと控えめな地衣類・苔
     cleav = t.noise(t.comb(t.math('MULTIPLY', t.xyz(geo.outputs['Position'])[0], 14.0),
@@ -375,7 +375,15 @@ def slate_roof_mat():
                            t.math('MULTIPLY', t.xyz(geo.outputs['Position'])[2], 4.5)), 1.0, 5, 0.65)
     col = t.mix(t.maprange(cleav, 0.35, 0.72, 0.0, 0.25), col, hexc('#22262b'))
     lichen = t.noise(geo.outputs['Position'], 1.8, 5, 0.65)
-    col = t.mix(t.maprange(lichen, 0.62, 0.80, 0.0, 0.30), col, hexc('#5c674f'))
+    col = t.mix(t.maprange(lichen, 0.60, 0.80, 0.0, 0.35), col, hexc('#6a725c'))
+    # 苔: 瓦の重なりの隙間と、軒に近い低い所・所々のまとまりに
+    zz = t.xyz(geo.outputs['Position'])[2]
+    gap = t.maprange(t.ao(0.05, samples=12), 0.75, 0.35, 0.0, 1.0)
+    patch = t.maprange(t.noise(geo.outputs['Position'], 1.1, 4, 0.6), 0.48, 0.66, 0.0, 1.0)
+    low = t.maprange(zz, 4.6, 2.8, 0.25, 1.0)
+    fine = t.maprange(t.noise(geo.outputs['Position'], 34.0, 5, 0.7), 0.42, 0.58, 0.0, 1.0)
+    mossf = t.math('MULTIPLY', t.math('MULTIPLY', t.math('MAXIMUM', gap, t.math('MULTIPLY', patch, 0.55)), low), fine)
+    col = t.mix(t.math('MULTIPLY', mossf, 0.8), col, t.mix(fine, hexc('#3c4a25'), hexc('#667338')))
     ao = t.maprange(t.ao(0.10, samples=16), 0.15, 0.92, 0.46, 1.0)
     col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
     set_in(t, p, 'Base Color', col)
@@ -394,9 +402,22 @@ def painted_trim_mat(name='trim', base='#ede8dc', shade='#dcd5c6', rough=0.52):
     m, t, p = new_mat(name)
     geo = t.node('ShaderNodeNewGeometry')
     n_mac = t.noise(geo.outputs['Position'], 2.2, 4, 0.55)
-    col = t.mix(t.maprange(n_mac, 0.3, 0.72, 0.0, 0.5), hexc(base), hexc(shade))
-    ao = t.maprange(t.ao(0.12, samples=14), 0.15, 0.94, 0.64, 1.0)
+    col = t.mix(t.maprange(n_mac, 0.3, 0.72, 0.0, 0.9), hexc(base), hexc(shade))
+    Pb = t.xyz(geo.outputs['Position'])
+    # 刷毛の筋（縦に長い）と、塗り重ねの薄い所から透ける下地
+    streak = t.noise(t.comb(t.math('MULTIPLY', Pb[0], 21.0), t.math('MULTIPLY', Pb[1], 21.0), t.math('MULTIPLY', Pb[2], 2.2)), 1.0, 5, 0.62)
+    k_ = t.maprange(streak, 0.32, 0.7, 0.93, 1.03)
+    col = t.mix(1.0, col, t.comb(k_, k_, k_), 'MULTIPLY')
+    thin = t.math('MULTIPLY', t.maprange(streak, 0.62, 0.74, 0.0, 0.55), t.maprange(n_mac, 0.52, 0.66, 0.0, 1.0))
+    col = t.mix(thin, col, hexc('#a3967f'))
+    ao = t.maprange(t.ao(0.12, samples=14), 0.15, 0.94, 0.58, 1.0)
     col = t.mix(1.0, col, t.comb(ao, ao, ao), 'MULTIPLY')
+    cav = t.maprange(t.ao(0.022, samples=12), 0.35, 0.95, 0.0, 1.0)  # 継ぎ目・くぼみの埃
+    col = t.mix(cav, t.mix(1.0, col, hexc('#8d8069'), 'MULTIPLY'), col)
+    # 軒まわりの長い板は 1.83m ごとに継ぐ（細い目地）
+    fr = t.math('ABSOLUTE', t.math('SUBTRACT', t.math('FRACT', t.math('ADD', t.math('DIVIDE', Pb[0], 1.83), 0.31)), 0.5))
+    seam = t.math('MULTIPLY', t.math('LESS_THAN', fr, 0.0011), t.math('GREATER_THAN', Pb[2], 2.62))
+    col = t.mix(t.math('MULTIPLY', seam, 0.75), col, hexc('#4a4236'))
     # 地際（水切り下端）のわずかな泥跳ね
     P = t.xyz(geo.outputs['Position'])
     dirt = t.maprange(P[2], -0.18, -0.35, 0.0, 0.25)
@@ -701,8 +722,9 @@ M = {
     'wall_core': plain('wall_core', '#2c2219', 0.95, ao_str=0.2),  # 杉板の隙間の奥に見える暗い下地
     'shingle': weathered_cedar_shingle_mat(),
     'slate': slate_roof_mat(),
-    'trim': painted_trim_mat('trim', '#ede8dc', '#ddd6c7', 0.52),
-    'door': painted_trim_mat('door_paint', '#f1eee6', '#e3dfd4', 0.34),
+    'trim': painted_trim_mat('trim', '#ddd6c6', '#c6bca8', 0.55),
+    'door': painted_trim_mat('door_paint', '#dbd6c8', '#c9c1b0', 0.42),
+    'door_groove': plain('door_groove', '#8a816f', 0.6, ao_str=0.6, ao_dist=0.03),
     'glass': glass(),
     'win_inside': win_inside_mat(),
     'joint_sand': joint_mat(),
@@ -736,6 +758,11 @@ M = {
     'woody_stem': plain('woody_stem', '#544332', 0.85, bump=0.25, bump_scale=100, ao_str=0.40),
     'lav_leaf': plain('lav_leaf', '#6f8468', 0.72, noise_amt=0.15, noise_scale=40, color2='#889c80', ao_str=0.35),
     'lav_bloom': plain('lav_bloom', '#7962a8', 0.62, noise_amt=0.22, noise_scale=80, color2='#9b84c8', ao_str=0.32),
+    'grass_blade': plain('grass_blade', '#5f7a34', 0.7, noise_amt=0.2, noise_scale=9, color2='#8a9450', ao_str=0.3),
+    'bench_wood': pbr('bench_wood', 'weathered_planks', 1.5, '#8d7c66', 0.45, normal=0.9, ao_dist=0.08, ao_str=0.5),
+    'tin': plain('tin', '#8c908f', 0.42, metal=0.75, noise_amt=0.2, noise_scale=30, color2='#6d706d', ao_dist=0.06, ao_str=0.45),
+    'log_bark': pbr('log_bark', 'bark_brown_02', 1.6, '#7a6550', 0.35, normal=1.0, ao_dist=0.08, ao_str=0.6),
+    'log_cut': plain('log_cut', '#c09a6a', 0.85, bump=0.3, bump_scale=160, noise_amt=0.22, noise_scale=45, color2='#94703f', ao_dist=0.06, ao_str=0.6),
     'box_leaf': plain('box_leaf', '#2d5224', 0.50, noise_amt=0.18, noise_scale=35, color2='#446e34', ao_str=0.42),
 }
 
@@ -1036,8 +1063,10 @@ build_shingle_wall('shingle_front', 'x', YF, -1, lambda z: (XL + 0.13, XR - 0.13
                    [(DL - 0.11, DR + 0.11, -0.5, DH + 0.15)], 'Front', seed=101)
 build_shingle_wall('shingle_left', 'y', XL, -1, lambda z: (YF + 0.13, YB - 0.13), ZW0, ZF,
                    [(wy0 - 0.09, wy1 + 0.09, wz0 - 0.05, wz1 + 0.11)], 'Rest', seed=102)
-build_shingle_wall('shingle_right', 'y', XR, 1, lambda z: (YF + 0.13, YB - 0.13), ZW0, ZF, [], 'Rest', seed=103)
-build_shingle_wall('shingle_back', 'x', YB, 1, lambda z: (XL + 0.13, XR - 0.13), ZW0, ZF, [], 'Rest', seed=104)
+# 右と裏の壁はどのカメラからも見えないので、板は並べない（下地の壁が影を受け持つ）
+if False:
+    build_shingle_wall('shingle_right', 'y', XR, 1, lambda z: (YF + 0.13, YB - 0.13), ZW0, ZF, [], 'Rest', seed=103)
+    build_shingle_wall('shingle_back', 'x', YB, 1, lambda z: (XL + 0.13, XR - 0.13), ZW0, ZF, [], 'Rest', seed=104)
 
 # 左右の妻壁（三角）の 3D 杉シングル
 def gable_span(z):
@@ -1048,7 +1077,8 @@ def gable_span(z):
 
 vent_hole = [(YM - 0.27, YM + 0.27, RIDGE - 0.99, RIDGE - 0.58)]
 build_shingle_wall('shingle_gable_l', 'y', XL, -1, gable_span, H, RIDGE + 0.02, vent_hole, 'Rest', seed=105)
-build_shingle_wall('shingle_gable_r', 'y', XR, 1, gable_span, H, RIDGE + 0.02, vent_hole, 'Rest', seed=106)
+if False:
+    build_shingle_wall('shingle_gable_r', 'y', XR, 1, gable_span, H, RIDGE + 0.02, vent_hole, 'Rest', seed=106)
 
 
 # ---------------- 自然石積みの基礎（フラットな灰色コンクリート箱を置き換え） ----------------
@@ -1179,11 +1209,12 @@ roof_deck('roof_deck_f', -1)
 roof_deck('roof_deck_b', 1)
 
 SLATE_TONES = [
-    (0.76, 0.80, 0.86, 1.0),  # ブルーグレーのスレート
-    (0.68, 0.71, 0.75, 1.0),  # 深いチャコール
-    (0.84, 0.85, 0.84, 1.0),  # 明るい風化スレート
-    (0.74, 0.74, 0.70, 1.0),  # わずかに温かみのある灰
-    (0.64, 0.68, 0.66, 1.0),  # わずかに苔を帯びた濃灰
+    (0.80, 0.86, 0.96, 1.0),  # 青灰
+    (0.56, 0.60, 0.66, 1.0),  # 濃い炭色
+    (1.08, 1.08, 1.04, 1.0),  # 風化して白けた石
+    (0.90, 0.86, 0.78, 1.0),  # 錆びを含んだ温かい灰
+    (0.70, 0.78, 0.72, 1.0),  # 苔を帯びた灰
+    (0.86, 0.80, 0.90, 1.0),  # 紫がかった石
 ]
 
 
@@ -1225,8 +1256,8 @@ def build_slate_slope(name, x0, x1, y_eave, z_eave, slope_len, pitch, side, grou
         for xa, xb in xs:
             if hole and xa > hole[0] and xb < hole[1] and sb > hole[2] and st < hole[3]:
                 continue
-            ds = rnd.uniform(-0.003, 0.003)
-            t_bot = rnd.uniform(0.013, 0.018)
+            ds = rnd.uniform(-0.008, 0.007)  # 段のそろい方・厚みを 1 枚ずつ変える
+            t_bot = rnd.uniform(0.012, 0.026)
             t_top = 0.0035
             if side < 0:
                 p00, p10 = pt(xa, sb + ds), pt(xb, sb + ds)
@@ -1235,7 +1266,7 @@ def build_slate_slope(name, x0, x1, y_eave, z_eave, slope_len, pitch, side, grou
                 p00, p10 = pt(xb, sb + ds), pt(xa, sb + ds)
                 p11, p01 = pt(xa, st), pt(xb, st)
             tone = rnd.choice(SLATE_TONES)
-            mul = rnd.uniform(0.92, 1.08)
+            mul = rnd.uniform(0.74, 1.22)
             tone = (tone[0] * mul, tone[1] * mul, tone[2] * mul, 1.0)
             uv_off = (rnd.uniform(0.0, 0.7), rnd.uniform(0.0, 0.7))
             add_tapered_board(bm, uvl, clayer, p00, p10, p11, p01, n_out, t_bot, t_top, uv_off, 0.55, tone)
@@ -1247,7 +1278,9 @@ def build_slate_slope(name, x0, x1, y_eave, z_eave, slope_len, pitch, side, grou
 
 MAIN_SLOPE_LEN = math.hypot(YM - (YF - OV), RIDGE - Z_EAVE)
 build_slate_slope('slate_front', XL - RAKE - 0.01, XR + RAKE + 0.01, YF - OV, Z_EAVE + UPT, MAIN_SLOPE_LEN, PITCH, -1, seed=301)
-build_slate_slope('slate_back', XL - RAKE - 0.01, XR + RAKE + 0.01, YB + OV, Z_EAVE + UPT, MAIN_SLOPE_LEN, PITCH, 1, seed=302)
+# 裏の斜面はどのカメラからも見えないので、瓦は並べない（下地の板が影を受け持つ）
+if False:
+    build_slate_slope('slate_back', XL - RAKE - 0.01, XR + RAKE + 0.01, YB + OV, Z_EAVE + UPT, MAIN_SLOPE_LEN, PITCH, 1, seed=302)
 
 # 3D 棟瓦（重ね合わせた半丸／山形スレート棟包み）
 def build_ridge_tiles(name, x0, x1, ym, rz, group='Roof'):
@@ -1572,6 +1605,9 @@ for (a0, a1) in ((wy0 - 0.115, wy0), (wy1, wy1 + 0.115)):
     box('win_casing', XL - 0.042, XL + 0.002, a0, a1, wz0 - 0.02, wz1 + 0.02, 'trim', 'Rest', bevel=0.005)
 box('win_head', XL - 0.052, XL + 0.002, wy0 - 0.135, wy1 + 0.135, wz1, wz1 + 0.125, 'trim', 'Rest', bevel=0.005)
 box('win_cap', XL - 0.082, XL + 0.002, wy0 - 0.16, wy1 + 0.16, wz1 + 0.125, wz1 + 0.155, 'trim', 'Rest', bevel=0.005)
+# 窓台の下と笠木の上の幕板（板壁の段と窓の高さが合わない分のすき間をふさぐ）
+box('win_apron', XL - 0.034, XL + 0.002, wy0 - 0.125, wy1 + 0.125, wz0 - 0.175, wz0 - 0.060, 'trim', 'Rest', bevel=0.005)
+box('win_frieze', XL - 0.030, XL + 0.002, wy0 - 0.125, wy1 + 0.125, wz1 + 0.150, wz1 + 0.265, 'trim', 'Rest', bevel=0.005)
 box('win_drip', XL - 0.086, XL, wy0 - 0.16, wy1 + 0.16, wz1 + 0.155, wz1 + 0.166, 'zinc', 'Rest')
 box('win_sill', XL - 0.078, XL + 0.01, wy0 - 0.145, wy1 + 0.145, wz0 - 0.062, wz0, 'trim', 'Rest', bevel=0.006)
 
@@ -1736,8 +1772,10 @@ for (a0, a1) in cols:
     for (z0, z1) in rows:
         for s in (-1, 1):
             y_out = s * DT
-            parts.append(box('door_mould', a0 - 0.022, a1 + 0.022, min(y_out - s * 0.006, y_out + s * 0.005), max(y_out - s * 0.006, y_out + s * 0.005), z0 - 0.022, z1 + 0.022, 'door', 'Door', bevel=0.004))
-            parts.append(box('door_panel', a0 + 0.012, a1 - 0.012, min(y_out - s * 0.006, y_out + s * 0.011), max(y_out - s * 0.006, y_out + s * 0.011), z0 + 0.012, z1 - 0.012, 'door', 'Door', bevel=0.007))
+            parts.append(box('door_mould', a0 - 0.022, a1 + 0.022, min(y_out - s * 0.006, y_out + s * 0.013), max(y_out - s * 0.006, y_out + s * 0.013), z0 - 0.022, z1 + 0.022, 'door', 'Door', bevel=0.008))
+            # 見切りの内側の溝（影の線になる）
+            parts.append(box('door_groove', a0 - 0.001, a1 + 0.001, min(y_out, y_out + s * 0.0136), max(y_out, y_out + s * 0.0136), z0 - 0.001, z1 + 0.001, 'door_groove', 'Door'))
+            parts.append(box('door_panel', a0 + 0.012, a1 - 0.012, min(y_out - s * 0.006, y_out + s * 0.021), max(y_out - s * 0.006, y_out + s * 0.021), z0 + 0.012, z1 - 0.012, 'door', 'Door', bevel=0.007))
 # 外側のブロンズキックプレートと飾り蝶番ストラップ
 parts.append(box('door_kick', 0.03, dw - 0.03, -DT - 0.004, -DT + 0.002, 0.018, 0.155, 'bronze', 'Door', bevel=0.002))
 for hz in (0.34, 1.84):
@@ -1971,14 +2009,18 @@ FLAG_TONES = [
 ]
 
 
+def path_mid(y):
+    """小道の中心の x。grass_mask.py にも同じ式がある"""
+    t = (S2 - 1.54 - y) / 4.5
+    return CX + 0.25 + math.sin(t * 2.3) * 0.34 * min(1.0, t * 3)
+
+
 def build_flagstone_path():
     """不揃いの面取り自然石を 3D 板として敷き詰め、目地から芝・苔・土が覗く小道を作る"""
     # 目地の土・苔の下地（縁が直線になりすぎないよう控えめに配置）
     flat('paving_bed', [
-        (SW0 - 0.68, S2 + 0.04), (SW1 + 1.55, S2 + 0.04),
-        (SW1 + 1.50, S2 - 1.32), (SW1 + 0.48, S2 - 1.58),
-        (SW1 + 0.22, -9.4), (SW0 + 0.44, -9.4),
-        (SW0 + 0.15, S2 - 1.58), (SW0 - 0.68, S2 - 1.28),
+        (SW0 - 0.40, S2 + 0.04), (SW1 + 1.30, S2 + 0.04),
+        (SW1 + 1.22, S2 - 1.10), (SW0 - 0.36, S2 - 1.10),
     ], G + 0.002, 'mulch', 'Ground')
 
     rnd = random.Random(401)
@@ -2057,14 +2099,13 @@ def build_flagstone_path():
     # 2) 広場から手前（-9.4m）へ緩く伸びる小道（広場の最後の列と重ならない所から）
     y = min(S2 - 1.54, y - 0.03)
     while y > -9.4:
-        # ほんのり自然な S 字カーブ
-        t = (S2 - 1.54 - y) / 4.5
-        mid_x = CX + 0.25 + math.sin(t * 0.9) * 0.14
+        # ゆるい S 字
+        mid_x = path_mid(y)
         dy = rnd.uniform(0.42, 0.54)
-        w_path = 1.48 + rnd.uniform(-0.08, 0.10)
+        w_path = 1.42 + rnd.uniform(-0.14, 0.16)
         # 2〜3 枚の石を横並びに乱張り
         n_col = rnd.choice([2, 3])
-        x = mid_x - w_path * 0.5
+        x = mid_x - w_path * 0.5 + rnd.uniform(-0.09, 0.09)  # 縁をそろえない
         for c in range(n_col):
             dx = (w_path / n_col) * rnd.uniform(0.86, 1.14)
             if c == n_col - 1:
@@ -2549,6 +2590,15 @@ def build_hosta(x, y, z0=G, scale=1.0, seed=750):
     return mesh_obj(f'hosta_{seed}', bm, ['hosta_leaf'], 'Plants')
 
 
+def bud(bm, r, m):
+    """小さなつぼみ（八面体）"""
+    v = [bm.verts.new(m @ (Vector(c) * r)) for c in ((1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))]
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((v[i], v[j], v[4])).smooth = True
+        bm.faces.new((v[j], v[i], v[5])).smooth = True
+
+
 def build_lavender(x, y, z0=G, scale=1.0, seed=800):
     """イングリッシュ・ラベンダー: 銀緑色の細葉の株立ち＋3D の小花を段状に付けた細い花穂"""
     rnd = random.Random(seed)
@@ -2590,8 +2640,8 @@ def build_lavender(x, y, z0=G, scale=1.0, seed=800):
             for k in range(n_b):
                 ba = k * math.tau / n_b + wi * 0.8 + rnd.uniform(-0.2, 0.2)
                 off = Vector((math.cos(ba) * r_ring, math.sin(ba) * r_ring, rnd.uniform(-0.005, 0.005)))
-                bmesh.ops.create_icosphere(bm_blm, subdivisions=1, radius=rnd.uniform(0.008, 0.012) * scale,
-                                           matrix=Matrix.Translation(wp + off) @ Matrix.Diagonal((0.8, 0.8, 1.35, 1.0)))
+                bud(bm_blm, rnd.uniform(0.009, 0.013) * scale,
+                    Matrix.Translation(wp + off) @ Matrix.Diagonal((0.8, 0.8, 1.35, 1.0)))
     o1 = mesh_obj(f'lav_foliage_{seed}', bm_leaf, ['lav_leaf'], 'Plants')
     o2 = mesh_obj(f'lav_blooms_{seed}', bm_blm, ['lav_bloom'], 'Plants')
     return o1, o2
@@ -2631,7 +2681,58 @@ def build_delphinium_cluster(x, y, z0=G, n_spires=5, height=1.18, seed=850):
     )
 
 
-def build_climbing_ivy_roses(pts_path, n_leaves=95, n_roses=12, spread=0.22, out_nrm=Vector((0, -1, 0)), seed=900):
+def add_rose(bm, clayer, center, normal, radius, tone, rnd):
+    """花びらを 1 枚ずつ重ねた八重のバラ。芯は丸く巻き、外ほど開いて縁が反る"""
+    n = normal.normalized()
+    q = Vector((0, 0, 1)).rotation_difference(n).to_matrix()
+    a0 = rnd.uniform(0, math.tau)
+    np_ = 0
+    for ring, (cnt, open_, r0, hgt) in enumerate(((3, 0.10, 0.10, 0.62), (4, 0.34, 0.20, 0.58), (5, 0.66, 0.30, 0.44), (6, 0.98, 0.36, 0.22))):
+        for k in range(cnt):
+            a = a0 + ring * 0.7 + k * math.tau / cnt + rnd.uniform(-0.12, 0.12)
+            half = math.pi / cnt * rnd.uniform(1.15, 1.35)
+            op = open_ * rnd.uniform(0.88, 1.10)
+            grid = []
+            for i in range(3):  # 根もと → 縁
+                f = i / 2
+                row = []
+                for j in range(3):  # 左 → 右
+                    e = j - 1
+                    rr = radius * (r0 + (op - r0 * 0.4) * f * (1.0 - 0.10 * abs(e)))
+                    zz = radius * (hgt * math.sin(f * 1.9) + (0.05 if e else 0.0) * f - 0.10 * ring * f * f)
+                    ang = a + e * half * (0.55 + 0.45 * math.sin(f * 2.2 + 0.4))
+                    row.append(bm.verts.new(center + q @ Vector((math.cos(ang) * rr, math.sin(ang) * rr, zz))))
+                grid.append(row)
+            sh = rnd.uniform(0.94, 1.05)
+            for i in range(2):
+                for j in range(2):
+                    face = bm.faces.new((grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]))
+                    face.smooth = True
+                    # 奥（根もと）ほど濃い桃色、縁ほど白い
+                    for lp in face.loops:
+                        edge = 1.0 if lp.vert in grid[2] else 0.62 if lp.vert in grid[1] else 0.35
+                        w = (0.55 + 0.45 * edge) * (0.80 + 0.066 * ring)
+                        lp[clayer] = (min(1, tone[0] * sh * (0.86 + 0.14 * edge)), min(1, tone[1] * sh * w), min(1, tone[2] * sh * w), 1.0)
+            np_ += 1
+    return np_
+
+
+def rose_petal_mat():
+    m, t, p = new_mat('rose_petal')
+    a = t.node('ShaderNodeAttribute', attribute_name='leaf_tint')
+    ao = t.maprange(t.ao(0.02), 0.1, 0.9, 0.62, 1.0)
+    c = t.mix(1.0, a.outputs['Color'], hexc('#f3e6dc'), 'MULTIPLY')
+    set_in(t, p, 'Base Color', t.mix(1.0, c, t.comb(ao, ao, ao), 'MULTIPLY'))
+    p.inputs['Roughness'].default_value = 0.6
+    p.inputs['Subsurface Weight'].default_value = 0.25
+    p.inputs['Subsurface Radius'].default_value = (0.012, 0.006, 0.005)
+    return m
+
+
+M['rose_petal'] = rose_petal_mat()
+
+
+def build_climbing_ivy_roses(pts_path, n_leaves=95, n_roses=12, spread=0.22, out_nrm=Vector((0, -1, 0)), seed=900, rose=(0.026, 0.038), blush=0.0, leaf=1.0):
     """壁コーナーや柵に絡むつるアイビー＋小さなコテージローズ"""
     rnd = random.Random(seed)
     pts = [Vector(p) for p in pts_path]
@@ -2657,18 +2758,16 @@ def build_climbing_ivy_roses(pts_path, n_leaves=95, n_roses=12, spread=0.22, out
         d = (out_nrm * rnd.uniform(0.5, 1.0) + Vector((rnd.uniform(-0.8, 0.8), rnd.uniform(-0.6, 0.6), rnd.uniform(-0.7, 0.4)))).normalized()
         tm = rnd.uniform(0.82, 1.15)
         add_leaf_card(bm_l, uvl_l, cl_l, p, d, Vector((0, 0, 1)),
-                      rnd.uniform(0.075, 0.125), rnd.uniform(0.068, 0.115),
+                      rnd.uniform(0.075, 0.125) * leaf, rnd.uniform(0.068, 0.115) * leaf,
                       curl=rnd.uniform(0.18, 0.38), segs=3, tone=(tm, tm, tm, 1.0), fold_amt=0.12)
     for i in range(n_roses):
         t = rnd.uniform(0.16, 0.94)
         p = sample_path(t) + out_nrm * rnd.uniform(0.025, 0.065) + Vector((rnd.uniform(-spread * 0.5, spread * 0.5), 0, rnd.uniform(-0.07, 0.07)))
         base_n = (out_nrm + Vector((rnd.uniform(-0.4, 0.4), rnd.uniform(-0.4, 0.4), rnd.uniform(0.15, 0.55)))).normalized()
-        rr = rnd.uniform(0.026, 0.038)
-        r_tone = (1.0, rnd.uniform(0.92, 0.99), rnd.uniform(0.90, 0.97), 1.0)
-        # 1 輪を 3 層の立体ロゼット（異なる傾きで交差）にして横から見てもペラペラに見せない
-        for layer_k, (sc, lift, tilt) in enumerate(((1.0, 0.0, 0.0), (0.76, 0.008, 0.45), (0.52, 0.015, -0.55))):
-            tn = (base_n + Vector((math.cos(layer_k * 2.1) * tilt, math.sin(layer_k * 2.1) * tilt, 0.15))).normalized()
-            add_floret_quad(bm_r, uvl_r, cl_r, p + base_n * lift, tn, rr * sc, rnd.uniform(0, math.tau), cup=0.38, tone=r_tone)
+        rr = rnd.uniform(*rose)
+        bl = rnd.uniform(0.3, 1.0) * blush  # 1 輪ごとに淡い桃色の濃さを変える
+        r_tone = (1.0, rnd.uniform(0.92, 0.99) - 0.30 * bl, rnd.uniform(0.90, 0.97) - 0.22 * bl, 1.0)
+        add_rose(bm_r, cl_r, p, base_n, rr, r_tone, rnd)
         # バラのすぐ背後に濃いアイビー葉を 3 枚添えて宙に浮いて見えないようにする
         for _ in range(3):
             ld = (out_nrm * 0.4 + Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-0.8, 0.5)))).normalized()
@@ -2676,7 +2775,7 @@ def build_climbing_ivy_roses(pts_path, n_leaves=95, n_roses=12, spread=0.22, out
     return (
         o_vine,
         mesh_obj(f'ivy_leaves_{seed}', bm_l, ['ivy_leaf'], 'Plants'),
-        mesh_obj(f'ivy_roses_{seed}', bm_r, ['rose_bloom'], 'Plants'),
+        mesh_obj(f'ivy_roses_{seed}', bm_r, ['rose_petal'], 'Plants'),
     )
 
 
@@ -2701,6 +2800,7 @@ for i, (lx, ly, sc) in enumerate([
     (SW1 + 1.15, S2 - 1.25, 0.92),
     (-1.65, YF - 1.55, 1.0),
     (XR + 0.85, YF - 1.05, 0.95),
+    (-2.42, YF - 1.62, 0.85), (-3.02, YF - 1.20, 0.95), (XL - 1.42, -1.15, 1.0), (XL - 1.45, 0.45, 0.95),
 ]):
     build_lavender(lx, ly, G + 0.02, scale=sc, seed=801 + i)
 
@@ -2708,6 +2808,8 @@ for i, (lx, ly, sc) in enumerate([
 build_delphinium_cluster(-2.45, YF - 0.38, G + 0.04, n_spires=6, height=1.28, seed=851)
 build_delphinium_cluster(XR - 0.08, YF - 0.38, G + 0.04, n_spires=5, height=1.15, seed=852)
 build_delphinium_cluster(XL - 0.42, -1.25, G + 0.04, n_spires=5, height=1.22, seed=853)
+build_delphinium_cluster(-1.72, YF - 0.30, G + 0.04, n_spires=6, height=1.42, seed=854)
+build_delphinium_cluster(XL - 0.40, 0.95, G + 0.04, n_spires=6, height=1.35, seed=855)
 
 # 斑入りギボウシ（プランターに干渉しない位置へ整理し、幅広の葉で陰りのある壁際・窓下を彩る）
 for i, (hx, hy, sc) in enumerate([
@@ -2715,7 +2817,6 @@ for i, (hx, hy, sc) in enumerate([
     (-2.85, YF - 0.45, 1.00),
     (XL - 0.58, -0.45, 1.05),
     (XL - 0.55, 1.25, 0.92),
-    (XR + 0.52, 0.35, 0.95),
     (SW1 + 0.95, YF - 0.42, 0.88),
 ]):
     build_hosta(hx, hy, G + 0.03, scale=sc, seed=751 + i)
@@ -2727,7 +2828,19 @@ build_climbing_ivy_roses([
     (XL - 0.04, YF - 0.05, 1.45),
     (XL + 0.14, YF - 0.05, 2.25),
     (XL + 0.52, YF - 0.05, 2.72),
-], n_leaves=140, n_roses=12, spread=0.11, out_nrm=Vector((-0.45, -0.88, 0.1)), seed=901)
+], n_leaves=230, n_roses=38, spread=0.13, out_nrm=Vector((-0.45, -0.88, 0.1)), seed=901, rose=(0.034, 0.054), blush=0.8, leaf=1.3)
+
+# 扉のまわりのつるバラ: 左の柱のわきから登り、笠木の上を越えて右へ垂れる（灯り・看板・扉の開く所は空ける）
+build_climbing_ivy_roses([
+    (DL - 0.27, YF - 0.07, G + 0.30),
+    (DL - 0.23, YF - 0.06, 0.55),
+    (DL - 0.27, YF - 0.07, 1.25),
+    (DL - 0.21, YF - 0.07, 1.95),
+    (DL - 0.10, YF - 0.10, 2.40),
+    (CX - 0.05, YF - 0.11, 2.47),
+    (DR + 0.10, YF - 0.10, 2.43),
+    (DR + 0.27, YF - 0.07, 2.20),
+], n_leaves=250, n_roses=44, spread=0.085, out_nrm=Vector((0, -1, 0.05)), seed=903, rose=(0.034, 0.054), blush=0.8, leaf=1.3)
 
 # 左の丸太柵の折れ角（上横木にしっかり沿わせて宙浮きを防止）
 build_climbing_ivy_roses([
@@ -2737,6 +2850,130 @@ build_climbing_ivy_roses([
     (p_b.x + 0.10, p_b.y + 0.85, G + 0.92),
     (p_b.x + 0.20, p_b.y + 1.65, G + 0.91),
 ], n_leaves=95, n_roses=7, spread=0.07, out_nrm=Vector((-0.6, -0.75, 0.25)), seed=902)
+
+
+# ================= 6b. 庭の暮らしの物と、石畳の縁の草 =================
+def grass_clump(bm, x, y, h, n, rnd):
+    for _ in range(n):
+        a = rnd.uniform(0, math.tau)
+        r = rnd.uniform(0.0, 0.075)
+        b = Vector((x + math.cos(a) * r, y + math.sin(a) * r, G + 0.004))
+        d = Vector((math.cos(a), math.sin(a), 0))
+        s_ = Vector((-d.y, d.x, 0)) * rnd.uniform(0.0028, 0.0048)
+        hh = h * rnd.uniform(0.55, 1.1)
+        ln = rnd.uniform(0.15, 0.75) * hh
+        m = b + d * ln * 0.35 + Vector((0, 0, hh * 0.62))
+        t = b + d * ln + Vector((0, 0, hh * rnd.uniform(0.75, 1.0)))
+        v = [bm.verts.new(p) for p in (b - s_, b + s_, m + s_ * 0.8, m - s_ * 0.8, t)]
+        bm.faces.new((v[0], v[1], v[2], v[3])).smooth = True
+        bm.faces.new((v[3], v[2], v[4])).smooth = True
+
+
+def edge_grass():
+    rnd = random.Random(977)
+    bm = bmesh.new()
+    n = 0
+    y = S2 - 1.30
+    while y > -9.3:  # 小道の両わき
+        for sd in (-1, 1):
+            if rnd.random() < 0.93:
+                grass_clump(bm, path_mid(y) + sd * rnd.uniform(0.66, 0.90), y + rnd.uniform(-0.06, 0.06), rnd.uniform(0.07, 0.17), rnd.randint(9, 17), rnd)
+                n += 1
+        y -= rnd.uniform(0.085, 0.15)
+    for x0, y0, x1, y1 in ((SW0 - 0.62, S2 - 0.1, SW0 - 0.62, S2 - 1.5), (SW1 + 1.50, S2 - 0.1, SW1 + 1.50, S2 - 1.5),
+                           (SW0 - 0.6, S2 - 1.52, CX - 0.45, S2 - 1.56), (CX + 1.02, S2 - 1.56, SW1 + 1.5, S2 - 1.52)):  # 広場の縁
+        L_ = math.hypot(x1 - x0, y1 - y0)
+        for k in range(int(L_ / 0.10)):
+            f = (k + rnd.random()) / (L_ / 0.10)
+            grass_clump(bm, x0 + (x1 - x0) * f + rnd.uniform(-0.05, 0.05), y0 + (y1 - y0) * f + rnd.uniform(-0.05, 0.05), rnd.uniform(0.07, 0.17), rnd.randint(9, 16), rnd)
+            n += 1
+    print('EDGE GRASS', n, len(bm.faces))
+    return mesh_obj('edge_grass', bm, ['grass_blade'], 'Plants')
+
+
+edge_grass()
+
+
+def garden_bench(x, y, yaw):
+    """背もたれのある古い木のベンチ"""
+    ps = []
+
+    def B(x0, x1, y0, y1, z0, z1):
+        ps.append(box('bench', x0, x1, y0, y1, z0, z1, 'bench_wood', 'Yard', bevel=0.006))
+    W2 = 0.62
+    for sx in (-1, 1):
+        a = sx * (W2 - 0.03)
+        B(a - 0.03, a + 0.03, -0.24, -0.18, 0, 0.60)  # 前脚
+        B(a - 0.03, a + 0.03, 0.20, 0.26, 0, 0.90)  # 後ろ脚
+        B(a - 0.035, a + 0.035, -0.27, 0.21, 0.60, 0.635)  # 肘
+        B(a - 0.02, a + 0.02, -0.18, 0.20, 0.33, 0.40)
+    for k in range(4):
+        B(-W2 + 0.01, W2 - 0.01, -0.235 + k * 0.108, -0.235 + k * 0.108 + 0.096, 0.402 - 0.004 * (k % 2), 0.426 - 0.004 * (k % 2))
+    B(-W2 + 0.06, W2 - 0.06, 0.212, 0.248, 0.83, 0.90)
+    B(-W2 + 0.06, W2 - 0.06, 0.212, 0.248, 0.50, 0.55)
+    for k in range(11):
+        cx_ = -W2 + 0.12 + (2 * W2 - 0.24) * k / 10
+        B(cx_ - 0.018, cx_ + 0.018, 0.222, 0.238, 0.55, 0.83)
+    o = join(ps, 'garden_bench')
+    o.data.transform(Matrix.Translation((x, y, G)) @ Matrix.Rotation(yaw, 4, 'Z'))
+    return o
+
+
+def watering_can(x, y, yaw, s=1.0):
+    """ブリキのじょうろ"""
+    ps = [cyl('can', 0, 0, 0.115, 0.092, 0.23, 'tin', 'Yard', 28, r2=0.084), cyl('can', 0, 0, 0.012, 0.096, 0.016, 'tin', 'Yard', 28), cyl('can', 0, 0, 0.226, 0.088, 0.012, 'tin', 'Yard', 28)]
+    ps.append(tube('can_spout', [(0.075, 0, 0.055), (0.17, 0, 0.14), (0.275, 0, 0.285)], 0.013, 'tin', 'Yard', res=2))
+    rose_ = cyl('can_rose', 0, 0, 0, 0.018, 0.045, 'tin', 'Yard', 18, r2=0.040)
+    rose_.data.transform(Matrix.Translation((0.293, 0, 0.312)) @ Matrix.Rotation(0.75, 4, 'Y'))
+    ps.append(rose_)
+    ps.append(tube('can_handle', [(-0.086, 0, 0.06), (-0.17, 0, 0.13), (-0.14, 0, 0.27), (0.0, 0, 0.335), (0.075, 0, 0.232)], 0.0075, 'tin', 'Yard', res=2))
+    o = join(ps, 'watering_can')
+    o.data.transform(Matrix.Translation((x, y, G + 0.034)) @ Matrix.Rotation(yaw, 4, 'Z') @ Matrix.Scale(s, 4))
+    return o
+
+
+def firewood(x, y, yaw, w=0.95, rows=6, seed=5):
+    """割った薪の小さな山（切り口が手前を向く）"""
+    rnd = random.Random(seed)
+    bark, cutf = bmesh.new(), bmesh.new()
+    zc = 0.055
+    T_ = Matrix.Translation((x, y, G)) @ Matrix.Rotation(yaw, 4, 'Z')
+    for r in range(rows):
+        n = int(w / 0.112) - r // 2
+        for k in range(n):
+            cx_ = -w / 2 + 0.056 + (k + (0.5 if r % 2 else 0) + r // 4) * 0.112 + rnd.uniform(-0.006, 0.006)
+            ra = rnd.uniform(0.047, 0.060)
+            seg = rnd.choice((3, 4, 4, 9))  # 三つ割り・四つ割り・丸
+            a0 = rnd.uniform(0, math.tau)
+            L_ = rnd.uniform(0.30, 0.36)
+            yo = rnd.uniform(-0.025, 0.025)
+            ring = []
+            for q in range(seg):
+                a = a0 + q * math.tau / seg
+                ring.append((cx_ + math.cos(a) * ra, zc + r * 0.093 + math.sin(a) * ra))
+            f = [bark.verts.new(T_ @ Vector((px, yo - L_ / 2, pz))) for px, pz in ring]
+            b = [bark.verts.new(T_ @ Vector((px, yo + L_ / 2, pz))) for px, pz in ring]
+            for q in range(seg):
+                j = (q + 1) % seg
+                bark.faces.new((f[q], b[q], b[j], f[j]))
+            cutf.faces.new([cutf.verts.new(v.co) for v in f])
+    bmesh.ops.recalc_face_normals(bark, faces=bark.faces)
+    fwd = T_.to_3x3() @ Vector((0, -1, 0))
+    for f in cutf.faces:
+        f.normal_update()
+        if f.normal.dot(fwd) < 0:
+            f.normal_flip()
+    ps = [mesh_obj('firewood_bark', bark, ['log_bark'], 'Yard'), mesh_obj('firewood_cut', cutf, ['log_cut'], 'Yard')]
+    for sx in (-1, 1):  # 両端の杭
+        p_ = box('firewood_post', sx * (w / 2 + 0.05) - 0.025, sx * (w / 2 + 0.05) + 0.025, -0.03, 0.03, 0, 0.66, 'bench_wood', 'Yard', bevel=0.005)
+        p_.data.transform(T_)
+        ps.append(p_)
+    return ps
+
+
+garden_bench(5.70, -3.05, 0.12)
+watering_can(SW0 + 0.02, S2 - 0.26, 2.5)
+firewood(4.62, -2.45, -0.05)
 
 
 # ================= 7. Poly Haven CC0 モデル（低木・シダ・草花・苔石・鉢・周囲の森） =================
@@ -2812,6 +3049,15 @@ def load_model(name):
                 nt.links.new(p.outputs[0], mx.inputs[1])
                 nt.links.new(a_mix.outputs[0], mx.inputs[2])
                 nt.links.new(mx.outputs[0], out_n.inputs['Surface'])
+    if name in ('pine_tree_01', 'fir_tree_01'):
+        bark = M.get('tree_' + name) or pbr('tree_' + name, 'bark_brown_02', 0.9, '#5f5042' if 'fir' in name else '#6b4f3b', 0.45, normal=1.0, ao_str=0.0)
+        M['tree_' + name] = bark
+        for gg in groups:
+            for o in gg:
+                if o.type == 'MESH':
+                    for sl in o.material_slots:
+                        if sl.material and ('_trunk_' in sl.material.name or '_bark' in sl.material.name):
+                            sl.material = bark
     VARIANTS[name] = out
     return out
 
@@ -2853,8 +3099,6 @@ for (x, y, h_, nm, v) in [
     (-3.48, 1.45, 1.12, 'shrub_02', 3),
     (-3.35, 0.25, 0.82, 'shrub_03', 1),
     (XR + 0.85, YF + 0.35, 1.05, 'shrub_04', 0),
-    (XR + 0.88, 1.45, 1.18, 'shrub_02', 1),
-    (XR + 0.65, -0.65, 0.72, 'shrub_03', 2),
     # 右の板塀前をふんわり柔らかく彩るボーダー低木
     (5.15, -1.65, 1.15, 'shrub_04', 0),
     (6.35, -1.68, 0.95, 'shrub_02', 2),
@@ -2869,7 +3113,6 @@ for (x, y, h_, v) in [
     (-3.18, -1.95, 0.56, 1),
     (-3.15, 0.88, 0.62, 2),
     (-3.05, 2.05, 0.58, 0),
-    (XR + 0.45, -0.15, 0.54, 1),
     (4.85, -1.85, 0.58, 2),
     (7.05, -1.90, 0.52, 0),
 ]:
@@ -2910,7 +3153,7 @@ for px, py in FENCE_POST_BASES:
 for iy in range(12):
     yy = S2 - 1.5 - iy * 0.62
     for side_s in (-1, 1):
-        gx = CX + 0.25 + side_s * rnd_g.uniform(0.86, 1.18)
+        gx = path_mid(yy) + side_s * rnd_g.uniform(0.78, 1.0)
         place(rnd_g.choice(['grass_medium_01', 'grass_medium_02']),
               (gx, yy + rnd_g.uniform(-0.15, 0.15)), rnd_g.uniform(0.16, 0.28), group='Plants')
 
@@ -2924,6 +3167,10 @@ NEAR_TREES = [
     (2.8, 6.2, 12.5, 'fir_tree_01', -0.28),
     (-7.2, -2.5, 10.8, 'fir_tree_01', -0.28),
     (7.2, 3.5, 12.2, 'pine_tree_01', -0.28),
+    # 家と森のあいだをつなぐ中景の木（立て板。背景の筒の内側）
+    (-9.5, 5.5, 13.5, 'fir_tree_01', -0.28), (-13.5, 0.5, 12.0, 'pine_tree_01', -0.28), (-15.5, -6.5, 11.5, 'fir_tree_01', -0.28),
+    (9.8, 7.2, 13.0, 'fir_tree_01', -0.28), (12.6, -0.6, 11.0, 'tree_small_02', -0.05), (14.8, -7.0, 12.5, 'pine_tree_01', -0.28),
+    (5.4, 10.5, 14.5, 'pine_tree_01', -0.28), (-5.0, 11.0, 13.5, 'fir_tree_01', -0.28), (11.2, 3.4, 8.0, 'tree_small_02', -0.05),
 ]
 for (x, y, h_, kind, z_sink) in NEAR_TREES:
     place(kind, (x, y, z_sink), h_, group='Rest')
@@ -2932,22 +3179,19 @@ for (x, y, h_, kind, z_sink) in NEAR_TREES:
         place(rnd_g.choice(['grass_medium_01', 'grass_medium_02']),
               (x + math.cos(a) * 0.45, y + math.sin(a) * 0.45), rnd_g.uniform(0.28, 0.48), group='Plants')
 
-# 遠くの森（360 度を豊かな森と林縁の低木で囲み、特に左手・背後の遠景に水平線の抜けを作らない）
-for i in range(190):
-    a = random.uniform(-math.pi * 0.30, math.pi * 1.30)
-    r = random.uniform(14.5, 42.0)
+# 遠くの森。背景の中心（exterior_web.py の C）から見て、筒の半径 28m より外だけに植える。
+# 内側に植えると、地面の高さの低木が地面に投影されて斜めに伸びる
+FC = Vector((-5.5, -10.5))
+for i in range(520):
+    a = random.uniform(0, math.tau)
+    r = 31.0 + 40.0 * random.random() ** 1.3
     kind = random.choice(['fir_tree_01', 'pine_tree_01', 'fir_tree_01', 'tree_small_02', 'tree_small_02'])
     z_s = -0.28 if kind != 'tree_small_02' else -0.05
-    place(kind, (math.cos(a) * r * 1.22, math.sin(a) * r + 2.5, z_s), random.uniform(8.0, 16.5), group='Rest')
-for i in range(85):
-    a = random.uniform(-math.pi * 0.25, math.pi * 1.25)
-    r = random.uniform(14.5, 28.0)
-    place(random.choice(['shrub_02', 'shrub_04', 'tree_small_02']), (math.cos(a) * r * 1.2, math.sin(a) * r + 2.0, -0.05), random.uniform(2.5, 5.2), group='Rest')
-for i in range(36):
-    side = random.choice([-1, 1])
-    kind = random.choice(['fir_tree_01', 'pine_tree_01', 'tree_small_02'])
-    z_s = -0.28 if kind != 'tree_small_02' else -0.05
-    place(kind, (side * random.uniform(11.5, 25.0), random.uniform(-16.0, -2.0), z_s), random.uniform(7.5, 13.0), group='Rest')
+    place(kind, (FC.x + math.cos(a) * r, FC.y + math.sin(a) * r, z_s), random.uniform(9.0, 16.5), group='Rest')
+for i in range(620):  # 林の縁の低木と若木
+    a = random.uniform(0, math.tau)
+    r = random.uniform(29.5, 52.0)
+    place(random.choice(['shrub_02', 'shrub_04', 'shrub_02', 'tree_small_02']), (FC.x + math.cos(a) * r, FC.y + math.sin(a) * r, -0.05), random.uniform(1.6, 5.5), group='Rest')
 
 
 # ================= 8. 空（HDRI）とレンダリング設定 =================

@@ -17,18 +17,17 @@ from bake_util import fill_empty, finish, load_linear
 
 STEP = os.environ.get('STEP', 'renders')
 QUICK = bool(os.environ.get('QUICK'))
+QDIV = int(os.environ.get('QDIV', '4'))  # 試し焼きで画像を何分の 1 にするか
 W = f'{WORK}/web'
 os.makedirs(W, exist_ok=True)
-Q = 4 if QUICK else 1
+Q = QDIV if QUICK else 1
 
 # サイトの道順の、外から家を眺める場所（左手前）。近くの木の板はここへ向ける
-P = Vector((-6.4, -9.6, 1.3))  # three の (-6.4, 1.3, 9.6)
-HOUSE = Vector((0.05, -0.3))
-NEAR = 14.0  # 建物からこの距離より近い木は板にし、遠い木・林縁低木は背景に入れる
+P = Vector((-8.6, -13.0, 1.6))  # three の (-8.6, 1.6, 13.0)
 GROUND = (-13.0, 13.0, -13.0, 11.0)  # 地面（草・花壇・影）の範囲 x0, x1, y0, y1（Blender）
 # 背景: C からぐるりと撮った景色（正距円筒）
-C = Vector((-2.5, -8.0, 1.6))
-BACK_R = 44.0
+C = Vector((-5.5, -10.5, 1.6))
+BACK_R = 28.0  # この内側の木は立て板、外側の森は背景の画像（cottage.py の FC と同じ中心）
 LAT = (-24.0, 66.0)
 BACK_RES = (8192 // Q, int(8192 * (LAT[1] - LAT[0]) / 360) // Q)
 GLEVEL = -0.42  # 地面の高さ（cottage.py の G）
@@ -70,11 +69,15 @@ def lift(path, g, tint=(1, 1, 1)):
     bpy.data.images.remove(img)
 
 
+def is_near(o):
+    return (Vector((o.location.x, o.location.y)) - C.to_2d()).length < BACK_R
+
+
 def classify(scene):
     insts = [o for o in scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection
              and not (o.users_collection and o.users_collection[0].name == 'Gobo')]
     rest_insts = [o for o in insts if o.users_collection and o.users_collection[0].name == 'Rest']
-    near = [o for o in rest_insts if 'tree' in o.instance_collection.name and (Vector((o.location.x, o.location.y)) - HOUSE).length < NEAR]
+    near = [o for o in rest_insts if 'tree' in o.instance_collection.name and is_near(o)]
     far = [o for o in rest_insts if o not in near]
     plant_insts = [o for o in insts if o.users_collection and o.users_collection[0].name == 'Plants']
     yard_insts = [o for o in insts if o.users_collection and o.users_collection[0].name == 'Yard']
@@ -114,6 +117,62 @@ def render(scene, path, w, h, samples, transparent=False):
     t = time.time()
     bpy.ops.render.render(write_still=True)
     print('RENDERED', path, round(time.time() - t, 1), 's', flush=True)
+
+
+def air(scene):
+    """遠くの森の空気遠近: 奥ほど淡く明るい青緑の光の中へ溶かし、地平の近くの空はやわらかく白ませる"""
+    # 空: 地平に近いほど、日差しの色を含んだ淡い光
+    nt = scene.world.node_tree
+    bg = next(n for n in nt.nodes if n.type == 'BACKGROUND')
+    src = bg.inputs['Color'].links[0].from_socket
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sp = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Generated'], sp.inputs[0])
+    mr = nt.nodes.new('ShaderNodeMapRange')
+    mr.interpolation_type = 'SMOOTHERSTEP'
+    mr.inputs['From Min'].default_value = -0.02
+    mr.inputs['From Max'].default_value = 0.30
+    mr.inputs['To Min'].default_value = 0.92
+    mr.inputs['To Max'].default_value = 0.0
+    nt.links.new(sp.outputs['Z'], mr.inputs['Value'])
+    mx = nt.nodes.new('ShaderNodeMix')
+    mx.data_type = 'RGBA'
+    nt.links.new(mr.outputs['Result'], mx.inputs['Factor'])
+    nt.links.new(src, mx.inputs['A'])
+    mx.inputs['B'].default_value = (0.60, 0.63, 0.50, 1)
+    nt.links.new(mx.outputs['Result'], bg.inputs['Color'])
+    # 森: 奥行き（ミスト）で混ぜる。空には掛けない
+    vl = scene.view_layers[0]
+    vl.use_pass_mist = True
+    scene.world.mist_settings.start = 24.0
+    scene.world.mist_settings.depth = 62.0
+    scene.world.mist_settings.falloff = 'LINEAR'
+    g = bpy.data.node_groups.new('air', 'CompositorNodeTree')
+    g.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    N = g.nodes.new
+    rl = N('CompositorNodeRLayers')
+    rl.scene = scene
+    # 空（ミスト = 1）には掛けない。奥行きの値で切り分けると葉の縁に粒が出るので、ミストの値だけでなだらかに分ける
+    def rng(a0, a1, b0, b1):
+        r = N('ShaderNodeMapRange')
+        for key, v in (('From Min', a0), ('From Max', a1), ('To Min', b0), ('To Max', b1)):
+            r.inputs[key].default_value = v
+        g.links.new(rl.outputs['Mist'], r.inputs['Value'])
+        return r.outputs['Result']
+
+    k = N('ShaderNodeMath')
+    k.operation = 'MULTIPLY'
+    g.links.new(rng(0.0, 0.80, 0.0, 0.50), k.inputs[0])
+    g.links.new(rng(0.82, 1.0, 1.0, 0.0), k.inputs[1])
+    m2 = N('ShaderNodeMix')
+    m2.data_type = 'RGBA'
+    g.links.new(k.outputs[0], m2.inputs['Factor'])
+    g.links.new(rl.outputs['Image'], m2.inputs['A'])
+    m2.inputs['B'].default_value = (0.50, 0.56, 0.42, 1)
+    o = N('NodeGroupOutput')
+    g.links.new(m2.outputs['Result'], o.inputs[0])
+    scene.compositing_node_group = g
+    scene.render.use_compositing = True
 
 
 def select_only(objs, active=None):
@@ -245,8 +304,11 @@ if STEP == 'renders':
     for o in PAVE:
         o.hide_render = True
     x0, x1, y0, y1 = GROUND
+    # 範囲は 26×24m なのに画像は正方形なので、画素の縦横比で合わせる（合わせないと影や花壇が最大 1m ずれる）
+    scene.render.pixel_aspect_x = (x1 - x0) / (y1 - y0)
     camera(scene, 'cam_ground', ((x0 + x1) / 2, (y0 + y1) / 2, 40), rot=(0, 0, 0), ortho=x1 - x0)
     render(scene, f'{W}/ground.png', 4096 // Q, 4096 // Q, 16 if QUICK else 256)
+    scene.render.pixel_aspect_x = 1.0
     for o in PAVE:
         o.hide_render = False
     if hills:
@@ -282,7 +344,9 @@ if STEP == 'renders':
     cb.data.latitude_max = math.radians(LAT[1])
     cb.data.longitude_min = -math.pi
     cb.data.longitude_max = math.pi
+    air(scene)
     render(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 256)
+    scene.render.use_compositing = False
     lift(f'{W}/backdrop.png', 0.70)  # 木陰の森を明るく
 
     # ---- 近くの木: 形違いごとに正面から撮った高精細アルファ板（根元スカートをカットして接地を綺麗に） ----
@@ -319,6 +383,20 @@ if STEP == 'renders':
             o.hide_render = keep[o.name]
     json.dump({v: list(bpy.data.collections[v]['bb']) for v in variants}, open(f'{W}/bb.json', 'w'))
     print('RENDERS OK')
+
+# =====================================================================
+elif STEP == 'window':
+    # 左の窓から見える外（サイトの scene.ts の WINDOW_VIEW と同じ目の位置・画角）。window-view.webp にする
+    scene = open_scene(f'{WORK}/atelier.blend')
+    bpy.data.collections['Interior'].hide_render = True
+    for n in ('Glass', 'Rest', 'Front', 'Roof', 'Door', 'Sign'):  # 建物は影だけ残す
+        for o in (bpy.data.collections[n].objects if n in bpy.data.collections else ()):
+            if o.type == 'MESH':
+                o.visible_camera = False
+    camera(scene, 'cam_window', (-2.75, 0.6, 1.65), rot=(math.pi / 2, 0, math.pi / 2), hfov=110)
+    air(scene)
+    render(scene, f'{W}/window.png', 1600, 1000, 32 if QUICK else 384)
+    lift(f'{W}/window.png', 0.80)
 
 # =====================================================================
 elif STEP == 'bake':
@@ -387,7 +465,7 @@ elif STEP == 'bake':
     if os.environ.get('SPP'):  # 画素数はそのままで、サンプルだけ減らして確かめる
         SAMPLES = {k: int(os.environ['SPP']) for k in SAMPLES}
     if QUICK:
-        SIZES = {k: max(512, v // 4) for k, v in SIZES.items()}
+        SIZES = {k: max(512, v // QDIV) for k, v in SIZES.items()}
         SAMPLES = {k: 16 for k in SAMPLES}
 
     # UV 展開（元の UVMap を全マテリアルに明示固定してからベイク UV を作成する）
@@ -607,7 +685,7 @@ elif STEP == 'export':
     insts = [o for o in scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection and o.instance_collection.name in bb]
     k = 0
     for o in insts:
-        if (Vector((o.location.x, o.location.y)) - HOUSE).length >= NEAR:
+        if not is_near(o):
             continue
         lx, lz, w, h = bb[o.instance_collection.name]
         s = o.scale.x

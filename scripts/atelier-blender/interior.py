@@ -253,7 +253,6 @@ if ANTIQUE:
         L.new(r.outputs['Value'], r2.inputs[2])
         L.new(r2.outputs['Value'], p.inputs['Roughness'])
     _brass(M['metal'])
-    M['wainscot'] = pbr('in_wainscot', 'oak_veneer_01', 1.4, hexc(0x4a3222), 0.8, normal=0.5, rough_mul=0.8, spec=0.5)
     M['rug_navy'] = flat('in_rug_navy', 0x2b3248, 0.95, spec=0.2)
 
 
@@ -392,6 +391,27 @@ for dz in (-WWd / 2 + 0.03, WWd / 2 - 0.03):
 g = box(0.006, WHt, WWd, M['glass'], win, (gx, 0, 0), bevel=0, name='window_glass')
 g.visible_shadow = False  # 日差しはそのまま通す
 
+# 外を向く面は、室内用の強い日差しで白く飛んで焼けるので、色を落とした塗りにする（外観から見える窓枠の外側）
+M['white_win'] = M['white'].copy()
+_nt = M['white_win'].node_tree
+_p = next(n for n in _nt.nodes if n.type == 'BSDF_PRINCIPLED')
+_g = _nt.nodes.new('ShaderNodeNewGeometry')
+_s = _nt.nodes.new('ShaderNodeSeparateXYZ')
+_nt.links.new(_g.outputs['True Normal'], _s.inputs[0])
+_l = _nt.nodes.new('ShaderNodeMapRange')
+_l.inputs['From Min'].default_value, _l.inputs['From Max'].default_value = -0.9, -0.3
+_l.inputs['To Min'].default_value, _l.inputs['To Max'].default_value = 1.0, 0.0
+_nt.links.new(_s.outputs['X'], _l.inputs['Value'])
+_x = _nt.nodes.new('ShaderNodeMix')
+_x.data_type = 'RGBA'
+_nt.links.new(_l.outputs['Result'], _x.inputs['Factor'])
+_x.inputs['A'].default_value = hexc(P['white'])
+_x.inputs['B'].default_value = tuple(c * 0.12 for c in hexc(P['white'])[:3]) + (1,)
+_nt.links.new(_x.outputs['Result'], _p.inputs['Base Color'])
+for _o in win.children_recursive:
+    if _o.type == 'MESH' and _o.name.split('.')[0] != 'window_glass':
+        _o.data.materials[0] = M['white_win']
+
 # 幅木
 box(RW, 0.08, 0.015, M['white'], pos=(RCX, 0.04, z0 + 0.012), name='skirting')
 box(0.015, 0.08, RD, M['white'], pos=(x0 + 0.012, 0.04, RCZ), name='skirting')
@@ -401,31 +421,55 @@ box(0.015, 0.08, RD, M['white'], pos=(x1 - 0.012, 0.04, RCZ), name='skirting')
 WAIN_H, WAIN_T = 0.72, 0.022
 
 
+def raised_panel(name, h, w, center, shift, y, along_x, inward):
+    """框にはめる鏡板: 中央が少し盛り上がり、まわりが斜めに落ちる 1 枚板。ローカルの X が縦（木目の向き）"""
+    bm = bmesh.new()
+
+    def ring(m_, d):
+        return [bm.verts.new((sx * (h / 2 - m_), sy * (w / 2 - m_), d)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    loops = [ring(0, 0.006), ring(0.012, 0.006), ring(0.05, 0.015), ring(0.0525, 0.019)]
+    for A_, B_ in zip(loops, loops[1:]):
+        for k in range(4):
+            bm.faces.new((A_[k], A_[(k + 1) % 4], B_[(k + 1) % 4], B_[k]))
+    bm.faces.new(loops[-1])
+    bm.normal_update()
+    o = from_bm(name, bm)
+    o.data.materials.append(M['wain_panel'])
+    # ローカル X → 上、ローカル Z → 部屋の内側
+    X = Vector((0, 0, 1))
+    Z = Vector((0, -inward, 0)) if along_x else Vector((inward, 0, 0))
+    Y = Z.cross(X)
+    c = Vector((center[0] + shift, -center[1], y)) if along_x else Vector((center[0], -(center[1] + shift), y))
+    o.matrix_basis = Matrix.Translation(c) @ Matrix((X, Y, Z)).transposed().to_4x4()
+    IN.objects.link(o)
+    return o
+
+
 def wainscot(name, length, center, along_x, inward):
-    """壁に沿う腰板。along_x なら x 方向に長い（奥・手前の壁）、でなければ z 方向（左右の壁）。inward は部屋の内側への向き(±1)"""
+    """壁に沿う腰板。along_x なら x 方向に長い（奥・手前の壁）、でなければ z 方向（左右の壁）。inward は部屋の内側への向き(±1)。
+    框（縦・横）の間に、間ごとに 1 枚ずつ縦目の鏡板をはめる。隠れる面は作らない"""
     cx, cz = center
-    def b(w_len, h, t, y, off, mat, nm, bevel=0.003, shift=0.0):
-        if along_x:
-            box(w_len, h, t, mat, pos=(cx + shift, y, cz + inward * off), bevel=bevel, name=nm)
-        else:
-            box(t, h, w_len, mat, pos=(cx + inward * off, y, cz + shift), bevel=bevel, name=nm)
-    b(length, WAIN_H, WAIN_T, WAIN_H / 2, WAIN_T / 2, M['wainscot'], name, bevel=0.0)
-    b(length, 0.045, 0.045, WAIN_H + 0.0225, 0.0225, M['wainscot'], name + '_cap', bevel=0.008)  # 笠木
-    b(length, 0.12, 0.016, 0.06, WAIN_T + 0.008, M['wainscot'], name + '_base')  # 幅木
+    ax = 'x' if along_x else 'y'
+
+    def b(ln, h, t, y, off, nm, bevel, shift=0.0, vertical=False, mat=None):
+        c = (cx + shift, -(cz + inward * off), y) if along_x else (cx + inward * off, -(cz + shift), y)
+        if vertical:  # 長さが z。timber の z 向きは (長さ, 幅, 高さ) → 幅は y、高さは x
+            w, d = (t, ln) if along_x else (ln, t)
+            return timber(nm, h, w, d, None, c, 'z', bevel, 2, mat=mat or M['wainscot'])
+        return timber(nm, ln, t, h, None, c, ax, bevel, 2, mat=mat or M['wainscot'])
     n = max(1, round(length / 0.55))
-    for i in range(n + 1):  # 縦の框
-        b(0.06, WAIN_H - 0.12, 0.012, 0.12 + (WAIN_H - 0.12) / 2, WAIN_T + 0.006, M['wainscot'], name + '_stile',
-          bevel=0.003, shift=-length / 2 + 0.03 + (length - 0.06) * i / n)
-    b(length, 0.05, 0.012, WAIN_H - 0.05, WAIN_T + 0.006, M['wainscot'], name + '_rail')
+    ST_W = 0.066
+    pitch = (length - ST_W) / n
+    b(length, 0.045, 0.045, WAIN_H + 0.0225, 0.0225, name + '_cap', 0.009)  # 笠木
+    b(length, 0.13, 0.03, 0.065, 0.015, name + '_base', 0.004)  # 幅木
+    b(length, 0.07, 0.03, WAIN_H - 0.035, 0.015, name + '_rail', 0.003)  # 上の横框
+    for i in range(n + 1):
+        b(ST_W, WAIN_H - 0.13 - 0.07, 0.028, (0.13 + WAIN_H - 0.07) / 2, 0.014, name + '_stile', 0.003,
+          shift=-length / 2 + ST_W / 2 + pitch * i, vertical=True)
+    for i in range(n):  # 鏡板（框より奥まり、まわりに細い見切り）
+        s_ = -length / 2 + ST_W + pitch * i + (pitch - ST_W) / 2
+        raised_panel(name + '_panel', WAIN_H - 0.2 + 0.004, pitch - ST_W + 0.004, (cx, cz), s_, (0.13 + WAIN_H - 0.07) / 2, along_x, inward)
 
-
-if ANTIQUE:
-    wainscot('wain_back', RW - 0.02, (RCX, z0 + E + 0.005), True, 1)
-    wainscot('wain_left', RD - 0.06, (x0 + E + 0.005, RCZ), False, 1)
-    wainscot('wain_right', RD - 0.06, (x1 - E - 0.005, RCZ), False, -1)
-    _dx0, _dx1 = 0.05 - 0.5, 0.05 + 0.5  # 扉の穴（下の DOOR_X0/X1 と同じ）
-    wainscot('wain_front_l', _dx0 - x0 - 0.04, ((x0 + _dx0) / 2 + 0.01, z1 - E - 0.005), True, -1)
-    wainscot('wain_front_r', x1 - _dx1 - 0.04, ((_dx1 + x1) / 2 - 0.01, z1 - E - 0.005), True, -1)
 
 # ---------------- テーブル ----------------
 # 厚いオークの無垢板（3 枚をはぎ合わせた天板、厚さ 6.5cm）に、太い角脚（9cm 角）と幕板、低い位置の H 形の貫。
@@ -434,7 +478,9 @@ if ANTIQUE:
 OAK = f'{ASSETS}/tex/oak_veneer_01'
 
 
-def oak_mat(name, tint=1.0, warm=0.0):
+def oak_mat(name, tint=1.0, warm=0.0, tex_dir=None, size=(0.6, 1.1), axis='x', tone=None, ring=900.0, end=(0xc2a283, 0xa0805f)):
+    """木の質感。tex_dir で木の種類、size で目の細かさ（m）、axis で長さの向き、tone で染め色、ring で年輪の細かさを変える"""
+    OAK = f'{ASSETS}/tex/{tex_dir or "oak_veneer_01"}'
     m, nt, p = newmat(name)
     L = nt.links
 
@@ -450,9 +496,18 @@ def oak_mat(name, tint=1.0, warm=0.0):
 
     tc = N('ShaderNodeTexCoord')
     P = N('ShaderNodeSeparateXYZ')
-    L.new(tc.outputs['Object'], P.inputs[0])
     Nn = N('ShaderNodeSeparateXYZ')
-    L.new(tc.outputs['Normal'], Nn.inputs[0])
+    if axis == 'x':
+        L.new(tc.outputs['Object'], P.inputs[0])
+        L.new(tc.outputs['Normal'], Nn.inputs[0])
+    else:  # 長さの向きが x になるように、座標と法線の成分を入れ替える
+        for key, dst in (('Object', P), ('Normal', Nn)):
+            a_ = N('ShaderNodeSeparateXYZ')
+            c_ = N('ShaderNodeCombineXYZ')
+            L.new(tc.outputs[key], a_.inputs[0])
+            for k, src_ in enumerate({'y': 'YZX', 'z': 'ZXY'}[axis]):
+                L.new(a_.outputs[src_], c_.inputs[k])
+            L.new(c_.outputs[0], dst.inputs[0])
     ay = N('ShaderNodeMath', operation='ABSOLUTE')
     L.new(Nn.outputs['Y'], ay.inputs[0])
     az = N('ShaderNodeMath', operation='ABSOLUTE')
@@ -480,12 +535,14 @@ def oak_mat(name, tint=1.0, warm=0.0):
     L.new(oi.outputs['Random'], off2.inputs[0])
     L.new(off2.outputs['Value'], vv.inputs[1])
     vec = N('ShaderNodeCombineXYZ')
-    s1 = N('ShaderNodeMath', operation='DIVIDE', i_1=0.6)
+    s1 = N('ShaderNodeMath', operation='DIVIDE', i_1=size[0])
     L.new(uu.outputs['Value'], s1.inputs[0])
-    s2 = N('ShaderNodeMath', operation='DIVIDE', i_1=1.1)
+    s2 = N('ShaderNodeMath', operation='DIVIDE', i_1=size[1])
     L.new(vv.outputs['Value'], s2.inputs[0])
-    L.new(s1.outputs['Value'], vec.inputs[0])
-    L.new(s2.outputs['Value'], vec.inputs[1])
+    # トネリコの画像は木目が横向きなので、縦横を入れ替える
+    turned = tex_dir == 'ash_veneer'
+    L.new(s1.outputs['Value'], vec.inputs[1 if turned else 0])
+    L.new(s2.outputs['Value'], vec.inputs[0 if turned else 1])
 
     def tex(fn, cs):
         t = N('ShaderNodeTexImage', interpolation='Cubic')
@@ -505,14 +562,31 @@ def oak_mat(name, tint=1.0, warm=0.0):
     L.new(hs.outputs['Value'], hue.inputs['Saturation'])
     L.new(col, hue.inputs['Color'])
     side_col = hue.outputs['Color']
+    if tone is not None:  # 染め色（木目の濃淡は残す）
+        tn = N('ShaderNodeMix', data_type='RGBA', blend_type='MULTIPLY', i_Factor=1.0)
+        L.new(side_col, tn.inputs['A'])
+        tn.inputs['B'].default_value = hexc(tone)
+        side_col = tn.outputs['Result']
     # 切り口（法線が X 向き）: 年輪
     ry = N('ShaderNodeMath', operation='ADD')
     L.new(P.outputs['Y'], ry.inputs[0])
     off3 = N('ShaderNodeMath', operation='MULTIPLY_ADD', i_1=0.08, i_2=0.06)
     L.new(oi.outputs['Random'], off3.inputs[0])
-    L.new(off3.outputs['Value'], ry.inputs[1])
-    rz = N('ShaderNodeMath', operation='ADD', i_1=-0.09)
+    turn = N('ShaderNodeMath', operation='MULTIPLY', i_1=17.0)
+    L.new(oi.outputs['Random'], turn.inputs[0])
+    tsn = N('ShaderNodeMath', operation='SINE')
+    L.new(turn.outputs['Value'], tsn.inputs[0])
+    tcs = N('ShaderNodeMath', operation='COSINE')
+    L.new(turn.outputs['Value'], tcs.inputs[0])
+    offy = N('ShaderNodeMath', operation='MULTIPLY')
+    L.new(off3.outputs['Value'], offy.inputs[0])
+    L.new(tsn.outputs['Value'], offy.inputs[1])
+    L.new(offy.outputs['Value'], ry.inputs[1])
+    offz = N('ShaderNodeMath', operation='MULTIPLY', i_1=0.1)
+    L.new(tcs.outputs['Value'], offz.inputs[0])
+    rz = N('ShaderNodeMath', operation='ADD')
     L.new(P.outputs['Z'], rz.inputs[0])
+    L.new(offz.outputs['Value'], rz.inputs[1])
     rv = N('ShaderNodeCombineXYZ')
     L.new(ry.outputs['Value'], rv.inputs[0])
     L.new(rz.outputs['Value'], rv.inputs[1])
@@ -523,7 +597,7 @@ def oak_mat(name, tint=1.0, warm=0.0):
     rr = N('ShaderNodeMath', operation='MULTIPLY_ADD', i_1=0.004)
     L.new(wob.outputs['Fac'], rr.inputs[0])
     L.new(rl.outputs['Value'], rr.inputs[2])
-    ring = N('ShaderNodeMath', operation='MULTIPLY', i_1=900.0)
+    ring = N('ShaderNodeMath', operation='MULTIPLY', i_1=ring)
     L.new(rr.outputs['Value'], ring.inputs[0])
     sn = N('ShaderNodeMath', operation='SINE')
     L.new(ring.outputs['Value'], sn.inputs[0])
@@ -533,8 +607,8 @@ def oak_mat(name, tint=1.0, warm=0.0):
     L.new(tc.outputs['Object'], pores.inputs['Vector'])
     endc = N('ShaderNodeMix', data_type='RGBA')
     L.new(rmap.outputs['Result'], endc.inputs['Factor'])
-    endc.inputs['A'].default_value = hexc(0xc2a283)
-    endc.inputs['B'].default_value = hexc(0xa0805f)
+    endc.inputs['A'].default_value = hexc(end[0])
+    endc.inputs['B'].default_value = hexc(end[1])
     endc2 = N('ShaderNodeMix', data_type='RGBA', blend_type='MULTIPLY')
     L.new(pores.outputs['Fac'], endc2.inputs['Factor'])
     L.new(endc.outputs['Result'], endc2.inputs['A'])
@@ -592,6 +666,18 @@ def timber(name, length, w, h, parent, center, axis, bevel, segs=3, mat=None):
     o.matrix_basis = Matrix.Translation(Vector(center)) @ R
     IN.objects.link(o)
     return o
+
+
+if ANTIQUE:
+    # 腰板はクルミ（框は目が細かく、鏡板は大きな板目）、机はオーク、郵便受けは杉で、木の種類と目の大きさを変える
+    M['wainscot'] = oak_mat('in_wainscot', tint=0.70, warm=-0.02, tex_dir='ash_veneer', size=(0.30, 0.95), tone=0xb39a80, ring=620.0, end=(0x6a4c34, 0x4b3322))
+    M['wain_panel'] = oak_mat('in_wain_panel', tint=0.70, warm=-0.02, tex_dir='ash_veneer', size=(0.95, 2.1), tone=0xab9074, ring=500.0, end=(0x6a4c34, 0x4b3322))
+    wainscot('wain_back', RW - 0.02, (RCX, z0 + E + 0.005), True, 1)
+    wainscot('wain_left', RD - 0.06, (x0 + E + 0.005, RCZ), False, 1)
+    wainscot('wain_right', RD - 0.06, (x1 - E - 0.005, RCZ), False, -1)
+    _dx0, _dx1 = 0.05 - 0.5, 0.05 + 0.5  # 扉の穴（下の DOOR_X0/X1 と同じ）
+    wainscot('wain_front_l', _dx0 - x0 - 0.04, ((x0 + _dx0) / 2 + 0.01, z1 - E - 0.005), True, -1)
+    wainscot('wain_front_r', x1 - _dx1 - 0.04, ((_dx1 + x1) / 2 - 0.01, z1 - E - 0.005), True, -1)
 
 
 TW, TD, TT = 1.8, 0.84, 0.065  # 天板の幅・奥行き・厚さ
@@ -680,6 +766,53 @@ def age(m, edge=None, edge_amt=0.5, radius=0.004, dirt=None, dirt_amt=0.4, dist=
         L.new(g.outputs['Result'], mul.inputs[1])
         src = layer(src, mul.outputs['Value'], edge)
     L.new(src, inp)
+    return m
+
+
+def scratches(m, amt=0.35, scale=9.0, color=0xb99468, thr=0.70):
+    """長く使った木の、細い擦り傷（向きの違う 2 組）。所々だけに出る"""
+    nt = m.node_tree
+    L = nt.links
+    p = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    oi = nt.nodes.new('ShaderNodeObjectInfo')
+    src = p.inputs['Base Color'].links[0].from_socket
+    where = nt.nodes.new('ShaderNodeTexNoise')
+    where.inputs['Scale'].default_value = 4.0
+    where.inputs['Detail'].default_value = 3.0
+    L.new(tc.outputs['Object'], where.inputs['Vector'])
+    wr = nt.nodes.new('ShaderNodeMapRange')
+    wr.inputs['From Min'].default_value = 0.48
+    wr.inputs['From Max'].default_value = 0.62
+    wr.inputs['To Max'].default_value = amt
+    L.new(where.outputs['Fac'], wr.inputs['Value'])
+    for ang in ((0.35, 0.5, 0.3), (-0.9, 0.2, 1.1)):
+        mp = nt.nodes.new('ShaderNodeMapping')
+        mp.inputs['Rotation'].default_value = ang
+        mp.inputs['Scale'].default_value = (scale, scale * 60, scale * 60)
+        L.new(tc.outputs['Object'], mp.inputs['Vector'])
+        ad = nt.nodes.new('ShaderNodeVectorMath')
+        L.new(mp.outputs[0], ad.inputs[0])
+        L.new(oi.outputs['Random'], ad.inputs[1])
+        n = nt.nodes.new('ShaderNodeTexNoise')
+        n.inputs['Scale'].default_value = 1.0
+        n.inputs['Detail'].default_value = 1.0
+        L.new(ad.outputs[0], n.inputs['Vector'])
+        r = nt.nodes.new('ShaderNodeMapRange')
+        r.inputs['From Min'].default_value = thr
+        r.inputs['From Max'].default_value = thr + 0.05
+        L.new(n.outputs['Fac'], r.inputs['Value'])
+        mu = nt.nodes.new('ShaderNodeMath')
+        mu.operation = 'MULTIPLY'
+        L.new(r.outputs['Result'], mu.inputs[0])
+        L.new(wr.outputs['Result'], mu.inputs[1])
+        mx = nt.nodes.new('ShaderNodeMix')
+        mx.data_type = 'RGBA'
+        L.new(mu.outputs['Value'], mx.inputs['Factor'])
+        L.new(src, mx.inputs['A'])
+        mx.inputs['B'].default_value = hexc(color)
+        src = mx.outputs['Result']
+    L.new(src, p.inputs['Base Color'])
     return m
 
 
@@ -780,9 +913,15 @@ if ANTIQUE:
     co_ = from_bm('cornice', bm)
     co_.data.materials.append(M['white'])
     IN.objects.link(co_)
-    age(M['wainscot'], edge=0x8a6440, edge_amt=0.5, radius=0.005, dirt=0x140c07, dirt_amt=0.5, dist=0.022)
+    age(M['wainscot'], edge=0x8a6440, edge_amt=0.6, radius=0.006, dirt=0x140c07, dirt_amt=0.55, dist=0.022)
+    age(M['wain_panel'], edge=0x7c5838, edge_amt=0.45, radius=0.005, dirt=0x120b06, dirt_amt=0.6, dist=0.03)
+    scratches(M['wainscot'], 0.28, 6.0, 0x8f6d4a)
+    scratches(M['wain_panel'], 0.22, 5.0, 0x86643f)
     age(M['oak'], edge=0xb08a5e, edge_amt=0.5, radius=0.006, dirt=0x2a1a0e, dirt_amt=0.3, dist=0.03)
-    age(M['oak_top'], edge=0xb08a5e, edge_amt=0.5, radius=0.006)
+    age(M['oak_top'], edge=0xb08a5e, edge_amt=0.65, radius=0.007)
+    scratches(M['oak_top'], 0.45, 7.0, 0xb08f66)
+    scratches(M['oak'], 0.3, 7.0, 0x9a7850)
+    scratches(M['board'], 0.3, 5.0, 0x8c6a48)
 
     def trowel(m):
         """漆喰: こてで撫でた跡（ゆるいうねりと細い筋）と、ごく薄い色むら"""
@@ -2566,12 +2705,19 @@ box(0.05, 0.007, 0.006, M['mail_brass'], hinge, (0, -0.049, 0.004), bevel=0.0015
 slot_env = node('mail_env_in', mail, (0.015, SLOT_CY - 0.034, 0.083), (-1.2, 0, 0))
 sheet('mail_env', slot_env, 0.2, 0.1, MAILP['env_white_front'], MAILP['env_white_back'], bow=0.0015, curl=-0.006)
 
-# --- 受け箱（ブナ）: 背板・底・前板（低め）・横は台形 ---
+_cedar = dict(tint=1.0, warm=-0.02, tex_dir='white_oak_veneer', size=(0.16, 0.42), tone=0xe2c09a, ring=1500.0, end=(0xa67c55, 0x85603f))
+M['cedar'] = oak_mat('in_cedar', **_cedar)  # 目は左右
+M['cedar_side'] = oak_mat('in_cedar_side', axis='z', **_cedar)  # 横板: 目は縦
+for _m in (M['cedar'], M['cedar_side']):
+    if ANTIQUE:
+        age(_m, edge=0xe0bb8c, edge_amt=0.7, radius=0.004, dirt=0x2a180c, dirt_amt=0.55, dist=0.03)
+        scratches(_m, 0.4, 12.0, 0xd8b588)
+# --- 受け箱（杉）: 背板・底・前板（低め）・横は台形 ---
 BXW, BXD, BXH, BXF = 0.46, 0.15, 0.27, 0.1  # 幅・奥行き・背の高さ・前の高さ
 BY0 = MAIL_Y - 0.08 - BXH  # 箱の底
-box(BXW, BXH, 0.012, M['beech'], mail, (0, BY0 + BXH / 2, 0.006), bevel=0.002, name='mail_box')
-box(BXW - 0.024, 0.014, BXD - 0.024, M['beech'], mail, (0, BY0 + 0.007, 0.012 + (BXD - 0.024) / 2), bevel=0.0015, name='mail_box')
-box(BXW, BXF, 0.014, M['beech'], mail, (0, BY0 + BXF / 2, BXD - 0.007), bevel=0.003, name='mail_box')
+box(BXW, BXH, 0.012, M['cedar'], mail, (0, BY0 + BXH / 2, 0.006), bevel=0.002, name='mail_box')
+box(BXW - 0.024, 0.014, BXD - 0.024, M['cedar'], mail, (0, BY0 + 0.007, 0.012 + (BXD - 0.024) / 2), bevel=0.0015, name='mail_box')
+box(BXW, BXF, 0.014, M['cedar'], mail, (0, BY0 + BXF / 2, BXD - 0.007), bevel=0.003, name='mail_box')
 for sx in (-1, 1):
     sb = bmesh.new()
     prof = [(0.0, 0.0), (BXD, 0.0), (BXD, BXF), (0.012, BXH)]
@@ -2583,10 +2729,10 @@ for sx in (-1, 1):
         j = (i + 1) % 4
         sb.faces.new((vv[0][i], vv[1][i], vv[1][j], vv[0][j]))
     bmesh.ops.recalc_face_normals(sb, faces=sb.faces)
-    attach(from_bm('mail_box_side', sb), mail, [M['beech']], bevel=0.0025)
+    attach(from_bm('mail_box_side', sb), mail, [M['cedar_side']], bevel=0.0025)
     # 横板と前板・背板を留める木の栓（ダボ）
     for (zz, yy) in ((BXD - 0.007, BXF * 0.3), (BXD - 0.007, BXF * 0.75), (0.006, BXH * 0.35), (0.006, BXH * 0.8)):
-        cyl(0.004, 0.004, 0.0012, M['beech'], mail, (sx * (BXW / 2 + 0.0004), BY0 + yy, zz), (0, 0, math.pi / 2), seg=16, name='mail_box_peg')
+        cyl(0.004, 0.004, 0.0012, M['cedar'], mail, (sx * (BXW / 2 + 0.0004), BY0 + yy, zz), (0, 0, math.pi / 2), seg=16, name='mail_box_peg')
 # 前板の真鍮の名札（LETTERS の彫り）と、背板を壁に留めるねじ
 lab = node('mail_label', mail, (0, BY0 + BXF * 0.56, BXD + 0.0005), (0, 0, 0))
 box(0.12, 0.03, 0.002, M['mail_brass'], lab, (0, 0, 0.001), bevel=0.0007, name='mail_label')
@@ -2804,8 +2950,8 @@ def lamp_stand():
     foot = [mw @ v.co for v in arm.data.vertices if cut <= (mw @ v.co).z < cut + 0.02]
     fx = sum(p.x for p in foot) / len(foot)
     fy = sum(p.y for p in foot) / len(foot)
-    paint = flat('lamp_paint', '#2c4436' if ANTIQUE else '#d9583a', rough=0.32, metal=0.0, coat=0.6)
-    steel = flat('lamp_steel', '#b38f55' if ANTIQUE else '#8e8e8e', rough=0.3, metal=1.0)
+    paint = flat('lamp_paint', '#18271f' if ANTIQUE else '#d9583a', rough=0.36, metal=0.0, coat=0.5, noise=0.08)
+    steel = flat('lamp_steel', '#8b7046' if ANTIQUE else '#8e8e8e', rough=0.42, metal=1.0, noise=0.12)
     if ANTIQUE:  # モデルの橙の塗りを、深緑のほうろうに塗り替える（色相をずらして暗く）
         lm = bpy.data.materials.get('desk_lamp_arm_01')
         bsdf = next(n for n in lm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
@@ -2813,8 +2959,8 @@ def lamp_stand():
         if lk:
             hs = lm.node_tree.nodes.new('ShaderNodeHueSaturation')
             hs.inputs['Hue'].default_value = 0.87
-            hs.inputs['Saturation'].default_value = 0.75
-            hs.inputs['Value'].default_value = 0.5
+            hs.inputs['Saturation'].default_value = 0.42
+            hs.inputs['Value'].default_value = 0.13
             lm.node_tree.links.new(lk[0].from_socket, hs.inputs['Color'])
             lm.node_tree.links.new(hs.outputs['Color'], bsdf.inputs['Base Color'])
         else:
@@ -2874,10 +3020,10 @@ def plaster_mat():
     """年を経た石膏キャスト: 象牙色のマット、2層 AO（大きな陰り＋巻き毛・目元・指間の深い陰り）、
     曲率による凸部の明るさ、薄い部位の SSS、2層の細かい石膏の粒"""
     m, nt, p, L, N = mat_nodes('in_plaster')
-    base = hexc(0xe8dfd0 if ANTIQUE else 0xf1eee7)
-    ridge = hexc(0xf3ece0 if ANTIQUE else 0xf8f6f2)
-    dust_mid = hexc(0xc5b79f if ANTIQUE else 0xd1cac0)
-    dust_deep = hexc(0x968670 if ANTIQUE else 0xb5ada1)
+    base = hexc(0xd6cdbd if ANTIQUE else 0xf1eee7)
+    ridge = hexc(0xece4d6 if ANTIQUE else 0xf8f6f2)
+    dust_mid = hexc(0xab9b82 if ANTIQUE else 0xd1cac0)
+    dust_deep = hexc(0x6b5b47 if ANTIQUE else 0xb5ada1)
 
     ao_w = N('ShaderNodeAmbientOcclusion', samples=16, only_local=True, i_Distance=0.11)
     rng_w = N('ShaderNodeMapRange', i_From__Min=0.25, i_From__Max=0.96)
@@ -2894,7 +3040,7 @@ def plaster_mat():
     inv_t.inputs[0].default_value = 1.0
     L.new(rng_t.outputs['Result'], inv_t.inputs[1])
     mul_t = N('ShaderNodeMath', operation='MULTIPLY')
-    mul_t.inputs[1].default_value = 0.38
+    mul_t.inputs[1].default_value = 0.72
     L.new(inv_t.outputs['Value'], mul_t.inputs[0])
     mix_deep = N('ShaderNodeMix', data_type='RGBA')
     L.new(mul_t.outputs['Value'], mix_deep.inputs['Factor'])
@@ -3021,6 +3167,9 @@ def statue():
 statue()
 
 # ---------------- 棚 ----------------
+if ANTIQUE:
+    age(M['wood'], edge=0x9c7450, edge_amt=0.6, radius=0.005, dirt=0x140c07, dirt_amt=0.45, dist=0.03)
+    scratches(M['wood'], 0.3, 8.0, 0x9a744e)
 shelf = node('shelf', pos=(-2.38, 0, 0.55), rot=(0, math.pi / 2, 0))
 SW, SH, SD, ST = 0.42, 0.9, 0.32, 0.018
 # 板どうしは重ねない（重なると、焼き込みで黒くなった面が角にちらつく）
@@ -3041,6 +3190,8 @@ for i in range(6):
     h = 0.2 + (i % 2) * 0.04
     bm_ = pbr(f'in_book{i}', 'rough_linen', 3.0, hexc(cols[i]), 0.95, normal=0.8, rough=0.8, spec=0.3)
     box(w, h, 0.2, bm_, shelf, (-0.15 + i * 0.047, 0.3 + 0.0075 + h / 2, 0.0), (0, 0, 0.0 if i < 5 else -0.12), bevel=0.003, name='book')
+
+exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'interior_props.py')).read(), 'interior_props.py', 'exec'))
 
 # ---------------- 灯り ----------------
 # デスクライトの電球（モデルの傘の中に小さな面光源）

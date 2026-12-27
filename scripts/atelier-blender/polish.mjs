@@ -24,14 +24,20 @@ const io = new NodeIO()
 
 /** 画像の質（既定 84）。面の広い背景と、近くで見るものは高めにする */
 const QUALITY = { backdrop: 82, ground_a: 72, ext_Front: 92, ext_Plants_Border_rgba: 80, ext_Plants_Hero_rgba: 76, ext_Plants_Shrubs_rgba: 78, in_Walls: 92, in_Floor: 88, in_Rug: 86, in_Window: 90, in_Mail: 90, in_Statue: 82, in_Wainscot: 90 };
-/** 縮める画像の大きさ（低い草と灌木は画面で小さく写るので、4096px は要らない） */
+/** 縮める画像の大きさ。表示メモリ（幅×高さ×4×1.33）の合計を PC 1,100MB・スマホ 380MB に収める。
+ * 4096px は、床・壁・机・腰板・建物の正面・屋根・背景だけに使う。スマホ用はこの半分 */
 const MAX_SIZE = {
-  ext_Plants_Border_rgba: 2048, ext_Plants_Shrubs_rgba: 2048, ext_Plants_Hero_rgba: 3072,
-  in_Chair: 2048, in_Mail: 3072, in_Pens: 3072, in_Statue: 3072, orm_Wainscot: 1024,
+  ext_Plants_Border_rgba: 2048, ext_Plants_Shrubs_rgba: 1536, ext_Plants_Hero_rgba: 3072, ground_a: 2560,
+  ext_Yard: 2560, ext_Rest: 2048, ext_Door: 1536, ext_Sign: 1024,
+  bb_src_tree_small_02_0: 1024, bb_src_pine_tree_01_1: 768, bb_src_pine_tree_01_2: 684, bb_src_fir_tree_01_1: 628, bb_src_fir_tree_01_2: 684,
+  in_Walls: 3072, in_Rug: 2048, in_Chair: 2048, in_Easel: 2048, in_Furniture: 2048, in_Mail: 2048, in_Pens: 2560, in_Statue: 2560, in_Window: 2048,
+  in_Lamp: 1536, in_Tray: 1024, in_Props: 1024,
+  nrm_Floor: 2048, orm_Floor: 1024, nrm_Table: 1024, orm_Table: 1024, nrm_Wainscot: 1024, orm_Wainscot: 1024,
+  nrm_Mail: 1024, orm_Mail: 1024, nrm_Pens: 512, orm_Pens: 512, nrm_Lamp: 512, orm_Lamp: 512,
 };
 /** 残す三角形の割合（PC 用・スマホ用） */
-const KEEP = { Plants_Border: 0.5, Plants_Shrubs: 0.75, Yard: 0.45 };
-const KEEP_SM = { Plants_Border: 0.32, Plants_Shrubs: 0.5, Plants_Hero: 0.55, Yard: 0.35, In_Statue: 0.6 };
+const KEEP = { In_Statue: 0.85, In_Pens: 0.75, Plants_Border: 0.42, Plants_Shrubs: 0.75, Yard: 0.45 };
+const KEEP_SM = { Plants_Border: 0.32, Plants_Shrubs: 0.5, Plants_Hero: 0.55, Yard: 0.35, In_Statue: 0.6, In_Pens: 0.55 };
 /** 座標を丸める目盛り（m）。全部品で共通の目盛りなので、部品どうしの継ぎ目はずれない */
 const GRID = (name) => (name === 'In_Statue' ? 2 ** -14 : name.startsWith('In_') ? 2 ** -15 : name.startsWith('Plants_') ? 2 ** -11 : 2 ** -13);
 const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
