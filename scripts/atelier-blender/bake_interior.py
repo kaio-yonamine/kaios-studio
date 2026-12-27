@@ -238,6 +238,26 @@ def flat_uv(o):
                 uv.data[li].uv = (co.dot(u) + off, co.dot(v))
             off += 0.05
 
+
+def cloth_uv(o, nu, nv):
+    """ひだのある布を、広げた 1 枚の布として並べる（ひだごとに切り離すと、すき間が多くノイズ除去も効きにくい）"""
+    me = o.data
+    uv = me.uv_layers['bake']
+    assert len(me.polygons) == nu * nv
+    rows = [[me.vertices[j * (nu + 1) + i].co for i in range(nu + 1)] for j in range(nv + 1)]
+    # 横の位置は、布に沿った長さ（全部の段の平均）で決める
+    step = [sum((r[i + 1] - r[i]).length for r in rows) / len(rows) for i in range(nu)]
+    xs = [0.0]
+    for d in step:
+        xs.append(xs[-1] + d)
+    h = max(v.co.z for v in me.vertices) - min(v.co.z for v in me.vertices)
+    for p in me.polygons:
+        # 頂点の番号は格子の並びのまま（段 × 列）
+        for li in p.loop_indices:
+            row, col = divmod(me.loops[li].vertex_index, nu + 1)
+            uv.data[li].uv = (xs[col], h * row / nv)
+
+
 # 焼き込み用の UV（グループごとに 1 枚の画像へ詰める）
 # UV の操作（smart_project・pack_islands）は、オブジェクトごとに材質の画像の縦横比で UV を縮める。
 # 横長の絵柄を貼った紙はそれで潰れるので、UV を作るあいだだけ紙の材質から画像を外しておく
@@ -268,6 +288,8 @@ for g, objs in groups.items():
     for o in objs:
         if o.name.startswith(FLAT_UV):
             flat_uv(o)
+        elif o.name.split('.')[0] == 'curtain_cloth':
+            cloth_uv(o, 136, 40)
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
     if g == 'Statue':
@@ -302,11 +324,21 @@ if os.environ.get('UV_LOCK'):
     objs_ = [o for ob in groups.values() for o in ob]
     if os.path.exists(lock):
         saved = np.load(lock)
+        redo = {o.name for g in os.environ.get('UV_REDO', '').split(',') if g for o in groups[g]}
         for o in objs_:
+            if o.name in redo:  # UV_REDO=Window のように名指しした組は、並びを作り直す
+                continue
             d = saved[o.name]
             assert len(d) == len(o.data.loops) * 2, f'UV_LOCK: {o.name} の形が変わっています。{lock} を消して全部焼き直してください'
             o.data.uv_layers['bake'].data.foreach_set('uv', d)
             o.data.update()
+        if redo:
+            out_ = {k: saved[k] for k in saved.files if k not in redo}
+            for o in objs_:
+                if o.name in redo:
+                    out_[o.name] = np.empty(len(o.data.loops) * 2, np.float32)
+                    o.data.uv_layers['bake'].data.foreach_get('uv', out_[o.name])
+            np.savez(lock, **out_)
         print('UV LOCKED', len(objs_), flush=True)
     else:
         out_ = {}

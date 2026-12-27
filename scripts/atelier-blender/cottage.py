@@ -641,7 +641,7 @@ def emit(name, color, strength):
     return m
 
 
-def botanical_img_mat(name, fname, rough=0.48, sss=0.22, tint_attr=None):
+def botanical_img_mat(name, fname, rough=0.48, sss=0.22, tint_attr=None, bright=1.0):
     """高精細アルファ付き葉・花弁マテリアル（botanical_textures.py が生成した PNG を使用）"""
     m, t, p = new_mat(name)
     uv = t.node('ShaderNodeUVMap', uv_map='UVMap')
@@ -650,6 +650,8 @@ def botanical_img_mat(name, fname, rough=0.48, sss=0.22, tint_attr=None):
     if tint_attr:
         attr = t.node('ShaderNodeAttribute', attribute_name=tint_attr)
         col = t.mix(0.45, col, t.mix(1.0, col, attr.outputs['Color'], 'MULTIPLY'))
+    if bright != 1.0:
+        col = t.mix(1.0, col, (bright, bright, bright * 0.8, 1), 'MULTIPLY')
     set_in(t, p, 'Base Color', col)
     t.link(tx.outputs['Alpha'], p.inputs['Alpha'])
     p.inputs['Roughness'].default_value = rough
@@ -751,7 +753,7 @@ M = {
     'hyd_leaf': botanical_img_mat('hyd_leaf', 'hydrangea_leaf.png', rough=0.44, sss=0.18, tint_attr='leaf_tint'),
     'hyd_floret': botanical_img_mat('hyd_floret', 'hydrangea_floret.png', rough=0.58, sss=0.35, tint_attr='leaf_tint'),
     'hosta_leaf': botanical_img_mat('hosta_leaf', 'hosta_leaf.png', rough=0.42, sss=0.16, tint_attr='leaf_tint'),
-    'ivy_leaf': botanical_img_mat('ivy_leaf', 'ivy_leaf.png', rough=0.36, sss=0.12, tint_attr='leaf_tint'),
+    'ivy_leaf': botanical_img_mat('ivy_leaf', 'ivy_leaf.png', rough=0.36, sss=0.12, tint_attr='leaf_tint', bright=1.7),
     'rose_bloom': botanical_img_mat('rose_bloom', 'rose_bloom.png', rough=0.55, sss=0.32, tint_attr='leaf_tint'),
     'delph_flower': botanical_img_mat('delph_flower', 'delphinium_flower.png', rough=0.55, sss=0.30, tint_attr='leaf_tint'),
     'stem_green': plain('stem_green', '#3f5a30', 0.68, bump=0.12, bump_scale=120, ao_str=0.35),
@@ -2711,21 +2713,53 @@ def add_rose(bm, clayer, center, normal, radius, tone, rnd):
                     # 奥（根もと）ほど濃い桃色、縁ほど白い
                     for lp in face.loops:
                         edge = 1.0 if lp.vert in grid[2] else 0.62 if lp.vert in grid[1] else 0.35
-                        w = (0.55 + 0.45 * edge) * (0.80 + 0.066 * ring)
+                        w = (0.74 + 0.26 * edge) * (0.90 + 0.033 * ring)
                         lp[clayer] = (min(1, tone[0] * sh * (0.86 + 0.14 * edge)), min(1, tone[1] * sh * w), min(1, tone[2] * sh * w), 1.0)
             np_ += 1
     return np_
 
 
+def tree_bark(name, tint):
+    """高い木の幹。同じ節の輪が等間隔に並んで見えないよう、縦に引き伸ばし、ずらした 2 枚を大きなむらで混ぜる"""
+    m, t, p = new_mat(name)
+    tc = t.node('ShaderNodeTexCoord')
+    X = t.xyz(tc.outputs['Object'])
+    wob = t.noise(tc.outputs['Object'], 0.55, 3, 0.5)
+    d = f'{ASSETS}/tex/bark_brown_02'
+
+    def layer(sx, sz, ox, oz):
+        v = t.comb(t.math('ADD', t.math('MULTIPLY', X[0], sx), ox), t.math('ADD', t.math('MULTIPLY', X[1], sx), ox * 1.7),
+                   t.math('ADD', t.math('ADD', t.math('MULTIPLY', X[2], sz), oz), t.math('MULTIPLY', wob, 0.8)))
+        return t.img(f'{d}/Diffuse.jpg', v, proj='BOX', blend=0.4).outputs['Color'], t.img(f'{d}/nor_gl.jpg', v, 'Non-Color', 'BOX', 0.4).outputs['Color']
+    c1, n1 = layer(1.5, 0.23, 0.0, 0.0)
+    c2, n2 = layer(1.15, 0.137, 0.37, 0.61)
+    k = t.maprange(t.noise(tc.outputs['Object'], 1.3, 4, 0.6), 0.40, 0.60, 0.0, 1.0)
+    bw = t.node('ShaderNodeRGBToBW')
+    t.link(t.mix(k, c1, c2), bw.inputs[0])
+    lum = t.maprange(bw.outputs[0], 0.02, 0.30, 0.62, 1.30)  # 濃い節だけが目立たないように明暗をならす
+    big = t.maprange(t.noise(tc.outputs['Object'], 0.8, 4, 0.6), 0.3, 0.7, 0.82, 1.16)
+    lum = t.math('MULTIPLY', lum, big)
+    set_in(t, p, 'Base Color', t.mix(1.0, t.comb(lum, lum, lum), hexc(tint), 'MULTIPLY'))
+    p.inputs['Roughness'].default_value = 0.92
+    nm = t.node('ShaderNodeNormalMap')
+    nm.inputs['Strength'].default_value = 0.8
+    t.link(t.mix(k, n1, n2), nm.inputs['Color'])
+    t.link(nm.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+
 def rose_petal_mat():
     m, t, p = new_mat('rose_petal')
     a = t.node('ShaderNodeAttribute', attribute_name='leaf_tint')
-    ao = t.maprange(t.ao(0.02), 0.1, 0.9, 0.62, 1.0)
-    c = t.mix(1.0, a.outputs['Color'], hexc('#f3e6dc'), 'MULTIPLY')
+    ao = t.maprange(t.ao(0.02), 0.1, 0.9, 0.82, 1.0)
+    c = t.mix(1.0, a.outputs['Color'], hexc('#fff4ea'), 'MULTIPLY')
     set_in(t, p, 'Base Color', t.mix(1.0, c, t.comb(ao, ao, ao), 'MULTIPLY'))
     p.inputs['Roughness'].default_value = 0.6
     p.inputs['Subsurface Weight'].default_value = 0.25
     p.inputs['Subsurface Radius'].default_value = (0.012, 0.006, 0.005)
+    # 花びらは薄く光を通すので、日陰側もほんのり明るい
+    t.link(c, p.inputs['Emission Color'])
+    p.inputs['Emission Strength'].default_value = 0.22
     return m
 
 
@@ -2766,7 +2800,7 @@ def build_climbing_ivy_roses(pts_path, n_leaves=95, n_roses=12, spread=0.22, out
         base_n = (out_nrm + Vector((rnd.uniform(-0.4, 0.4), rnd.uniform(-0.4, 0.4), rnd.uniform(0.15, 0.55)))).normalized()
         rr = rnd.uniform(*rose)
         bl = rnd.uniform(0.3, 1.0) * blush  # 1 輪ごとに淡い桃色の濃さを変える
-        r_tone = (1.0, rnd.uniform(0.92, 0.99) - 0.30 * bl, rnd.uniform(0.90, 0.97) - 0.22 * bl, 1.0)
+        r_tone = (1.0, rnd.uniform(0.92, 0.99) - 0.20 * bl, rnd.uniform(0.90, 0.97) - 0.13 * bl, 1.0)
         add_rose(bm_r, cl_r, p, base_n, rr, r_tone, rnd)
         # バラのすぐ背後に濃いアイビー葉を 3 枚添えて宙に浮いて見えないようにする
         for _ in range(3):
@@ -3050,7 +3084,7 @@ def load_model(name):
                 nt.links.new(a_mix.outputs[0], mx.inputs[2])
                 nt.links.new(mx.outputs[0], out_n.inputs['Surface'])
     if name in ('pine_tree_01', 'fir_tree_01'):
-        bark = M.get('tree_' + name) or pbr('tree_' + name, 'bark_brown_02', 0.9, '#5f5042' if 'fir' in name else '#6b4f3b', 0.45, normal=1.0, ao_str=0.0)
+        bark = M.get('tree_' + name) or tree_bark('tree_' + name, '#6a5a4b' if 'fir' in name else '#745745')
         M['tree_' + name] = bark
         for gg in groups:
             for o in gg:

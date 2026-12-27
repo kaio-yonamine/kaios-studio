@@ -30,7 +30,7 @@ const MAX_SIZE = {
   ext_Plants_Border_rgba: 2048, ext_Plants_Shrubs_rgba: 1536, ext_Plants_Hero_rgba: 3072, ground_a: 2560,
   ext_Yard: 2560, ext_Rest: 2048, ext_Door: 1536, ext_Sign: 1024,
   bb_src_tree_small_02_0: 1024, bb_src_pine_tree_01_1: 768, bb_src_pine_tree_01_2: 684, bb_src_fir_tree_01_1: 628, bb_src_fir_tree_01_2: 684,
-  in_Walls: 3072, in_Rug: 2048, in_Chair: 2048, in_Easel: 2048, in_Furniture: 2048, in_Mail: 2048, in_Pens: 2560, in_Statue: 2560, in_Window: 2048,
+  in_Walls: 3072, in_Wainscot: 3072, in_Rug: 2048, in_Chair: 2048, in_Easel: 2048, in_Furniture: 2048, in_Mail: 2048, in_Pens: 2560, in_Statue: 2560, in_Window: 2048,
   in_Lamp: 1536, in_Tray: 1024, in_Props: 1024,
   nrm_Floor: 2048, orm_Floor: 1024, nrm_Table: 1024, orm_Table: 1024, nrm_Wainscot: 1024, orm_Wainscot: 1024,
   nrm_Mail: 1024, orm_Mail: 1024, nrm_Pens: 512, orm_Pens: 512, nrm_Lamp: 512, orm_Lamp: 512,

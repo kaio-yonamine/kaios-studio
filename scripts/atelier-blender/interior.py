@@ -203,9 +203,9 @@ M['ink'] = m
 STYLE = os.environ.get('STYLE', 'antique')
 ANTIQUE = STYLE == 'antique'
 if ANTIQUE:
-    P.update(wall=0xe4d6ba, sageWall=0x6f7558, wood=0x5a3e2a, floor=0x5c4029, white=0xe8ddc6, rug=0x6e2a24,
+    P.update(wall=0xf6e4c2, sageWall=0x6f7558, wood=0x5a3e2a, floor=0x5c4029, white=0xe8ddc6, rug=0x6e2a24,
              terracotta=0xb0763a, sage=0x7c8461, sageDeep=0x4f5a44)
-    M['wall'] = pbr('in_wall', 'painted_plaster_wall', 0.9, hexc(P['wall']), 0.72, normal=0.9, rough_mul=1.0, spec=0.3)
+    M['wall'] = pbr('in_wall', 'painted_plaster_wall', 0.9, hexc(P['wall']), 0.86, normal=0.9, rough_mul=1.0, spec=0.3)
     M['sageWall'] = pbr('in_sagewall', 'painted_plaster_wall', 0.9, hexc(P['sageWall']), 0.85, normal=0.9, spec=0.3)
     M['floor'] = pbr('in_floor', 'oak_wood_planks', 0.5, hexc(P['floor']), 0.55, normal=0.8, rough_mul=1.0, spec=0.4)
     M['wood'] = pbr('in_wood', 'oak_veneer_01', 1.2, hexc(P['wood']), 0.75, normal=0.4, rough_mul=0.9, spec=0.45)
@@ -3202,6 +3202,14 @@ lamp.shadow_soft_size = 0.03
 lo_ = bpy.data.objects.new('desk_bulb', lamp)
 IN.objects.link(lo_)
 lo_.location = tb((LAMP_X + 0.17, 1.2 + LAMP_UP, -1.55 + LAMP_DZ))
+# 点いている電球（ランプのモデルに付いている電球を、暖かく光らせる。傘の内側もこの光で明るくなる）
+_bp = next(n for n in bpy.data.materials['desk_lamp_arm_01_light'].node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+for _k in ('Base Color', 'Emission Color', 'Emission Strength'):
+    for _l in list(_bp.inputs[_k].links):
+        bpy.data.materials['desk_lamp_arm_01_light'].node_tree.links.remove(_l)
+_bp.inputs['Base Color'].default_value = (1.0, 0.80, 0.5, 1)
+_bp.inputs['Emission Color'].default_value = (1.0, 0.62, 0.28, 1)
+_bp.inputs['Emission Strength'].default_value = float(os.environ.get('GLOW', '22'))
 # 天井からのやわらかい明かり（曇りの日の室内の回り込みを補う）
 fill = bpy.data.lights.new('ceiling_fill', 'AREA')
 fill.shape = 'RECTANGLE'

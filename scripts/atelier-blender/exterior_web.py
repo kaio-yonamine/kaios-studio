@@ -112,7 +112,7 @@ def render(scene, path, w, h, samples, transparent=False):
     scene.render.resolution_y = h
     scene.cycles.samples = samples
     scene.render.film_transparent = transparent
-    scene.render.image_settings.color_mode = 'RGBA' if transparent else 'RGB'
+    scene.render.image_settings.color_mode = 'RGBA' if transparent and not scene.render.use_compositing else 'RGB'
     scene.render.filepath = path
     t = time.time()
     bpy.ops.render.render(write_still=True)
@@ -130,49 +130,81 @@ def air(scene):
     nt.links.new(tc.outputs['Generated'], sp.inputs[0])
     mr = nt.nodes.new('ShaderNodeMapRange')
     mr.interpolation_type = 'SMOOTHERSTEP'
-    mr.inputs['From Min'].default_value = -0.02
-    mr.inputs['From Max'].default_value = 0.30
-    mr.inputs['To Min'].default_value = 0.92
+    mr.inputs['From Min'].default_value = 0.10
+    mr.inputs['From Max'].default_value = 0.40
+    mr.inputs['To Min'].default_value = 1.0
     mr.inputs['To Max'].default_value = 0.0
     nt.links.new(sp.outputs['Z'], mr.inputs['Value'])
     mx = nt.nodes.new('ShaderNodeMix')
     mx.data_type = 'RGBA'
     nt.links.new(mr.outputs['Result'], mx.inputs['Factor'])
     nt.links.new(src, mx.inputs['A'])
-    mx.inputs['B'].default_value = (0.60, 0.63, 0.50, 1)
+    mx.inputs['B'].default_value = (0.47, 0.53, 0.39, 1)
     nt.links.new(mx.outputs['Result'], bg.inputs['Color'])
-    # 森: 奥行き（ミスト）で混ぜる。空には掛けない
+
+
+def render_air(scene, path, w, h, samples):
+    """空だけの絵と、空を抜いた森の絵を分けて描き、森にだけ霧を掛けて重ねる（1 枚で混ぜると梢のまわりに白い縁が出る）"""
+    air(scene)
+    im = scene.render.image_settings
+    # 1. 空だけ
+    shown = [o for o in scene.objects if not o.hide_render and o.type not in ('LIGHT', 'CAMERA')]
+    for o in shown:
+        o.hide_render = True
+    im.file_format, im.color_depth = 'OPEN_EXR', '16'
+    render(scene, f'{W}/sky.exr', w, h, 4)
+    im.file_format = 'PNG'
+    im.color_depth = '8'
+    for o in shown:
+        o.hide_render = False
+    # 2. 森と地面（空は透明）。奥行き（ミスト）は、空の混ざった縁の画素では森の分だけに戻して使う
     vl = scene.view_layers[0]
     vl.use_pass_mist = True
-    scene.world.mist_settings.start = 24.0
-    scene.world.mist_settings.depth = 62.0
-    scene.world.mist_settings.falloff = 'LINEAR'
+    ms = scene.world.mist_settings
+    ms.start, ms.depth, ms.falloff = 24.0, 62.0, 'LINEAR'
     g = bpy.data.node_groups.new('air', 'CompositorNodeTree')
     g.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
     N = g.nodes.new
     rl = N('CompositorNodeRLayers')
     rl.scene = scene
-    # 空（ミスト = 1）には掛けない。奥行きの値で切り分けると葉の縁に粒が出るので、ミストの値だけでなだらかに分ける
-    def rng(a0, a1, b0, b1):
-        r = N('ShaderNodeMapRange')
-        for key, v in (('From Min', a0), ('From Max', a1), ('To Min', b0), ('To Max', b1)):
-            r.inputs[key].default_value = v
-        g.links.new(rl.outputs['Mist'], r.inputs['Value'])
-        return r.outputs['Result']
+    sky = N('CompositorNodeImage')
+    sky.image = bpy.data.images.load(f'{W}/sky.exr', check_existing=False)
 
-    k = N('ShaderNodeMath')
-    k.operation = 'MULTIPLY'
-    g.links.new(rng(0.0, 0.80, 0.0, 0.50), k.inputs[0])
-    g.links.new(rng(0.82, 1.0, 1.0, 0.0), k.inputs[1])
-    m2 = N('ShaderNodeMix')
-    m2.data_type = 'RGBA'
-    g.links.new(k.outputs[0], m2.inputs['Factor'])
-    g.links.new(rl.outputs['Image'], m2.inputs['A'])
-    m2.inputs['B'].default_value = (0.50, 0.56, 0.42, 1)
+    def math_(op, x, y):
+        n = N('ShaderNodeMath')
+        n.operation = op
+        for i, v in enumerate((x, y)):
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                g.links.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    def mix_(kind, fac, x, y):
+        n = N('ShaderNodeMix')
+        n.data_type, n.blend_type = 'RGBA', kind
+        for k, v in (('Factor', fac), ('A', x), ('B', y)):
+            # 同じ名前の入力が型ごとに並んでいるので、使える方を選ぶ
+            sk = next(i for i in n.inputs if i.name == k and i.enabled)
+            if isinstance(v, (int, float, tuple)):
+                sk.default_value = v
+            else:
+                g.links.new(v, sk)
+        return next(o for o in n.outputs if o.enabled)
+
+    cov = rl.outputs['Alpha']
+    gap = math_('SUBTRACT', 1.0, cov)
+    mist = math_('DIVIDE', math_('SUBTRACT', rl.outputs['Mist'], gap), math_('MAXIMUM', cov, 0.02))
+    f = math_('MULTIPLY', math_('MINIMUM', math_('MAXIMUM', mist, 0.0), 0.8), 0.62)
+    fog = mix_('MULTIPLY', 1.0, (0.50, 0.56, 0.42, 1), cov)
+    col = mix_('ADD', gap, mix_('MIX', f, rl.outputs['Image'], fog), sky.outputs['Image'])
     o = N('NodeGroupOutput')
-    g.links.new(m2.outputs['Result'], o.inputs[0])
+    g.links.new(col, o.inputs[0])
     scene.compositing_node_group = g
     scene.render.use_compositing = True
+    render(scene, path, w, h, samples, transparent=True)
+    scene.render.use_compositing = False
+    scene.render.film_transparent = False
 
 
 def select_only(objs, active=None):
@@ -344,9 +376,7 @@ if STEP == 'renders':
     cb.data.latitude_max = math.radians(LAT[1])
     cb.data.longitude_min = -math.pi
     cb.data.longitude_max = math.pi
-    air(scene)
-    render(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 256)
-    scene.render.use_compositing = False
+    render_air(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 256)
     lift(f'{W}/backdrop.png', 0.70)  # 木陰の森を明るく
 
     # ---- 近くの木: 形違いごとに正面から撮った高精細アルファ板（根元スカートをカットして接地を綺麗に） ----
@@ -394,8 +424,7 @@ elif STEP == 'window':
             if o.type == 'MESH':
                 o.visible_camera = False
     camera(scene, 'cam_window', (-2.75, 0.6, 1.65), rot=(math.pi / 2, 0, math.pi / 2), hfov=110)
-    air(scene)
-    render(scene, f'{W}/window.png', 1600, 1000, 32 if QUICK else 384)
+    render_air(scene, f'{W}/window.png', 1600, 1000, 32 if QUICK else 384)
     lift(f'{W}/window.png', 0.80)
 
 # =====================================================================

@@ -403,9 +403,9 @@ add_mess(apr, hk, [
 ], top_only=False)
 
 # ---- イーゼルの下の床布（帆布。しわと、絵の具の跡） ----
-CLX, CLZ, CLW, CLD = 1.78, -0.42, 1.42, 1.30
+CLX, CLZ, CLW, CLD = 2.22, -0.62, 0.62, 0.86
 clo = node('floor_cloth', pos=(CLX, 0, CLZ), rot=(0, 0.09, 0))
-cl_m = pbr('in_dropcloth', 'rough_linen', 2.6, hexc(0xb7a88c), 0.9, normal=1.1, rough=0.95, spec=0.15)
+cl_m = pbr('in_dropcloth', 'rough_linen', 2.6, hexc(0x7d705a), 0.9, normal=1.1, rough=0.95, spec=0.15)
 
 
 def cloth_pt(u, v):

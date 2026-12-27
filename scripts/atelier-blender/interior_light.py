@@ -34,8 +34,8 @@ def prepare(scene):
     sun.data.color = (1.0, 0.80, 0.56)
     sun.data.angle = math.radians(0.9)
     fill = bpy.data.objects['ceiling_fill']
-    fill.data.energy = float(os.environ.get('FILL', '50'))
-    fill.data.color = (0.80, 0.90, 1.0)
+    fill.data.energy = float(os.environ.get('FILL', '58'))
+    fill.data.color = (0.98, 0.96, 0.92)
     bulb = bpy.data.objects['desk_bulb']
     bulb.data.energy = float(os.environ.get('BULB', '34'))
     bulb.data.color = (1.0, 0.68, 0.38)
@@ -46,6 +46,17 @@ def prepare(scene):
     bulb.data.spot_size = math.radians(158)
     bulb.data.spot_blend = 1.0
     bulb.rotation_euler = Vector((0.30, 0.10, -1.0)).to_track_quat('-Z', 'Y').to_euler()
+    # 笠からもれて壁に広がる暖かい光の輪（影を落とさない、大きくやわらかい灯り）
+    g = bpy.data.lights.new('lamp_halo', 'POINT')
+    g.energy = float(os.environ.get('HALO', '4.5'))
+    g.color = (1.0, 0.66, 0.36)
+    g.shadow_soft_size = 0.12
+    g.use_shadow = False
+    go = bpy.data.objects.new('lamp_halo', g)
+    bpy.data.collections['Interior'].objects.link(go)
+    go.location = (-0.34, 1.46, 1.16)
+    go.visible_camera = False
+    go.visible_glossy = False
     # 開いた扉からの外光が床と壁に回り込んで、扉の側の壁（郵便受け）を照らすぶん
     d = bpy.data.lights.new('door_bounce', 'AREA')
     d.shape = 'RECTANGLE'
