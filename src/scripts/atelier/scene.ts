@@ -24,6 +24,7 @@ import { ROOM } from './config';
 import { PALETTE } from './palette';
 import { drawAppSketch, makeShadowTexture, makeTapeTexture, sheetGeometry } from './paper';
 import { EnvProbe, glassMaterial } from './reflection';
+import { buildSunbeam, WINDOW } from './sunbeam';
 import { enrich, loadSurface, type SurfaceKind } from './surface';
 
 /** PC 用と、スマホ用（画像を半分の大きさにしたもの） */
@@ -372,11 +373,17 @@ export function buildAtelier(opts: {
   }
 
   // ---- 窓ガラス ----（interior.py の窓の寸法 WY・WZ・WWd・WHt と揃える）
-  const windowGlass = new Mesh(track(new PlaneGeometry(1.2, 1.55)), track(glassMaterial(probe.uniforms, 0.65)));
+  const windowGlass = new Mesh(track(new PlaneGeometry(WINDOW.w, WINDOW.h)), track(glassMaterial(probe.uniforms, 0.65)));
   windowGlass.rotation.y = Math.PI / 2;
-  windowGlass.position.set(ROOM.x0 - 0.0825, 1.62, -0.6);
+  windowGlass.position.set(ROOM.x0 - 0.0825, WINDOW.y, WINDOW.z);
   windowGlass.renderOrder = 2;
   interior.add(windowGlass);
+
+  // ---- 窓から差し込む光の筋 ----
+  const sunbeam = buildSunbeam(!!opts.light);
+  track(sunbeam.geometry);
+  track(sunbeam.material);
+  interior.add(sunbeam);
 
   // ---- 窓の外 ----
   // 窓の位置から外を写した写真を、窓の外 D m に立てた板に貼る（写真の画角と同じ大きさにすると、窓からの見え方が合う）
@@ -418,7 +425,7 @@ export function buildAtelier(opts: {
       // 部屋の中から見た状態（外観は隠し、窓の外の写真を見せる）で写す
       const wasView = windowViewMesh.visible;
       windowViewMesh.visible = true;
-      probe.capture(renderer, scene, [exterior.group, windowGlass]);
+      probe.capture(renderer, scene, [exterior.group, windowGlass, sunbeam]);
       windowViewMesh.visible = wasView;
     },
     dispose() {
