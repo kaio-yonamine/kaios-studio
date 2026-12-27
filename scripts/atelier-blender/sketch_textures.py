@@ -68,7 +68,9 @@ class Pencil:
         a = np.asarray(im.filter(ImageFilter.GaussianBlur(0.8)), np.float32) / 255
         self.a = 1 - (1 - self.a) * (1 - a)
 
-    def save(self, name, ink, paper=(236, 227, 206), wash=None):
+    def save(self, name, ink, paper=(205, 189, 156), wash=None):
+        # 部屋では幅 10cm ほどに小さく映り、朝日も当たる。紙は日焼けした色、線は太め、陰は擦筆でぼかした面にして、遠くからでも絵と分かるようにする
+        self.a = np.asarray(Image.fromarray(np.uint8(np.clip(self.a, 0, 1) * 255)).filter(ImageFilter.MaxFilter(7)), np.float32) / 255
         rng = np.random.default_rng(3)
         a = np.asarray(Image.fromarray(np.uint8(np.clip(self.a, 0, 1) * 255)).resize((W, H), Image.LANCZOS), np.float32) / 255
         tooth = np.asarray(Image.fromarray(np.uint8(rng.uniform(0, 255, (H, W)))).filter(ImageFilter.GaussianBlur(0.9)), np.float32)
@@ -83,6 +85,8 @@ class Pencil:
             m, col = wash
             m = np.asarray(m.resize((W, H)).filter(ImageFilter.GaussianBlur(2)), np.float32)[..., None] / 255
             p = p * (1 - m) + p * np.array(col, np.float32) * m
+        smudge = np.asarray(Image.fromarray(np.uint8(a[..., 0] * 255)).filter(ImageFilter.GaussianBlur(9)), np.float32)[..., None] / 255
+        p = p * (1 - 0.55 * smudge)
         out = p * (1 - a) + np.array(ink, np.float32) * a
         Image.fromarray(np.uint8(np.clip(out, 0, 255))).save(f'{OUT}/{name}.png')
 
@@ -226,7 +230,7 @@ def botanical():
     for w_ in (70, 44, 88):
         p.stroke([(x + i * 4, 1066 + 7 * math.sin(i * 1.9 + w_) * (0.5 + 0.5 * math.sin(i * 0.7))) for i in range(w_ // 4)], 1.6, 0.55, 0.4)
         x += w_ + 16
-    p.save('botanical', (74, 62, 50), wash=(wash, (0.74, 0.80, 0.62)))
+    p.save('botanical', (74, 62, 50), wash=(wash.point(lambda v: min(255, int(v * 2.1))), (0.56, 0.68, 0.42)))
 
 
 still_life()
