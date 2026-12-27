@@ -558,7 +558,7 @@ M['herb_gray'] = leafy('in_herb_gray', 0x74856a, 0x98a688)
 M['stem_in'] = leafy('in_stem', 0x5a7038, 0x778a4c)
 M['petal_white'] = leafy('in_petal_white', 0xece6d6, 0xf6f2e8)
 M['petal_pink'] = leafy('in_petal_pink', 0xd9a6a0, 0xecc8c0)
-M['lav_dry'] = leafy('in_lav_dry', 0x6c6484, 0x8d86a0, 0.85)
+M['lav_dry'] = leafy('in_lav_dry', 0x7d74a6, 0xa49cc4, 0.85)
 M['lav_stem'] = leafy('in_lav_stem', 0x8a8a62, 0xa5a076, 0.85)
 M['pollen'] = flat('in_pollen', 0xc8962e, 0.9)
 M['clear_bottle'] = bottle_mat('in_clear_bottle', 0xb9cdc4)
@@ -736,9 +736,9 @@ for i in range(30):  # 上に茎の切り口、下へ花が広がる
     ex, ez = 0.058 * q * math.cos(a), max(-0.022, 0.034 * q * math.sin(a))
     pts = [up_, (cx_, TY, 0.030 + cz_), (ex * 0.6, TY - fl * 0.5, 0.030 + ez * 0.6), (ex * 1.15, TY - fl, 0.032 + ez)]
     _, at = stem('lav_stem', pts, 0.0011, M['lav_stem'], lv, 4)
-    for t in (0.72, 0.765, 0.81, 0.855, 0.90, 0.945, 0.99):  # 花穂
+    for t in (0.72, 0.765, 0.81, 0.855, 0.90, 0.945, 0.99):  # 花穂（面の表は、上下を返したあとに上を向く側。下に向けると影の側だけが焼かれて黒くなる）
         c_ = at(t)
         for k in range(5):
             b = k * 1.257 + t * 40
-            bl_.append((c_, (math.cos(b), -1.0, math.sin(b)), (math.cos(b), 0.5, math.sin(b)), _lr.uniform(0.010, 0.014), 0.0062, 0.05))
+            bl_.append((c_, (math.cos(b), -0.5, math.sin(b)), (-0.5 * math.cos(b), -1.0, -0.5 * math.sin(b)), _lr.uniform(0.010, 0.014), 0.0062, 0.05))
 petals('lav_bloom', bl_, M['lav_dry'], lv, tiny=True)
