@@ -3,7 +3,7 @@
 梁は濃い色の木で、天井ぎわは光も届きにくいので、そのままでは真っ黒に見える。暗い所ほど強く持ち上げて、木目が見えるようにする。
 2 回掛けても結果が変わらないように、いつも元の画像から作り直す。
 
-使い方: WORK=... UV_LOCK=... BEAM=3.2 blender -b --python touchup_beams.py（bake_interior.py のあと、export_interior.py の前）
+使い方: WORK=... UV_LOCK=... BEAM=5.5 blender -b --python touchup_beams.py（bake_interior.py のあと、export_interior.py の前）
 """
 import os
 import shutil
@@ -12,7 +12,7 @@ import bpy
 import numpy as np
 
 WORK = os.environ['WORK']
-GAIN = float(os.environ.get('BEAM', '3.2'))
+GAIN = float(os.environ.get('BEAM', '5.5'))
 PATH, ORIG = f'{WORK}/out/in_Wainscot.exr', f'{WORK}/in_Wainscot.orig.exr'
 if not os.path.exists(ORIG) or os.path.getmtime(PATH) > os.path.getmtime(ORIG) + 1 and not os.path.exists(f'{ORIG}.done'):
     shutil.copy2(PATH, ORIG)
