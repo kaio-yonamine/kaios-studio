@@ -203,7 +203,7 @@ M['ink'] = m
 STYLE = os.environ.get('STYLE', 'antique')
 ANTIQUE = STYLE == 'antique'
 if ANTIQUE:
-    P.update(wall=0xf6e4c2, sageWall=0x6f7558, wood=0x5a3e2a, floor=0x5c4029, white=0xe8ddc6, rug=0x6e2a24,
+    P.update(wall=0xf5ecd9, sageWall=0x76806a, wood=0x6a4a33, floor=0x5c4029, white=0xece7da, rug=0x6e2a24,
              terracotta=0xb0763a, sage=0x7c8461, sageDeep=0x4f5a44)
     M['wall'] = pbr('in_wall', 'painted_plaster_wall', 0.9, hexc(P['wall']), 0.86, normal=0.9, rough_mul=1.0, spec=0.3)
     M['sageWall'] = pbr('in_sagewall', 'painted_plaster_wall', 0.9, hexc(P['sageWall']), 0.85, normal=0.9, spec=0.3)
@@ -641,7 +641,7 @@ def oak_mat(name, tint=1.0, warm=0.0, tex_dir=None, size=(0.6, 1.1), axis='x', t
     return m
 
 
-_OT, _OW = (0.62, 0.1) if ANTIQUE else (1.0, 0.0)  # アンティークは年を経た濃いオーク
+_OT, _OW = (0.66, 0.10) if ANTIQUE else (1.0, 0.0)  # アンティークは年を経た濃いオーク
 M['oak'] = oak_mat('in_oak', tint=_OT, warm=_OW)
 M['oak_top'] = oak_mat('in_oak_top', tint=_OT, warm=_OW)  # 天板（上の面に絵の具の汚れを足す）
 
@@ -670,8 +670,8 @@ def timber(name, length, w, h, parent, center, axis, bevel, segs=3, mat=None):
 
 if ANTIQUE:
     # 腰板はクルミ（框は目が細かく、鏡板は大きな板目）、机はオーク、郵便受けは杉で、木の種類と目の大きさを変える
-    M['wainscot'] = oak_mat('in_wainscot', tint=0.70, warm=-0.02, tex_dir='ash_veneer', size=(0.30, 0.95), tone=0xb39a80, ring=620.0, end=(0x6a4c34, 0x4b3322))
-    M['wain_panel'] = oak_mat('in_wain_panel', tint=0.70, warm=-0.02, tex_dir='ash_veneer', size=(0.95, 2.1), tone=0xab9074, ring=500.0, end=(0x6a4c34, 0x4b3322))
+    M['wainscot'] = oak_mat('in_wainscot', tint=1.02, warm=-0.12, tex_dir='ash_veneer', size=(0.30, 0.95), tone=0xd9c39c, ring=620.0, end=(0xa88a60, 0x86693f))
+    M['wain_panel'] = oak_mat('in_wain_panel', tint=1.04, warm=-0.12, tex_dir='ash_veneer', size=(0.95, 2.1), tone=0xd3bb92, ring=500.0, end=(0xa88a60, 0x86693f))
     wainscot('wain_back', RW - 0.02, (RCX, z0 + E + 0.005), True, 1)
     wainscot('wain_left', RD - 0.06, (x0 + E + 0.005, RCZ), False, 1)
     wainscot('wain_right', RD - 0.06, (x1 - E - 0.005, RCZ), False, -1)
@@ -680,38 +680,54 @@ if ANTIQUE:
     wainscot('wain_front_r', x1 - _dx1 - 0.04, ((_dx1 + x1) / 2 - 0.01, z1 - E - 0.005), True, -1)
 
 
-TW, TD, TT = 1.8, 0.84, 0.065  # 天板の幅・奥行き・厚さ
+TW, TD, TT = 1.8, 0.84, 0.034  # 天板の幅・奥行き・厚さ
 TOP = 0.76  # 天板の上面（机の上の物はこの高さに置いてある）
-LEG = 0.092  # 脚の太さ
+LEG = 0.058  # 脚の太さ（上端。床へ向けて細くなる）
 desk = node('table', pos=(0, 0, -1.55))
 # 天板: 3 枚の板をはぎ合わせる（板の間にごく細い継ぎ目）
 nb = 3
 bw = TD / nb
 for i in range(nb):
     y0 = -TD / 2 + i * bw
-    timber(f'table_top{i}', TW, bw - 0.0006, TT, desk, (0, y0 + bw / 2, TOP - TT / 2), 'x', 0.0045, 4, mat=M['oak_top'])
-# 脚（下へ少しだけ細くはしない: 角材のままの力強さ）
-ix, iy = TW / 2 - 0.11, TD / 2 - 0.085
+    timber(f'table_top{i}', TW, bw - 0.0006, TT, desk, (0, y0 + bw / 2, TOP - TT / 2), 'x', 0.006, 4, mat=M['oak_top'])
+# 脚: 幕板の下から床へ向けて細くなる、面取りした角脚
+ix, iy = TW / 2 - 0.085, TD / 2 - 0.070
 leg_h = TOP - TT
 for sx in (-1, 1):
     for sy in (-1, 1):
-        timber('table_leg', leg_h, LEG, LEG, desk, (sx * ix, sy * iy, leg_h / 2), 'z', 0.005)
+        lg_ = timber('table_leg', leg_h, LEG, LEG, desk, (sx * ix, sy * iy, leg_h / 2), 'z', 0.007)
+        bm_ = bmesh.new()
+        bm_.from_mesh(lg_.data)
+        bmesh.ops.bisect_plane(bm_, geom=bm_.verts[:] + bm_.edges[:] + bm_.faces[:], plane_co=(leg_h / 2 - 0.15, 0, 0), plane_no=(1, 0, 0))
+        for v_ in bm_.verts:  # ローカル -X が床の側
+            if v_.co.x < 0:
+                v_.co.y *= 0.62
+                v_.co.z *= 0.62
+        bm_.to_mesh(lg_.data)
+        bm_.free()
 # 幕板（天板の下、脚の間。脚の面より少し内側）
-ap_h, ap_t = 0.11, 0.03
+ap_h, ap_t = 0.125, 0.022
 for sy in (-1, 1):
     timber('table_apron', 2 * ix - LEG, ap_t, ap_h, desk, (0, sy * (iy - LEG / 2 + ap_t / 2 + 0.012), leg_h - ap_h / 2 - 0.002), 'x', 0.003)
 for sx in (-1, 1):
     timber('table_apron', 2 * iy - LEG, ap_t, ap_h, desk, (sx * (ix - LEG / 2 + ap_t / 2 + 0.012), 0, leg_h - ap_h / 2 - 0.002), 'y', 0.003)
 # 低い位置の貫（H 形）: 両端の脚をつなぐ横木と、その真ん中をつなぐ長い横木
-st = 0.055
-sz = 0.13
+st = 0.030
+sz = 0.15
 for sx in (-1, 1):
-    timber('table_stretcher', 2 * iy - LEG, st, st, desk, (sx * ix, 0, sz), 'y', 0.004)
-timber('table_stretcher', 2 * ix - st, st, st, desk, (0, 0, sz), 'x', 0.004)
+    timber('table_stretcher', 2 * iy - LEG * 0.70, st * 0.8, st, desk, (sx * ix, 0, sz), 'y', 0.005)
+timber('table_stretcher', 2 * ix - st * 0.8, st * 0.8, st, desk, (0, 0, sz), 'x', 0.005)
+# 手前の幕板に引き出し 2 杯（細い影の溝、少しだけ前に出た前板。つまみは interior_props.py）
+DRW, DRH, DRX = 0.56, 0.088, 0.36
+DRY = -(iy - LEG / 2 + ap_t / 2 + 0.012) - ap_t / 2  # 幕板の表（手前が -Y）
+DRZ = leg_h - ap_h / 2 - 0.004
+for sx in (-1, 1):
+    box(DRW + 0.007, DRH + 0.007, 0.002, M['dark'], desk, (sx * DRX, DRZ, -DRY + 0.0005), bevel=0, name='table_drawer_gap')
+    timber('table_drawer', DRW, 0.012, DRH, desk, (sx * DRX, DRY - 0.005, DRZ), 'x', 0.004, 3)
 # 脚の床に当たるところのフェルト（影を締める）
 for sx in (-1, 1):
     for sy in (-1, 1):
-        box(LEG - 0.01, 0.004, LEG - 0.01, M['dark'], desk, (sx * ix, 0.002, -sy * iy), bevel=0.001, name='table_foot')
+        box(LEG * 0.62 - 0.006, 0.004, LEG * 0.62 - 0.006, M['dark'], desk, (sx * ix, 0.002, -sy * iy), bevel=0.001, name='table_foot')
 
 # ---------------- 床板・廻り縁（アンティーク） ----------------
 def age(m, edge=None, edge_amt=0.5, radius=0.004, dirt=None, dirt_amt=0.4, dist=0.03, rough_edge=None):
@@ -913,10 +929,38 @@ if ANTIQUE:
     co_ = from_bm('cornice', bm)
     co_.data.materials.append(M['white'])
     IN.objects.link(co_)
-    age(M['wainscot'], edge=0x8a6440, edge_amt=0.6, radius=0.006, dirt=0x140c07, dirt_amt=0.55, dist=0.022)
-    age(M['wain_panel'], edge=0x7c5838, edge_amt=0.45, radius=0.005, dirt=0x120b06, dirt_amt=0.6, dist=0.03)
-    scratches(M['wainscot'], 0.28, 6.0, 0x8f6d4a)
-    scratches(M['wain_panel'], 0.22, 5.0, 0x86643f)
+    # 額長押: 壁の上の方をひと回りする細い見切り（窓の枠とカーテンの所は切る）。壁と同じ画像に焼くので名前は cornice
+    rprof = [(0, -0.030), (0.009, -0.030), (0.013, -0.024), (0.013, -0.010), (0.021, -0.004), (0.024, 0.004), (0.021, 0.012), (0.012, 0.016), (0.012, 0.022), (0, 0.022)]
+    RAIL_Y = 2.40
+
+    def picture_rail(x_a, z_a, x_b, z_b, nx_, nz_):
+        """(x, z) は three。n は部屋の内側への向き。両端は 45 度で突き合わせず、隣の壁まで通す"""
+        bm = bmesh.new()
+        ra, rb = [], []
+        for d_, h_ in rprof:
+            ra.append(bm.verts.new((x_a + nx_ * d_, -(z_a + nz_ * d_), RAIL_Y + h_)))
+            rb.append(bm.verts.new((x_b + nx_ * d_, -(z_b + nz_ * d_), RAIL_Y + h_)))
+        for k in range(len(rprof) - 1):
+            bm.faces.new((ra[k], rb[k], rb[k + 1], ra[k + 1]))
+        bm.faces.new(ra)
+        bm.faces.new(rb[::-1])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        c_ = Vector(((x_a + x_b) / 2 + nx_ * 0.008, -((z_a + z_b) / 2 + nz_ * 0.008), RAIL_Y))
+        if sum((f.calc_center_median() - c_).dot(f.normal) * f.calc_area() for f in bm.faces) < 0:
+            bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+        o_ = from_bm('cornice', bm)
+        o_.data.materials.append(M['white'])
+        IN.objects.link(o_)
+    xa, xb, za, zb = x0 + E + 0.005, x1 - E - 0.005, z0 + E + 0.005, z1 - E - 0.005
+    picture_rail(xa, za, xb, za, 0, 1)
+    picture_rail(xb, za, xb, zb, -1, 0)
+    picture_rail(xb, zb, xa, zb, 0, -1)
+    picture_rail(xa, zb, xa, 0.055, 1, 0)
+    picture_rail(xa, -1.255, xa, za, 1, 0)
+    age(M['wainscot'], edge=0xd2b384, edge_amt=0.5, radius=0.006, dirt=0x3a2816, dirt_amt=0.55, dist=0.022)
+    age(M['wain_panel'], edge=0xc8a878, edge_amt=0.4, radius=0.005, dirt=0x382614, dirt_amt=0.55, dist=0.03)
+    scratches(M['wainscot'], 0.22, 6.0, 0xd0b58c)
+    scratches(M['wain_panel'], 0.18, 5.0, 0xc8ab80)
     age(M['oak'], edge=0xb08a5e, edge_amt=0.5, radius=0.006, dirt=0x2a1a0e, dirt_amt=0.3, dist=0.03)
     age(M['oak_top'], edge=0xb08a5e, edge_amt=0.65, radius=0.007)
     scratches(M['oak_top'], 0.45, 7.0, 0xb08f66)
@@ -3005,6 +3049,133 @@ lamp_stand()
 # 座面を机に向け（モデルの正面は +z なので半回転）、少しだけ引いて斜めにする（座ろうとして引いたところ）。
 # 質感は Poly Haven の 4K の画像を使う（atelier-assets の glTF を 4K に差し替えてある）
 model('painted_wooden_chair_02', (-0.05, 0, -0.78), rot_y=math.pi + float(os.environ.get('CHAIR_ROT', '0.12')), height=0.9)
+
+
+def walnut_chair():
+    """塗りの椅子を胡桃の木地に替え、座面に、い草を編んで張る"""
+    m = bpy.data.materials['painted_wooden_chair_02']
+    nt = m.node_tree
+    L = nt.links
+    b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    src = b.inputs['Base Color'].links[0].from_socket
+    bw = nt.nodes.new('ShaderNodeRGBToBW')
+    L.new(src, bw.inputs[0])
+    r = nt.nodes.new('ShaderNodeValToRGB')
+    for e_, (p_, c_) in zip(r.color_ramp.elements, ((0.02, 0x3a2415), (0.55, 0x8a603c))):
+        e_.position, e_.color = p_, hexc(c_)
+    L.new(bw.outputs[0], r.inputs['Fac'])
+    # 部材の長い方向は縦の脚と横の桟で違うので、細かい木目は両方向をまぜて薄く
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    mp = nt.nodes.new('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (70, 70, 5)
+    L.new(tc.outputs['Object'], mp.inputs['Vector'])
+    n = nt.nodes.new('ShaderNodeTexNoise')
+    n.inputs['Scale'].default_value = 1.0
+    n.inputs['Detail'].default_value = 5.0
+    L.new(mp.outputs[0], n.inputs['Vector'])
+    k = nt.nodes.new('ShaderNodeMapRange')
+    k.inputs['From Min'].default_value, k.inputs['From Max'].default_value = 0.3, 0.7
+    k.inputs['To Min'].default_value, k.inputs['To Max'].default_value = 0.72, 1.18
+    L.new(n.outputs['Fac'], k.inputs['Value'])
+    sc = nt.nodes.new('ShaderNodeVectorMath')
+    sc.operation = 'SCALE'
+    L.new(r.outputs['Color'], sc.inputs[0])
+    L.new(k.outputs['Result'], sc.inputs['Scale'])
+    L.new(sc.outputs[0], b.inputs['Base Color'])
+    for l_ in list(b.inputs['Roughness'].links):
+        L.remove(l_)
+    b.inputs['Roughness'].default_value = 0.42
+    # い草の座面: 四方の枠から中心へ向けて、枠に直角に張った縄が対角線で折れ合う
+    HX, HZ, Y0 = 0.198, 0.196, 0.415
+    rm, rn, rp = newmat('in_rush')
+    RL = rn.links
+
+    def N(kind, **kw):
+        q = rn.nodes.new(kind)
+        for a_, v_ in kw.items():
+            setattr(q, a_, v_)
+        return q
+    at = N('ShaderNodeAttribute', attribute_name='rush')
+    sp = N('ShaderNodeSeparateXYZ')
+    RL.new(at.outputs['Vector'], sp.inputs[0])
+    fr = N('ShaderNodeMath', operation='PINGPONG')
+    fr.inputs[1].default_value = 0.5
+    RL.new(sp.outputs[0], fr.inputs[0])
+    prof_ = N('ShaderNodeMapRange', interpolation_type='SMOOTHSTEP')
+    prof_.inputs['From Max'].default_value = 0.34
+    RL.new(fr.outputs[0], prof_.inputs['Value'])
+    fl = N('ShaderNodeMath', operation='ROUND')
+    RL.new(sp.outputs[0], fl.inputs[0])
+    wn = N('ShaderNodeTexWhiteNoise', noise_dimensions='2D')
+    cb = N('ShaderNodeCombineXYZ')
+    RL.new(fl.outputs[0], cb.inputs[0])
+    RL.new(sp.outputs[2], cb.inputs[1])
+    RL.new(cb.outputs[0], wn.inputs['Vector'])
+    c1 = N('ShaderNodeMix', data_type='RGBA')
+    RL.new(wn.outputs['Value'], c1.inputs['Factor'])
+    c1.inputs['A'].default_value, c1.inputs['B'].default_value = hexc(0xb39a63), hexc(0xd3bf8a)
+    c2 = N('ShaderNodeMix', data_type='RGBA')
+    RL.new(prof_.outputs['Result'], c2.inputs['Factor'])
+    c2.inputs['A'].default_value = hexc(0x59441f)
+    RL.new(c1.outputs['Result'], c2.inputs['B'])
+    RL.new(c2.outputs['Result'], rp.inputs['Base Color'])
+    tw = N('ShaderNodeTexWave', wave_type='BANDS', bands_direction='DIAGONAL')
+    tw.inputs['Scale'].default_value = 0.9
+    RL.new(at.outputs['Vector'], tw.inputs['Vector'])
+    h_ = N('ShaderNodeMath', operation='MULTIPLY_ADD')
+    h_.inputs[1].default_value = 0.12
+    RL.new(tw.outputs['Fac'], h_.inputs[0])
+    RL.new(prof_.outputs['Result'], h_.inputs[2])
+    bp = N('ShaderNodeBump')
+    bp.inputs['Strength'].default_value, bp.inputs['Distance'].default_value = 0.9, 0.0035
+    RL.new(h_.outputs[0], bp.inputs['Height'])
+    RL.new(bp.outputs[0], rp.inputs['Normal'])
+    rp.inputs['Roughness'].default_value = 0.72
+    rp.inputs['Specular IOR Level'].default_value = 0.25
+    bm = bmesh.new()
+    lay = bm.loops.layers.float_vector.new('rush')
+    NN = 14
+    PITCH = 0.0085
+    for side in range(4):  # 四つの三角。外の縁は枠を巻いて下へ回り込む
+        ca, sa = ((1, 0), (0, 1), (-1, 0), (0, -1))[side]
+        ho, hi_ = (HZ, HX) if side % 2 == 0 else (HX, HZ)
+        rings = []
+        for t in (1.0, 1.0, 1.0, 0.97, 0.90, 0.75, 0.55, 0.30, 0.02):
+            k_ = len(rings)
+            drop = (-0.036, -0.018, -0.006, 0.0, 0.004, 0.005, 0.003, 0.0, -0.002)[k_]
+            out_ = (0.004, 0.009, 0.006, 0, 0, 0, 0, 0, 0)[k_]
+            row = []
+            for i in range(NN + 1):
+                u = (i / NN * 2 - 1) * hi_ * t
+                v = ho * t + out_
+                x_, z_ = (u, v) if side == 0 else (v, u) if side == 1 else (u, -v) if side == 2 else (-v, u)
+                row.append((bm.verts.new((x_, -z_, Y0 + 0.010 + drop)), (u / PITCH, (ho * (1 - t) - drop) / PITCH, side)))
+            rings.append(row)
+        for A_, B_ in zip(rings, rings[1:]):
+            for i in range(NN):
+                q = [A_[i], A_[i + 1], B_[i + 1], B_[i]]
+                f = bm.faces.new([w_[0] for w_ in q])
+                f.smooth = True
+                for lp, w_ in zip(f.loops, q):
+                    lp[lay] = w_[1]
+    bm.normal_update()
+    for f in bm.faces:
+        c_ = f.calc_center_median()
+        if f.normal.dot(Vector((c_.x * 2, c_.y * 2, 1.0 if abs(f.normal.z) > 0.5 else 0))) < 0:
+            f.normal_flip()
+    o = from_bm('chair_rush', bm)
+    o.data.materials.append(rm)
+    ch = bpy.data.objects['painted_wooden_chair_02_holder']
+    IN.objects.link(o)
+    o.parent = ch
+    bpy.context.view_layer.update()
+    s_ = ch.matrix_world.to_scale().x
+    o.matrix_parent_inverse = Matrix.Identity(4)
+    o.matrix_basis = Matrix.Scale(1 / s_, 4) @ Matrix.Translation((-0.003, -0.048, 0))
+
+
+if ANTIQUE:
+    walnut_chair()
 # ---------------- ダビデ像（石膏像）----------------
 # 窓辺の奥の角に、高さ約 2m（台座込み）のミケランジェロのダビデ像の石膏像。体を部屋の中（右手前）へ向ける。
 # 形は Scan the World の "David (Michelangelo)"（Wikimedia Commons、CC BY-SA 4.0、約 120 万三角形の完全多様体スキャン）。

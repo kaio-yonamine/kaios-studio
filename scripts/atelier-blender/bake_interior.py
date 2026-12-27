@@ -55,20 +55,20 @@ GROUPS = {
     'Walls': {'ceiling', 'cornice', 'wall_back_in', 'wall_right_in', 'wall_left_in', 'wall_front_in', 'skirting'},
     'Window': {'window', 'curtain'},
     'Rug': {'rug', 'rug_line', 'rug_fringe'},
-    'Furniture': {'paper', 'paper_stack', 'shelf', 'wall_shelf', 'canvases', 'basket', 'hook', 'floor_cloth'},
+    'Furniture': {'paper', 'paper_stack', 'shelf', 'wall_shelf', 'canvases', 'basket', 'hook', 'floor_cloth', 'plan_chest'},
     # デスクライトは目に入りやすいので、ひとつだけで 1 枚の画像を使い、細かく焼く
     'Lamp': {'desk_lamp_arm_01_holder', 'lamp_stand'},
     # 椅子も手前に大きく映るので、ひとつで 1 枚の画像を使う
     'Chair': {'painted_wooden_chair_02_holder'},
     # 机の上の画材（パレット・筆洗い・筆・チューブ・布・インク瓶）は細かいので、ひとまとめで 1 枚の大きな画像を使う
-    'Pens': {'desk_props', 'ink'},
+    'Pens': {'desk_props', 'ink', 'sill_props'},
     # テーブルは部屋の主役なので、ひとつで 1 枚の大きな画像を使う
     'Table': {'table'},
     'Easel': {'easel'},
     # イーゼルの受け皿は小さいが目に入るので、1 枚の画像で細かく焼く
-    'Tray': {'easel_tray'},
+    'Tray': {'easel_tray', 'frames'},
     # Contact で写す郵便受け
-    'Mail': {'mailbox'},
+    'Mail': {'mailbox', 'key_rack', 'lavender'},
     # 窓辺の角のダビデ像（高さ 2m の石膏像）。大きく映るので、ひとつで 1 枚の大きな画像を使う
     'Statue': {'statue_holder'},
     # 壁の腰板（アンティーク）。四方の壁に回るので、1 枚の大きな画像を使う
@@ -205,7 +205,7 @@ for g, objs in groups.items():
     print('GROUP', g, len(objs), flush=True)
 
 
-FLAT_UV = ('mail_env', 'mail_card', 'mail_label_face')
+FLAT_UV = ('mail_env', 'mail_card', 'mail_label_face', 'frame_art')
 
 
 def flat_uv(o):

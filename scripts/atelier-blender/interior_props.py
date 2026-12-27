@@ -403,7 +403,7 @@ add_mess(apr, hk, [
 ], top_only=False)
 
 # ---- イーゼルの下の床布（帆布。しわと、絵の具の跡） ----
-CLX, CLZ, CLW, CLD = 2.22, -0.62, 0.62, 0.86
+CLX, CLZ, CLW, CLD = 1.84, -0.62, 0.62, 0.86
 clo = node('floor_cloth', pos=(CLX, 0, CLZ), rot=(0, 0.09, 0))
 cl_m = pbr('in_dropcloth', 'rough_linen', 2.6, hexc(0x7d705a), 0.9, normal=1.1, rough=0.95, spec=0.15)
 
@@ -461,3 +461,274 @@ box(0.004, 0.0188, 0.149, M['iron'], sk, (0.082, 0.0092, 0), bevel=0, name='desk
 er = bpy.data.objects.new('desk_eraser', None)
 on_table(er, -0.08, -1.13 - 0.52, 0.0, yaw=0.5)
 box(0.042, 0.013, 0.02, M['old_paper'], er, (0, 0.0068, 0), bevel=0.003, name='desk_eraser_b')
+
+
+# =====================================================================
+# 第 4 弾の小物: 引き出しのつまみ・額装の素描・窓台の鉢と瓶・机の切り花・図面だんす・鍵掛け・ラベンダー
+# =====================================================================
+def aim(parent, a, b, name='aim'):
+    """three の点 a に置き、+y（three）が b を向く親"""
+    g = node(name, parent, a)
+    q = Vector((0, 0, 1)).rotation_difference((tb(b) - tb(a)).normalized())
+    g.matrix_basis = Matrix.Translation(tb(a)) @ q.to_matrix().to_4x4()
+    return g
+
+
+def stem(name, pts, r, mat, parent, seg=5):
+    """点を通る細い茎"""
+    n = len(pts) - 1
+    P_ = [Vector(p) for p in pts]
+
+    def at(t):
+        x = min(n - 1e-6, max(0.0, t * n))
+        i = int(x)
+        f = x - i
+        a, b, c, d = P_[max(0, i - 1)], P_[i], P_[i + 1], P_[min(n, i + 2)]
+        return 0.5 * (2 * b + (c - a) * f + (2 * a - 5 * b + 4 * c - d) * f * f + (3 * b - a - 3 * c + d) * f ** 3)
+
+    def pt(u, v):
+        c = at(v)
+        d = (at(min(1, v + 0.02)) - at(max(0, v - 0.02))).normalized()
+        e = d.cross(Vector((0.3, 0.1, 1))).normalized()
+        g = d.cross(e)
+        a_ = 2 * math.pi * u
+        rr = r * (1 - 0.45 * v)
+        return tuple(c + e * rr * math.cos(a_) + g * rr * math.sin(a_))
+    return grid_mesh(name, seg, max(4, n * 3), pt, mat, parent, closed_u=True), at
+
+
+def petals(name, items, mat, parent):
+    """葉・花びらをまとめて 1 つの形に。items: (付け根, 向き, 面の向き, 長さ, 幅, 反り)"""
+    bm = bmesh.new()
+    for a, d, nrm, ln, wd, curl in items:
+        a, d, nrm = Vector(a), Vector(d).normalized(), Vector(nrm)
+        sd = d.cross(nrm).normalized()
+        up = sd.cross(d).normalized()
+        rows = []
+        for t, w in ((0.0, 0.12), (0.35, 0.85), (0.7, 1.0), (0.93, 0.55)):
+            c = a + d * ln * t + up * curl * ln * t * t
+            rows.append((c - sd * wd * w / 2, c + up * wd * -0.10 * w, c + sd * wd * w / 2))
+        tip = a + d * ln + up * curl * ln
+        V_ = [[bm.verts.new(tb(tuple(q))) for q in r_] for r_ in rows]
+        vt = bm.verts.new(tb(tuple(tip)))
+        for A_, B_ in zip(V_, V_[1:]):
+            for k in (0, 1):
+                bm.faces.new((A_[k], A_[k + 1], B_[k + 1], B_[k])).smooth = True
+        for k in (0, 1):
+            bm.faces.new((V_[-1][k], V_[-1][k + 1], vt)).smooth = True
+    bm.normal_update()
+    o = from_bm(name, bm)
+    o.data.materials.append(mat)
+    # 薄い面は裏からも見えるので、わずかに厚みを付ける（裏返しのまま焼くと黒くなる）
+    q = o.modifiers.new('solid', 'SOLIDIFY')
+    q.thickness = 0.0006
+    return put(o, parent, (0, 0, 0), (0, 0, 0))
+
+
+def leafy(name, c1, c2, rough=0.6):
+    m, nt, p, L, N = mat_nodes(name)
+    geo = N('ShaderNodeNewGeometry')
+    n = N('ShaderNodeTexNoise', i_Scale=55.0, i_Detail=2.0)
+    L.new(geo.outputs['Position'], n.inputs['Vector'])
+    r = N('ShaderNodeMapRange', i_From__Min=0.35, i_From__Max=0.65)
+    L.new(n.outputs['Fac'], r.inputs['Value'])
+    mx = N('ShaderNodeMix', data_type='RGBA')
+    L.new(r.outputs['Result'], mx.inputs['Factor'])
+    mx.inputs['A'].default_value, mx.inputs['B'].default_value = hexc(c1), hexc(c2)
+    L.new(mx.outputs['Result'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = rough
+    p.inputs['Subsurface Weight'].default_value = 0.15
+    p.inputs['Subsurface Scale'].default_value = 0.004
+    return m
+
+
+M['herb'] = leafy('in_herb', 0x4d6b34, 0x7e9a52)
+M['herb_gray'] = leafy('in_herb_gray', 0x74856a, 0x98a688)
+M['stem_in'] = leafy('in_stem', 0x5a7038, 0x778a4c)
+M['petal_white'] = leafy('in_petal_white', 0xece6d6, 0xf6f2e8)
+M['petal_pink'] = leafy('in_petal_pink', 0xd9a6a0, 0xecc8c0)
+M['lav_dry'] = leafy('in_lav_dry', 0x6c6484, 0x8d86a0, 0.85)
+M['lav_stem'] = leafy('in_lav_stem', 0x8a8a62, 0xa5a076, 0.85)
+M['pollen'] = flat('in_pollen', 0xc8962e, 0.9)
+M['clear_bottle'] = bottle_mat('in_clear_bottle', 0xb9cdc4)
+
+# ---- 引き出しの真鍮のつまみ ----
+for sx in (-1, 1):
+    for q in (-0.14, 0.14):
+        kb = node('table_knob', desk, (sx * DRX + q, DRZ, -DRY + 0.010), (math.pi / 2, 0, 0))
+        lathe('table_knob', [(0.0105, 0), (0.0105, 0.002), (0.005, 0.0045), (0.0045, 0.011), (0.011, 0.017), (0.0125, 0.021), (0.010, 0.0255), (0, 0.027)], M['metal'], kb, (0, 0, 0), 20)
+
+# ---- 額装の素描 2 点（石膏像とランプの間の壁）。作品の紙の範囲 x -0.95〜 には掛からない ----
+fr_ = node('frames')
+M['frame_a'] = oak_mat('in_frame_a', tint=0.62, warm=0.02, tex_dir='white_oak_veneer', size=(0.16, 0.7), tone=0x9a7350, end=(0x6a4a30, 0x4f3622))
+M['frame_b'] = flat('in_frame_b', 0x9a7c48, 0.42, metal=0.35, noise=0.1)
+age(M['frame_a'], edge=0xb08a60, edge_amt=0.5, radius=0.002, dirt=0x1c120a, dirt_amt=0.4, dist=0.01)
+age(M['frame_b'], edge=0xd8bc82, edge_amt=0.5, radius=0.002, dirt=0x33240f, dirt_amt=0.6, dist=0.01)
+M['mat_board'] = flat('in_mat_board', 0xf2ecdd, 0.9, spec=0.2)
+
+
+def framed(x, y, w, h, img, mat, bar=0.018, mount=0.032):
+    """w, h は額の外の大きさ。画像の縦横比は 4:5"""
+    g = node('frame', fr_, (x, y, z0 + E + 0.007), (-0.012, 0, 0))
+    for sy in (-1, 1):
+        timber('frame_bar', w, 0.020, bar, g, (0, -0.012, sy * (h / 2 - bar / 2)), 'x', 0.003, 2, mat=mat)
+    for sx in (-1, 1):
+        timber('frame_bar', h - 2 * bar, 0.020, bar, g, (sx * (w / 2 - bar / 2), -0.012, 0), 'z', 0.003, 2, mat=mat)
+    plane(w - 2 * bar, h - 2 * bar, M['mat_board'], g, (0, 0, 0.0085), name='frame_mount')
+    ah = h - 2 * bar - 2 * mount
+    plane(ah * 0.8, ah, image_mat(f'in_{img}', f'{WORK}/frames/{img}.png', 0.85), g, (0, 0.003, 0.0095), name='frame_art')
+    grid_mesh('frame_wire', 2, 1, lambda u, v: ((u - 0.5) * w * 0.5, h / 2 + 0.030 * (1 - abs(u - 0.5) * 2) + 0.0012 * v, 0.002), M['iron'], g, outward=(0, 0, 1))
+    lathe('frame_nail', [(0.004, 0), (0.004, 0.003), (0, 0.004)], M['metal'], g, (0, h / 2 + 0.030, 0.001), 10, (math.pi / 2, 0, 0))
+
+
+framed(-1.455, 1.800, 0.255, 0.310, 'still_life', M['frame_a'])
+framed(-1.145, 1.690, 0.225, 0.272, 'botanical', M['frame_b'], 0.013, 0.026)
+
+# ---- 窓台の鉢植えのハーブとガラス瓶 ----
+SILL_Y = 0.815
+sd_ = node('sill_props')
+
+
+def pot(x, z, r, h, seed, kind):
+    g = node('sill_pot', sd_, (x, SILL_Y, z))
+    lathe('sill_pot', [(0, 0), (r * 0.70, 0), (r * 0.90, h * 0.76), (r * 1.04, h * 0.77), (r * 1.06, h), (r * 0.94, h), (r * 0.90, h * 0.86), (0, h * 0.86)], M['clay'], g, (0, 0, 0), 26)
+    lathe('sill_soil', [(r * 0.90, h * 0.865), (0, h * 0.88)], M['soil'], g, (0, 0, 0), 14)
+    rr = random.Random(seed)
+    it = []
+    for i in range(15 if kind == 'basil' else 22):
+        a = i * 2.4 + rr.uniform(-0.3, 0.3)
+        q = r * 0.6 * math.sqrt(rr.random())
+        ln = rr.uniform(0.07, 0.13) if kind == 'basil' else rr.uniform(0.10, 0.18)
+        b0 = Vector((q * math.cos(a), h * 0.86, q * math.sin(a)))
+        lean = Vector((math.cos(a) * 0.55, 1.0, math.sin(a) * 0.55)).normalized()
+        if b0.x + lean.x * ln < -0.055:  # 窓ガラスの側へは倒れない
+            lean.x = 0.05
+        _, at = stem('sill_stem', [tuple(b0), tuple(b0 + lean * ln * 0.5 + Vector((0, 0.01, 0))), tuple(b0 + lean * ln)], 0.0014, M['stem_in'], g, 4)
+        if kind == 'basil':
+            for t in (0.5, 0.78, 1.0):
+                for k in range(2 if t < 1 else 4):
+                    b = a + k * (math.pi if t < 1 else math.pi / 2) + t * 5
+                    d = Vector((math.cos(b), 0.35, math.sin(b)))
+                    it.append((at(t), d, (0, 1, 0), rr.uniform(0.026, 0.040), rr.uniform(0.017, 0.025), -0.25))
+        else:  # ローズマリー: 細い葉
+            for k in range(17):
+                t = 0.18 + 0.82 * k / 16
+                b = k * 2.4
+                it.append((at(t), Vector((math.cos(b), 0.9, math.sin(b))), (0, 1, 0), rr.uniform(0.016, 0.024), 0.0032, -0.1))
+    petals('sill_leaf', it, M['herb'] if kind == 'basil' else M['herb_gray'], g)
+
+
+pot(-2.475, -1.02, 0.052, 0.092, 3, 'basil')
+pot(-2.480, -0.80, 0.043, 0.078, 5, 'rosemary')
+lathe('sill_bottle', [(0, 0), (0.026, 0), (0.030, 0.005), (0.030, 0.092), (0.024, 0.112), (0.0105, 0.128), (0.010, 0.158), (0.013, 0.160), (0.013, 0.168), (0.008, 0.169)], M['clear_bottle'], sd_, (-2.475, SILL_Y, -0.635), 26)
+
+# ---- 机の小瓶の切り花 ----
+vs = bpy.data.objects.new('desk_vase', None)
+on_table(vs, 0.015, -1.885, 0.0)
+VH = 0.115
+lathe('desk_vase_b', [(0, 0), (0.026, 0), (0.031, 0.006), (0.032, 0.050), (0.026, 0.074), (0.0145, 0.090), (0.014, 0.105), (0.0175, VH), (0.0135, VH), (0.011, 0.100), (0, 0.095)], M['clear_bottle'], vs, (0, 0, 0), 30)
+_vr = random.Random(12)
+lf_, wh_, pk_ = [], [], []
+for i, (dx_, dz_, h_, r_, kind) in enumerate(((-0.050, 0.020, 0.245, 0.030, 0), (0.045, 0.030, 0.215, 0.026, 1), (0.010, -0.015, 0.285, 0.028, 0), (-0.018, 0.050, 0.190, 0.024, 1),
+                                              (0.070, -0.010, 0.255, 0.020, 0), (-0.085, -0.005, 0.200, 0.020, 1))):
+    top = Vector((dx_, h_, dz_))
+    _, at = stem('desk_vase_stem', [(dx_ * 0.06, VH - 0.03, dz_ * 0.06), (dx_ * 0.30, VH + (h_ - VH) * 0.45, dz_ * 0.30), tuple(top)], 0.0015, M['stem_in'], vs, 5)
+    ax_ = (Vector((dx_ * 5, 1.0, dz_ * 5 + 0.75))).normalized()  # 花は少し手前を向く
+    e1 = ax_.cross(Vector((0, 0, 1))).normalized()
+    e2 = ax_.cross(e1)
+    for ring, (n_, op, k_) in enumerate(((13, 0.18, 1.0), (9, 0.50, 0.74))):
+        for q in range(n_):
+            a_ = 2 * math.pi * (q + 0.5 * ring) / n_ + _vr.uniform(-0.08, 0.08)
+            d_ = (e1 * math.cos(a_) + e2 * math.sin(a_)) + ax_ * op
+            (pk_ if kind else wh_).append((top + d_.normalized() * r_ * 0.12, d_, ax_, r_ * k_ * _vr.uniform(0.92, 1.08), r_ * 0.40, 0.10))
+    cg = aim(vs, tuple(top), tuple(top + ax_), 'desk_vase_c')
+    lathe('desk_vase_eye', [(r_ * 0.26, -0.001), (r_ * 0.25, 0.003), (r_ * 0.13, 0.006), (0, 0.0066)], M['pollen'], cg, (0, 0, 0), 12)
+    for t in (0.42, 0.66):
+        a_ = _vr.uniform(0, 6.28)
+        lf_.append((at(t), (math.cos(a_), 0.55, math.sin(a_)), (0, 1, 0), _vr.uniform(0.034, 0.052), 0.013, -0.25))
+petals('desk_vase_w', wh_, M['petal_white'], vs)
+petals('desk_vase_p', pk_, M['petal_pink'], vs)
+petals('desk_vase_l', lf_, M['herb'], vs)
+
+# ---- 右の壁の棚の下の図面だんす（灰緑の塗り。浅い引き出し 5 段） ----
+CHZ0, CHZ1, CHD, CHH = -1.34, -0.36, 0.40, 0.66
+pc = node('plan_chest', pos=(x1 - E - 0.040, 0, (CHZ0 + CHZ1) / 2), rot=(0, -math.pi / 2, 0))  # 中では x が壁に沿い、+z が部屋の側
+CW = CHZ1 - CHZ0
+M['chest'] = age(flat('in_chest', 0x6a7263, 0.55, spec=0.35, noise=0.08), edge=0xb09a72, edge_amt=0.75, radius=0.005, dirt=0x20241a, dirt_amt=0.5, dist=0.02)
+M['chest_top'] = oak_mat('in_chest_top', tint=0.9, warm=-0.02, tex_dir='white_oak_veneer', size=(0.32, 1.2), tone=0xb8946a, end=(0x8f6d48, 0x70522f))
+timber('chest_top', CW + 0.03, CHD + 0.015, 0.024, pc, (0, -(CHD + 0.015) / 2, CHH - 0.012), 'x', 0.004, 2, mat=M['chest_top'])
+for sx in (-1, 1):
+    box(0.022, CHH - 0.024 - 0.07, CHD, M['chest'], pc, (sx * (CW / 2 - 0.011), 0.07 + (CHH - 0.094) / 2, CHD / 2), bevel=0.002, name='chest_side')
+    for zz in (0.045, CHD - 0.028):
+        box(0.045, 0.075, 0.045, M['chest'], pc, (sx * (CW / 2 - 0.026), 0.0375, zz), bevel=0.003, name='chest_foot')
+box(CW - 0.044, 0.018, CHD - 0.01, M['chest'], pc, (0, 0.079, CHD / 2 - 0.005), bevel=0, name='chest_bottom')
+box(CW - 0.044, CHH - 0.12, 0.004, M['dark'], pc, (0, 0.09 + (CHH - 0.12) / 2, CHD - 0.022), bevel=0, name='chest_gap')
+ND = 5
+dh_ = (CHH - 0.024 - 0.090) / ND
+for i in range(ND):
+    yc = 0.090 + dh_ * (i + 0.5)
+    pull = 0.028 if i == 3 else 0.0  # 1 段だけ少し開いている
+    box(CW - 0.050, dh_ - 0.006, 0.018, M['chest'], pc, (0, yc, CHD - 0.010 + pull), bevel=0.003, name='chest_drawer')
+    if pull:
+        box(CW - 0.060, 0.003, pull + 0.01, M['roll_paper'], pc, (0, yc + dh_ / 2 - 0.012, CHD - 0.018 + pull / 2), bevel=0, name='chest_sheet')
+    for sx in (-1, 1):  # 札入れの付いた真鍮の引手
+        g_ = node('chest_pull', pc, (sx * CW * 0.27, yc, CHD - 0.001 + pull))
+        box(0.070, 0.034, 0.002, M['metal'], g_, (0, 0, 0.001), bevel=0.0008, name='chest_pull')
+        box(0.052, 0.016, 0.0012, M['old_paper'], g_, (0, 0.005, 0.0022), bevel=0, name='chest_tag')
+        grid_mesh('chest_cup', 8, 4, lambda u, v: ((u - 0.5) * 0.056, -0.006 - 0.012 * v, 0.002 + 0.013 * math.sin(v * math.pi / 2) * (1 - abs(2 * u - 1) ** 4)), M['metal'], g_, outward=(0, 0.3, 1))
+# 上に、寝かせた巻き紙と平積みの紙ばさみ
+g_ = node('chest_folio', pc, (-0.20, CHH, 0.20), (0, 0.06, 0))
+box(0.42, 0.012, 0.31, pbr('in_folio', 'rough_linen', 4.0, hexc(0x6f3b31), 0.92, normal=0.7, rough=0.8, spec=0.3), g_, (0, 0.006, 0), bevel=0.001, name='chest_folio')
+box(0.40, 0.007, 0.295, M['old_paper'], g_, (0.006, 0.0155, 0.004), bevel=0, name='chest_folio_p')
+for i_, (y_, z_, r_) in enumerate(((0.024, 0.10, 0.0235), (0.022, 0.150, 0.0215), (0.062, 0.126, 0.022))):
+    paper_roll(node('chest_roll', pc, (0.42, CHH + y_, z_), (0, 0.05 * i_, math.pi / 2)), r_, 0.34 - 0.03 * i_, seg=44)
+
+# ---- 郵便受けの横の、真鍮の鍵掛けと乾いたラベンダーの束（扉の側） ----
+kr = node('key_rack', pos=(0.785, 1.205, z1 - E - 0.005), rot=(0, math.pi, 0))  # 中では +z が部屋の側、+x が扉の側
+timber('key_board', 0.24, 0.016, 0.062, kr, (0, -0.008, 0), 'x', 0.005, 3, mat=M['cedar'])
+for i, kx in enumerate((-0.080, -0.027, 0.027, 0.080)):
+    g_ = node('key_hook', kr, (kx, -0.004, 0.016))
+    lathe('key_hook', [(0.0085, 0), (0.0085, 0.002), (0.004, 0.0035), (0, 0.0035)], M['metal'], g_, (0, 0, 0), 16, (math.pi / 2, 0, 0))
+    stem('key_hook', [(0, 0, 0.002), (0, -0.006, 0.014), (0, -0.018, 0.022), (0, -0.018, 0.034), (0, -0.004, 0.038)], 0.0024, M['metal'], g_, 8)
+
+
+def key(parent, x, y, z, ln, mat, tilt):
+    """昔ながらの棒鍵。輪を鉤に掛けて垂れる"""
+    g = node('key', parent, (x, y, z), (0.05, 0.25, tilt))
+    grid_mesh('key_bow', 18, 6, lambda u, v: ((0.0115 + 0.0024 * math.cos(2 * math.pi * v)) * math.cos(2 * math.pi * u), -0.0115 + (0.0130 + 0.0024 * math.cos(2 * math.pi * v)) * math.sin(2 * math.pi * u), 0.0024 * math.sin(2 * math.pi * v)), mat, g, closed_u=True)
+    cyl(0.0027, 0.0027, ln, mat, g, (0, -0.025 - ln / 2, 0), seg=10, name='key_shank')
+    cyl(0.0042, 0.0042, 0.004, mat, g, (0, -0.029, 0), seg=12, name='key_collar')
+    box(0.013, 0.012, 0.0026, mat, g, (0.0085, -0.025 - ln + 0.010, 0), bevel=0.0006, name='key_bit')
+
+
+M['old_brass'] = flat('in_old_brass', 0x8a6b3a, 0.4, metal=0.7, noise=0.12)
+key(kr, -0.080, -0.013, 0.046, 0.052, M['old_brass'], 0.05)
+key(kr, -0.027, -0.013, 0.046, 0.040, M['iron'], -0.08)
+key(kr, -0.027, -0.014, 0.041, 0.056, M['old_brass'], 0.14)
+key(kr, 0.080, -0.013, 0.046, 0.046, M['old_brass'], -0.04)
+# 紙の荷札
+tg_ = node('key_tag', kr, (0.078, -0.080, 0.050), (0.03, -0.1, 0.12))
+box(0.024, 0.040, 0.0009, M['old_paper'], tg_, (0, -0.012, 0), bevel=0, name='key_tag')
+
+LVX, LVY = 1.000, 1.285
+lv = node('lavender', pos=(LVX, LVY, z1 - E - 0.005), rot=(0, math.pi, 0))
+lathe('lav_hook', [(0.009, 0), (0.009, 0.002), (0.004, 0.004), (0.004, 0.018), (0.008, 0.024), (0, 0.028)], M['metal'], lv, (0, 0, 0), 14, (math.pi / 2, 0, 0))
+_lr = random.Random(21)
+TY = -0.105  # 束ねた所
+bl_, st_ = [], []
+stem('lav_string', [(0, -0.002, 0.014), (0.004, -0.05, 0.022), (0, TY, 0.030)], 0.0012, M['old_paper'], lv, 5)
+grid_mesh('lav_tie', 18, 4, lambda u, v: ((0.0155 + 0.002 * math.sin(math.pi * v)) * math.cos(2 * math.pi * u), TY + (v - 0.5) * 0.020, 0.030 + (0.0135 + 0.002 * math.sin(math.pi * v)) * math.sin(2 * math.pi * u)), M['linen'], lv, closed_u=True)
+for i in range(30):  # 花を下にして干した束: 上に茎の切り口、下へ花が広がる
+    a, q = i * 2.4, math.sqrt((i + 0.5) / 30)
+    cx_, cz_ = 0.013 * q * math.cos(a), 0.011 * q * math.sin(a)
+    up_ = (cx_ * 1.9, TY + _lr.uniform(0.035, 0.065), 0.030 + cz_ * 1.5)
+    fl = _lr.uniform(0.15, 0.20)
+    ex, ez = 0.058 * q * math.cos(a), max(-0.022, 0.034 * q * math.sin(a))
+    pts = [up_, (cx_, TY, 0.030 + cz_), (ex * 0.6, TY - fl * 0.5, 0.030 + ez * 0.6), (ex * 1.15, TY - fl, 0.032 + ez)]
+    _, at = stem('lav_stem', pts, 0.0011, M['lav_stem'], lv, 4)
+    for t in (0.72, 0.765, 0.81, 0.855, 0.90, 0.945, 0.99):  # 花穂
+        c_ = at(t)
+        for k in range(5):
+            b = k * 1.257 + t * 40
+            bl_.append((c_, (math.cos(b), -1.0, math.sin(b)), (math.cos(b), 0.5, math.sin(b)), _lr.uniform(0.010, 0.014), 0.0062, 0.05))
+petals('lav_bloom', bl_, M['lav_dry'], lv)

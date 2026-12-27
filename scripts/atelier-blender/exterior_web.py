@@ -119,28 +119,94 @@ def render(scene, path, w, h, samples, transparent=False):
     print('RENDERED', path, round(time.time() - t, 1), 's', flush=True)
 
 
+FOG = (0.86, 0.76, 0.58)  # 朝の光を含んだ淡い金色の霞
+FOG_AMT = float(os.environ.get('FOG', '0.36'))
+
+
 def air(scene):
-    """遠くの森の空気遠近: 奥ほど淡く明るい青緑の光の中へ溶かし、地平の近くの空はやわらかく白ませる"""
-    # 空: 地平に近いほど、日差しの色を含んだ淡い光
+    """朝の空: 淡い水色に薄い雲を散らし、地平の近くは淡い金色へ溶かす"""
     nt = scene.world.node_tree
     bg = next(n for n in nt.nodes if n.type == 'BACKGROUND')
     src = bg.inputs['Color'].links[0].from_socket
-    tc = nt.nodes.new('ShaderNodeTexCoord')
-    sp = nt.nodes.new('ShaderNodeSeparateXYZ')
-    nt.links.new(tc.outputs['Generated'], sp.inputs[0])
-    mr = nt.nodes.new('ShaderNodeMapRange')
-    mr.interpolation_type = 'SMOOTHERSTEP'
-    mr.inputs['From Min'].default_value = 0.10
-    mr.inputs['From Max'].default_value = 0.40
-    mr.inputs['To Min'].default_value = 1.0
-    mr.inputs['To Max'].default_value = 0.0
-    nt.links.new(sp.outputs['Z'], mr.inputs['Value'])
-    mx = nt.nodes.new('ShaderNodeMix')
-    mx.data_type = 'RGBA'
-    nt.links.new(mr.outputs['Result'], mx.inputs['Factor'])
-    nt.links.new(src, mx.inputs['A'])
-    mx.inputs['B'].default_value = (0.47, 0.53, 0.39, 1)
-    nt.links.new(mx.outputs['Result'], bg.inputs['Color'])
+    N, L = nt.nodes.new, nt.links.new
+    tc = N('ShaderNodeTexCoord')
+    sp = N('ShaderNodeSeparateXYZ')
+    L(tc.outputs['Generated'], sp.inputs[0])
+
+    def mr(v, a, b, c, d):
+        n = N('ShaderNodeMapRange')
+        n.interpolation_type = 'SMOOTHERSTEP'
+        for k, x in (('From Min', a), ('From Max', b), ('To Min', c), ('To Max', d)):
+            n.inputs[k].default_value = x
+        L(v, n.inputs['Value'])
+        return n.outputs['Result']
+
+    def mix(f, a, b):
+        n = N('ShaderNodeMix')
+        n.data_type = 'RGBA'
+        for sk, v in ((n.inputs['Factor'], f), (n.inputs[6], a), (n.inputs[7], b)):
+            if isinstance(v, (tuple, float)):
+                sk.default_value = v
+            else:
+                L(v, sk)
+        return n.outputs[2]
+
+    def m(op, a, b):
+        n = N('ShaderNodeMath')
+        n.operation = op
+        for k, v in enumerate((a, b)):
+            if isinstance(v, (int, float)):
+                n.inputs[k].default_value = v
+            else:
+                L(v, n.inputs[k])
+        return n.outputs[0]
+    # 写真の空の雲は残し、青を淡い水色へ寄せる
+    grad = mix(mr(sp.outputs['Z'], 0.15, 0.95, 0.0, 1.0), (0.42, 0.60, 0.74, 1), (0.17, 0.33, 0.56, 1))
+    col = mix(0.62, src, grad)
+    # 薄い筋雲: 頭上の平面に写して、風の向きに引き伸ばす
+    zz = m('MAXIMUM', sp.outputs['Z'], 0.06)
+    cb = N('ShaderNodeCombineXYZ')
+    u, v = m('DIVIDE', sp.outputs['X'], zz), m('DIVIDE', sp.outputs['Y'], zz)
+    L(m('ADD', m('MULTIPLY', u, 0.55), m('MULTIPLY', v, 0.25)), cb.inputs[0])
+    L(m('ADD', m('MULTIPLY', v, 1.5), m('MULTIPLY', u, -0.7)), cb.inputs[1])
+    ns = N('ShaderNodeTexNoise')
+    ns.inputs['Scale'].default_value = 0.85
+    ns.inputs['Detail'].default_value = 9.0
+    ns.inputs['Roughness'].default_value = 0.60
+    ns.inputs['Distortion'].default_value = 0.7
+    L(cb.outputs[0], ns.inputs['Vector'])
+    cl = m('MULTIPLY', mr(ns.outputs['Fac'], 0.46, 0.78, 0.0, 0.85), mr(sp.outputs['Z'], 0.08, 0.30, 0.0, 1.0))
+    col = mix(cl, col, (0.86, 0.84, 0.80, 1))
+    col = mix(mr(sp.outputs['Z'], 0.04, 0.42, 1.0, 0.0), col, (0.80, 0.74, 0.61, 1))
+    L(col, bg.inputs['Color'])
+
+
+def light_shafts(path):
+    """左奥の木立にだけ、斜めに差す光の筋を足す（背景の画像の上で。横は方位、縦は高さ）"""
+    img = bpy.data.images.load(path, check_existing=False)
+    w, h = img.size
+    a = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(a)
+    a = a.reshape(h, w, 4)
+    lon = ((np.arange(w) + 0.5) / w - 0.5) * 360
+    lat = LAT[0] + (np.arange(h) + 0.5) / h * (LAT[1] - LAT[0])
+    x, y = np.meshgrid(lon, lat)
+    rng = np.random.default_rng(7)
+    out = np.zeros_like(x, np.float32)
+    for c in np.linspace(-16, 16, 11):
+        c += rng.uniform(-1.2, 1.2)
+        wd = rng.uniform(0.45, 1.3)
+        # 右上から左下へ傾く筋。下へ行くほど広がって薄れる
+        d = (x - c - (y - 8) * 0.62) / (wd * (1.0 + np.clip(16 - y, 0, 20) * 0.045))
+        out += rng.uniform(0.35, 1.0) * np.exp(-d * d)
+    env = np.clip((y + 1.5) / 5, 0, 1) * np.clip((21 - y) / 11, 0, 1) * np.exp(-((x + 2) / 13.0) ** 4)
+    k = (np.clip(out, 0, 1.4) * env * 0.17)[..., None]
+    a[..., :3] = 1 - (1 - a[..., :3]) * (1 - k * np.array([1.0, 0.90, 0.66], np.float32))
+    img.pixels.foreach_set(a.ravel())
+    img.filepath_raw = path
+    img.file_format = 'PNG'
+    img.save()
+    bpy.data.images.remove(img)
 
 
 def render_air(scene, path, w, h, samples):
@@ -195,8 +261,8 @@ def render_air(scene, path, w, h, samples):
     cov = rl.outputs['Alpha']
     gap = math_('SUBTRACT', 1.0, cov)
     mist = math_('DIVIDE', math_('SUBTRACT', rl.outputs['Mist'], gap), math_('MAXIMUM', cov, 0.02))
-    f = math_('MULTIPLY', math_('MINIMUM', math_('MAXIMUM', mist, 0.0), 0.8), 0.62)
-    fog = mix_('MULTIPLY', 1.0, (0.50, 0.56, 0.42, 1), cov)
+    f = math_('MULTIPLY', math_('MINIMUM', math_('MAXIMUM', mist, 0.0), 0.85), FOG_AMT)
+    fog = mix_('MULTIPLY', 1.0, (*FOG, 1), cov)
     col = mix_('ADD', gap, mix_('MIX', f, rl.outputs['Image'], fog), sky.outputs['Image'])
     o = N('NodeGroupOutput')
     g.links.new(col, o.inputs[0])
@@ -377,7 +443,8 @@ if STEP == 'renders':
     cb.data.longitude_min = -math.pi
     cb.data.longitude_max = math.pi
     render_air(scene, f'{W}/backdrop.png', BACK_RES[0], BACK_RES[1], 16 if QUICK else 256)
-    lift(f'{W}/backdrop.png', 0.70)  # 木陰の森を明るく
+    lift(f'{W}/backdrop.png', 0.82)  # 木陰の森を少し明るく（黒は締めたまま）
+    light_shafts(f'{W}/backdrop.png')
 
     # ---- 近くの木: 形違いごとに正面から撮った高精細アルファ板（根元スカートをカットして接地を綺麗に） ----
     keep = {o.name: o.hide_render for o in scene.objects}

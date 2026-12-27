@@ -1,7 +1,7 @@
 """室内を焼くとき・確かめるときの光（bake_interior.py と確認用のレンダリングで共通）。
 
-窓からの日差しを主役にする: 差し込む向きを窓に正対ぎみにして、桟の格子の影が床・腰板・石膏像にはっきり落ちるようにする。
-天井からの補いの明かりは弱く、少し冷たくして、影はやや青く、灯りのまわりだけ暖かくする。
+窓からの低い朝日を主役にする: 桟の格子の影が、石膏像から奥の壁の左半分（作品の紙の左手前まで）へ大きく斜めに落ちるようにする。
+昼の光と補いの明かりは色を付けず、机の下でも木目が読める明るさにして、灯りのまわりだけ暖かくする。
 外観の見た目（photo.blend の日差し）はそのままで、変えるのは室内の焼き込みだけ。
 """
 
@@ -25,19 +25,19 @@ def prepare(scene):
             for o in c.all_objects:
                 o.hide_render = True
     # 進む向き: 部屋の中（+x）へ、少し奥（+y）へ。高さは el 度
-    az = math.radians(float(os.environ.get('IN_SUN_AZ', '42')))
-    el = math.radians(float(os.environ.get('IN_SUN_EL', '37')))
+    az = math.radians(float(os.environ.get('IN_SUN_AZ', '45')))
+    el = math.radians(float(os.environ.get('IN_SUN_EL', '15')))
     to_sun = Vector((-math.cos(az) * math.cos(el), -math.sin(az) * math.cos(el), math.sin(el)))
     sun = bpy.data.objects['sun']
     sun.rotation_euler = to_sun.to_track_quat('Z', 'Y').to_euler()
-    sun.data.energy = float(os.environ.get('IN_SUN', '17'))
-    sun.data.color = (1.0, 0.80, 0.56)
-    sun.data.angle = math.radians(0.9)
+    sun.data.energy = float(os.environ.get('IN_SUN', '13'))
+    sun.data.color = (1.0, 0.88, 0.72)
+    sun.data.angle = math.radians(0.7)
     fill = bpy.data.objects['ceiling_fill']
-    fill.data.energy = float(os.environ.get('FILL', '58'))
-    fill.data.color = (0.98, 0.96, 0.92)
+    fill.data.energy = float(os.environ.get('FILL', '80'))
+    fill.data.color = (0.97, 0.98, 1.0)
     bulb = bpy.data.objects['desk_bulb']
-    bulb.data.energy = float(os.environ.get('BULB', '34'))
+    bulb.data.energy = float(os.environ.get('BULB', '58'))
     bulb.data.color = (1.0, 0.68, 0.38)
     # 傘の口から下へ広がる光にする（点光源のままだと傘の影が壁に大きな染みのように出る）
     bulb.data.type = 'SPOT'
@@ -48,7 +48,7 @@ def prepare(scene):
     bulb.rotation_euler = Vector((0.30, 0.10, -1.0)).to_track_quat('-Z', 'Y').to_euler()
     # 笠からもれて壁に広がる暖かい光の輪（影を落とさない、大きくやわらかい灯り）
     g = bpy.data.lights.new('lamp_halo', 'POINT')
-    g.energy = float(os.environ.get('HALO', '4.5'))
+    g.energy = float(os.environ.get('HALO', '9'))
     g.color = (1.0, 0.66, 0.36)
     g.shadow_soft_size = 0.12
     g.use_shadow = False
@@ -62,7 +62,7 @@ def prepare(scene):
     d.shape = 'RECTANGLE'
     d.size, d.size_y = 1.8, 1.4
     d.energy = float(os.environ.get('BOUNCE', '30'))
-    d.color = (1.0, 0.93, 0.82)
+    d.color = (1.0, 0.98, 0.95)
     o = bpy.data.objects.new('door_bounce', d)
     bpy.data.collections['Interior'].objects.link(o)
     o.location = (-0.5, -0.7, 1.9)
