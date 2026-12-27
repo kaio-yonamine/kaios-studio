@@ -3,6 +3,8 @@
 // Path2D と単一の 2D Canvas に置き換えることで以下を実現する:
 // - index.html のサイズを約 90% 削減（165KB → 約 16KB）
 // - 12 枚の巨大 SVG マスクバッファと数百個の DOM 要素更新を廃止
+// - 書き終えた線は別の Canvas に取っておき、毎コマ描くのは「いま書いている途中の線」だけにする
+//   （書き進むほど描く量が増えて重くなるのを防ぐ）
 // - カメラが引く区間では Canvas を再確保・再描画せず、GPU 合成の CSS transform（translate3d + scale）だけで滑らかに縮小追従する
 
 import { LOGO, LOGO_INK } from '../../data/logo';
@@ -27,6 +29,11 @@ const BOARD_RANGES = [
   [0.87, 0.99], // 板の表の線
 ] as const;
 
+/** Canvas の画素数の上限。大きな高精細モニターでも、毎コマの描画を軽く保つ */
+const MAX_PIXELS = 8e6;
+/** 上へ戻して線を消していくとき、描き直しをまとめる単位（かけらの数） */
+const REWIND = 24;
+
 const EMPTY_DASH: number[] = [];
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -37,12 +44,10 @@ interface CompiledChunk {
   w: number;
   len: number;
   t: number;
-}
-
-interface CompiledStroke {
-  regionPath: Path2D;
-  gap: number;
-  chunks: CompiledChunk[];
+  /** この線が現れる範囲（同じ線のかけらは同じものを指す） */
+  region: Path2D;
+  /** 書きはじめる時刻（重み t と gap の累計） */
+  start: number;
 }
 
 interface CompiledBoardHalf {
@@ -68,21 +73,16 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
   // Path2D は初期化時に1度だけ構築してキャッシュする
   const scriptPath = new Path2D(LOGO.script);
   const letterPaths = LOGO.letters.map((l) => new Path2D(l.d));
-  const strokes: CompiledStroke[] = LOGO_STROKES.map((st) => ({
-    regionPath: new Path2D(st.region),
-    gap: st.gap,
-    chunks: st.chunks.map((c) => ({
-      path: new Path2D(c.d),
-      w: c.w,
-      len: c.len,
-      t: c.t,
-    })),
-  }));
-
+  // 全部の線のかけらを、書く順に 1 列に並べる（gap は筆を持ち上げて次の線へ移る間）
+  const chunks: CompiledChunk[] = [];
   let inkTotal = 0;
-  for (const st of strokes) {
+  for (const st of LOGO_STROKES) {
+    const region = new Path2D(st.region);
     inkTotal += st.gap;
-    for (const c of st.chunks) inkTotal += c.t;
+    for (const c of st.chunks) {
+      chunks.push({ path: new Path2D(c.d), w: c.w, len: c.len, t: c.t, region, start: inkTotal });
+      inkTotal += c.t;
+    }
   }
 
   const boardHalves: CompiledBoardHalf[] = ([0, SIGN_BOARD.lineInset] as const).flatMap((inset, idx) => {
@@ -113,6 +113,54 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
   let lastPlaceKey = '';
   const dashBuf = [0, 0];
 
+  // 書き終えたかけら（先頭から doneCount 個）を描いておく Canvas
+  const done = document.createElement('canvas');
+  const doneCtx = done.getContext('2d')!;
+  let doneCount = 0;
+
+  /** かけら from〜to を描く。rest は書いた時間の合計で、最後のかけらは途中まで伸ばす */
+  const strokeChunks = (c2d: CanvasRenderingContext2D, from: number, to: number, rest: number) => {
+    if (from >= to) return;
+    c2d.save();
+    c2d.clip(scriptPath);
+    c2d.strokeStyle = LOGO_INK;
+    c2d.lineCap = 'round';
+    c2d.lineJoin = 'round';
+    let region: Path2D | null = null;
+    for (let i = from; i < to; i++) {
+      const c = chunks[i];
+      if (c.region !== region) {
+        if (region) c2d.restore();
+        region = c.region;
+        c2d.save();
+        c2d.clip(region);
+      }
+      const f = clamp01((rest - c.start) / c.t);
+      c2d.lineWidth = c.w;
+      if (f >= 1) {
+        c2d.setLineDash(EMPTY_DASH);
+      } else {
+        dashBuf[0] = c.len * f;
+        dashBuf[1] = c.len + 10;
+        c2d.setLineDash(dashBuf);
+      }
+      c2d.stroke(c.path);
+    }
+    c2d.restore();
+    c2d.restore();
+  };
+
+  /** 書き終えたかけらを count 個ぶんにそろえる。進むときは足りないぶんだけ描き足す */
+  const bakeChunks = (count: number) => {
+    if (count < doneCount) {
+      doneCtx.clearRect(-PAD_X, -PAD_Y, VIEW_W, VIEW_H);
+      doneCount = 0;
+      count = Math.max(0, count - REWIND);
+    }
+    strokeChunks(doneCtx, doneCount, count, Infinity);
+    doneCount = count;
+  };
+
   const render = (v: number) => {
     if (baseBoxW <= 0 || baseBoxH <= 0) return;
     const sx = (dpr * baseBoxW) / VIEW_W;
@@ -122,52 +170,31 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
 
     if (v <= 0) return;
 
-    // 1. Kaio's の筆描き（書き終えて settle が1に達したら、単一パスの塗りに切り替えてチャンク走査を省略）
+    // 1. Kaio's の筆描き（書き終えて settle が1に達したら、単一パスの塗りに切り替えて線の描画を省略）
     const settleAlpha = clamp01((v - SCRIPT_END) / 0.03);
     if (settleAlpha >= 1) {
       ctx.fillStyle = LOGO_INK;
       ctx.fill(scriptPath);
     } else {
+      const rest = clamp01(v / SCRIPT_END) * inkTotal;
+      let full = Math.min(doneCount, chunks.length);
+      while (full > 0 && chunks[full - 1].start + chunks[full - 1].t > rest) full--;
+      while (full < chunks.length && chunks[full].start + chunks[full].t <= rest) full++;
+      const drawing = full < chunks.length && chunks[full].start < rest ? full + 1 : full;
+      bakeChunks(full);
       ctx.save();
-      ctx.clip(scriptPath);
-      ctx.strokeStyle = LOGO_INK;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      // 筆: 書く時間の合計のうち、進み具合の割合まで書き順どおりに線を伸ばす（gap は筆を持ち上げて次の線へ移る間）
-      let rest = clamp01(v / SCRIPT_END) * inkTotal;
-      for (let i = 0; i < strokes.length; i++) {
-        const st = strokes[i];
-        rest -= st.gap;
-        if (rest <= 0) break;
-        ctx.save();
-        ctx.clip(st.regionPath);
-        const { chunks } = st;
-        for (let j = 0; j < chunks.length; j++) {
-          if (rest <= 0) break;
-          const c = chunks[j];
-          const f = clamp01(rest / c.t);
-          rest -= c.t;
-          if (f <= 0) continue;
-          ctx.lineWidth = c.w;
-          if (f >= 1) {
-            ctx.setLineDash(EMPTY_DASH);
-          } else {
-            dashBuf[0] = c.len * f;
-            dashBuf[1] = c.len + 10;
-            ctx.setLineDash(dashBuf);
-          }
-          ctx.stroke(c.path);
-        }
-        ctx.restore();
-      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(done, 0, 0);
+      ctx.restore();
+      strokeChunks(ctx, doneCount, drawing, rest);
 
       if (settleAlpha > 0) {
+        ctx.save();
         ctx.globalAlpha = settleAlpha;
         ctx.fillStyle = LOGO_INK;
         ctx.fill(scriptPath);
+        ctx.restore();
       }
-      ctx.restore();
     }
 
     // 2. 中央から左右へ伸びる細い線
@@ -224,7 +251,7 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
     resize(baseSignRect: ScreenRect) {
       const nextBoxW = Math.max(1, (VIEW_W / LOGO.w) * baseSignRect.w);
       const nextBoxH = Math.max(1, (VIEW_H / LOGO.h) * baseSignRect.h);
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_PIXELS / (nextBoxW * nextBoxH)));
       const pw = Math.max(1, Math.round(nextBoxW * nextDpr));
       const ph = Math.max(1, Math.round(nextBoxH * nextDpr));
       if (canvas.width === pw && canvas.height === ph && Math.abs(baseBoxW - nextBoxW) < 0.5) return;
@@ -233,6 +260,12 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
       dpr = nextDpr;
       canvas.width = pw;
       canvas.height = ph;
+      done.width = pw;
+      done.height = ph;
+      const sx = (dpr * baseBoxW) / VIEW_W;
+      const sy = (dpr * baseBoxH) / VIEW_H;
+      doneCtx.setTransform(sx, 0, 0, sy, sx * PAD_X, sy * PAD_Y);
+      doneCount = 0;
       canvas.style.width = `${baseBoxW.toFixed(2)}px`;
       canvas.style.height = `${baseBoxH.toFixed(2)}px`;
       lastPlaceKey = '';
@@ -240,7 +273,7 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
     },
 
     draw(progress: number) {
-      const v = Math.round(clamp01(progress) * 2000) / 2000;
+      const v = Math.round(clamp01(progress) * 20000) / 20000;
       if (v === drawnValue) return;
       drawnValue = v;
       render(v);

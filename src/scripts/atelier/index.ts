@@ -7,6 +7,7 @@
 // 軽さとなめらかさのための設計:
 // - 完全オンデマンド描画ループ: カメラ・揺れが目標に収束したら requestAnimationFrame を完全停止（アイドル時 CPU/GPU 0%）
 // - スクロール・マウス移動・リサイズ・タブ復帰・非同期テクスチャ読込完了で即座にループを再開
+// - オープニングの白い画面の下では描かず、筆が止まっている間に、シェーダーの準備と画像の転送を少しずつ済ませる（warm）
 // - Contact パネルや非表示タブの間は 3D 描画を休止
 // - ホバーの Raycaster 判定はフレームあたり最大1回・Works 付近のみに制限し、毎フレームの配列生成もゼロにする
 
@@ -14,6 +15,7 @@ import {
   CatmullRomCurve3,
   Color,
   Fog,
+  Mesh,
   Object3D,
   PerspectiveCamera,
   Raycaster,
@@ -22,7 +24,12 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
+  type Material,
+  type MeshBasicMaterial,
+  type Texture,
 } from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {
   ROOM,
   SIGN,
@@ -40,6 +47,8 @@ export { webglAvailable };
 
 /** 外観と室内の glTF の読み込みを先に始める（オープニングの間に呼ぶ） */
 export function preloadAtelier() {
+  // 形のデータの展開は別スレッドで行い、筆の動きを止めない
+  MeshoptDecoder.useWorkers(2);
   const light = isLightDevice();
   const extSrc = light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full;
   const intSrc = light ? INTERIOR_SRC.light : INTERIOR_SRC.full;
@@ -258,7 +267,11 @@ export interface AtelierOptions {
   onStop?: (index: number, nearness: readonly number[]) => void;
   /** 外観と室内が読み込めたとき */
   onIntroDone?: () => void;
-  /** 最初のコマを描いたとき（キャンバスを見せてよい） */
+  /** 筆が動いている最中か。この間は、画面が止まりうる 3D の準備を進めない */
+  isBusy?: () => boolean;
+  /** カメラが看板の前から離れてよいか（文字を書き終えるまで false） */
+  canLeaveSign?: () => boolean;
+  /** 描く準備ができたとき（キャンバスを見せてよい） */
   onReady?: () => void;
   /** 道順の場所 i（0 が看板の前）までスクロールを戻す（速さの上限を超えて進んだぶんを捨てるのに使う） */
   scrollToStop?: (i: number) => void;
@@ -309,13 +322,24 @@ export function startAtelier(opts: AtelierOptions) {
     wake();
   };
 
+  /** 3D の中身（形・画像）が変わり、準備のやり直しが要るか */
+  let stale = true;
+  /** 映り込みの写し直しが要るかもしれないか */
+  let envStale = true;
+  let contentChangedAt = 0;
+
   const atelier = buildAtelier({
     works: opts.works,
     exteriorSrc: light ? EXTERIOR_SRC.light : EXTERIOR_SRC.full,
     interiorSrc: light ? INTERIOR_SRC.light : INTERIOR_SRC.full,
     light,
     prioritizeRoom: opts.prioritizeRoom,
-    onInvalidate: invalidate,
+    onInvalidate: () => {
+      contentChangedAt = performance.now();
+      stale = true;
+      envStale = true;
+      invalidate();
+    },
   });
 
   // 外観と室内が読み込めるまでは、オープニングの白い画面を外さない
@@ -326,6 +350,8 @@ export function startAtelier(opts: AtelierOptions) {
     // 書体が届いて文字の枠の高さが変わっていることがあるので、測り直す
     measureShift();
     opts.onIntroDone?.();
+    stale = true;
+    envStale = true;
     invalidate();
   });
   scene.add(atelier.root);
@@ -677,8 +703,129 @@ export function startAtelier(opts: AtelierOptions) {
   const WORLD_UP = new Vector3(0, 1, 0);
   const corner = new Vector3();
   const signRect: ScreenRect = { x: 0, y: 0, w: 0, h: 0 };
-  let quiet = 0;
+  // ---- 描く前の準備（warm） ----
+  // シェーダーの準備・画像の GPU への転送・映り込みの写し取りは、1 回ごとに画面が止まりうる。
+  // 白い画面で隠れている間に、筆が止まっているすきを見て 1 つずつ済ませる
+  /** 看板の前とみなす位置。ここまでは白い画面が 3D を完全に隠している */
+  const COVER_END = 0.02;
+  const WARM_LAYER = 31;
+  /** 中身の変化がこの時間（ms）落ち着いたら、映り込みを写し直す */
+  const ENV_SETTLE = 400;
+  const warmCamera = new PerspectiveCamera(60, 1, 0.06, 80);
+  warmCamera.layers.set(WARM_LAYER);
+  const warmedAs = new WeakMap<Object3D, string>();
+  let warming = false;
   let ready = false;
+
+  const hidden = () => !ready || cur < COVER_END;
+  /** 画面を描く番を譲り、筆が動いている間は待つ */
+  const breathe = async () => {
+    do await new Promise((r) => setTimeout(r, 8));
+    while (!disposed && (document.hidden || isOverlayBlocking() || opts.isBusy?.()));
+  };
+
+  /** 1 つの形だけを 1 画素に描き、形と画像を GPU へ送り終える */
+  const touch = (mesh: Object3D) => {
+    const unhidden: Object3D[] = [];
+    for (let o: Object3D | null = mesh; o; o = o.parent) {
+      if (!o.visible) {
+        o.visible = true;
+        unhidden.push(o);
+      }
+    }
+    const culled = mesh.frustumCulled;
+    mesh.frustumCulled = false;
+    mesh.layers.enable(WARM_LAYER);
+    renderer.setViewport(0, 0, 1, 1);
+    renderer.render(scene, warmCamera);
+    renderer.setViewport(0, 0, sizeW, sizeH);
+    mesh.layers.disable(WARM_LAYER);
+    mesh.frustumCulled = culled;
+    for (const o of unhidden) o.visible = false;
+  };
+
+  /** 材質が使う画像のうち、まだ送っていないもの */
+  const sentTextures = new WeakMap<Texture, number>();
+  const pendingTextures = (mat: Material) => {
+    const uniforms = (renderer.properties.get(mat) as { uniforms?: Record<string, { value: unknown }> }).uniforms ?? {};
+    const found = [(mat as MeshBasicMaterial).map, ...Object.values(uniforms).map((u) => u?.value)];
+    return found.filter((v): v is Texture => {
+      const t = v as Texture | null | undefined;
+      return !!t?.isTexture && !t.isRenderTargetTexture && !!t.image && sentTextures.get(t) !== t.version;
+    });
+  };
+
+  const warmOnce = async () => {
+    const list: { mesh: Mesh; mat: Material; key: string }[] = [];
+    scene.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material as Material;
+      const key = `${mat.uuid}:${mat.version}`;
+      if (warmedAs.get(mesh) !== key) list.push({ mesh, mat, key });
+    });
+    // シェーダーは、画面用と映り込み用（描き込み先の色の扱いが違う）の両方を、並行して準備させる
+    const compiling: Promise<unknown>[] = [];
+    const probeLike = new WebGLRenderTarget(1, 1);
+    for (const { mesh } of list) {
+      for (const target of [probeLike, null]) {
+        await breathe();
+        if (disposed || !hidden()) return;
+        renderer.setRenderTarget(target);
+        compiling.push(renderer.compileAsync(mesh, camera, scene));
+        renderer.setRenderTarget(null);
+      }
+    }
+    await Promise.race([Promise.all(compiling), new Promise((r) => setTimeout(r, 4000))]);
+    probeLike.dispose();
+    for (const { mesh, mat, key } of list) {
+      for (const t of new Set(pendingTextures(mat))) {
+        await breathe();
+        if (disposed || !hidden()) return;
+        renderer.initTexture(t);
+        sentTextures.set(t, t.version);
+      }
+      await breathe();
+      if (disposed || !hidden()) return;
+      touch(mesh);
+      warmedAs.set(mesh, key);
+    }
+  };
+
+  const warm = async () => {
+    if (warming || disposed) return;
+    warming = true;
+    try {
+      while (!disposed && hidden() && (stale || envStale)) {
+        const full = assetsReady;
+        if (stale) {
+          stale = false;
+          await warmOnce();
+        }
+        await breathe();
+        if (disposed || !hidden()) break;
+        // 画像は続けて届くので、2 回目からは落ち着くのを待ってまとめて写す
+        if (envStale && full && !stale && (!ready || performance.now() - contentChangedAt > ENV_SETTLE)) {
+          envStale = false;
+          atelier.updateReflections(renderer, scene);
+        }
+        if (full && !ready) markReady();
+      }
+    } catch (err) {
+      // 準備は速さのためだけのもの。失敗しても、描くときに改めて送られる
+      console.warn('[atelier] warm-up failed', err);
+      if (assetsReady && !ready) markReady();
+    } finally {
+      warming = false;
+    }
+  };
+  const markReady = () => {
+    ready = true;
+    opts.onReady?.();
+    invalidate();
+  };
+
+  let quiet = 0;
   let wasReady = false;
   let lastCursor = '';
 
@@ -690,7 +837,10 @@ export function startAtelier(opts: AtelierOptions) {
     last = now;
 
     const n = stops.length;
-    const target = opts.reduceMotion ? Math.round(pathParam(opts.getProgress(), n)) : pathParam(opts.getProgress(), n);
+    const goal = opts.reduceMotion ? Math.round(pathParam(opts.getProgress(), n)) : pathParam(opts.getProgress(), n);
+    // 文字を書き終え、3D の準備が済むまでは、看板の前で待つ
+    const held = cur < COVER_END && (!ready || opts.canLeaveSign?.() === false);
+    const target = held ? 0 : goal;
     const prev = cur;
     if (jumpBypass && Math.abs(target - cur) < SCROLL_GATE_REMAIN) jumpBypass = false;
     if (opts.reduceMotion) {
@@ -740,10 +890,13 @@ export function startAtelier(opts: AtelierOptions) {
     panYaw += (panTargetYaw - panYaw) * (1 - Math.exp(-dt * panFollow));
     if (Math.abs(panTargetYaw - panYaw) < 1e-4) panYaw = panTargetYaw;
 
-    const readyNow = assetsReady && ready;
+    const readyNow = ready;
     const swayMoved = swayAmt > 0 && (Math.abs(sway.x - sx) > 1e-4 || Math.abs(sway.y - sy) > 1e-4);
     const panMoved = Math.abs(panYaw - prevPan) > 1e-4;
-    const needRender = !ready || readyNow !== wasReady || cur !== prev || swayMoved || panMoved || dirty;
+    // 映り込みの写し取りは一瞬画面が止まるので、カメラが止まっているときに行う
+    const atRest = cur === target && curVel === 0;
+    const reflect = envStale && atRest && !hidden() && now - contentChangedAt > ENV_SETTLE;
+    const needRender = reflect || readyNow !== wasReady || cur !== prev || swayMoved || panMoved || dirty;
 
     if (needRender) {
       const kp = toKey(cur);
@@ -774,8 +927,14 @@ export function startAtelier(opts: AtelierOptions) {
         camera.lookAt(panTarget);
       }
 
-      atelier.updateReflections(renderer, scene);
-      renderer.render(scene, camera);
+      // 白い画面で隠れている間は描かず、代わりに準備を進める
+      if (!hidden()) {
+        if (reflect) {
+          envStale = false;
+          atelier.updateReflections(renderer, scene);
+        }
+        renderer.render(scene, camera);
+      }
       dirty = false;
 
       // オープニングの看板オーバーレイが見えている範囲（cur <= 0.35）だけ画面座標への投影を行う
@@ -795,13 +954,8 @@ export function startAtelier(opts: AtelierOptions) {
       }
 
       wasReady = readyNow;
-      if (!ready) {
-        ready = true;
-        // 初回フレーム完了後に readyNow を再評価できるよう次フレームも1回回す
-        dirty = true;
-        opts.onReady?.();
-      }
     }
+    if (hidden() && (stale || envStale)) void warm();
 
     // ホバー時のカーソル更新（PC のみ、フレームあたり最大1回）
     if (!coarse && !panDragging && (pointerDirty || cur !== prev)) {
@@ -823,6 +977,7 @@ export function startAtelier(opts: AtelierOptions) {
 
     const stillMoving =
       dirty ||
+      (envStale && !hidden()) ||
       Math.abs(target - cur) > 1e-4 ||
       Math.abs(curVel) > 1e-3 ||
       Math.abs(panTargetYaw - panYaw) > 1e-4 ||
