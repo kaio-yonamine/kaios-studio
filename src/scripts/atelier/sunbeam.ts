@@ -7,7 +7,7 @@ import { ROOM } from './config';
 /** 窓の開口（interior.py の WY・WZ・WWd・WHt と揃える） */
 export const WINDOW = { y: 1.62, z: -0.6, w: 1.2, h: 1.55 } as const;
 /** 日差しの向き（焼き込んだ日だまりの位置と合わせる） */
-const SUN = { x: 1, y: -0.62, z: -0.72 } as const;
+const SUN = { x: 1, y: -0.38, z: -1.0 } as const;
 /** 筋の長さ（x 方向、m） */
 const REACH = 2.3;
 
