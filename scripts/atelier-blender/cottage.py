@@ -534,12 +534,12 @@ def flagstone_mat():
 
 
 def joint_mat():
-    """石畳の目地: 淡い砂に、ところどころ苔"""
+    """石畳の目地: 湿った砂に、苔が半分ほど広がる"""
     m, t, p = new_mat('joint_sand')
     geo = t.node('ShaderNodeNewGeometry')
     v = geo.outputs['Position']
-    col = t.mix(t.maprange(t.noise(v, 90.0, 4, 0.7), 0.3, 0.7, 0.0, 1.0), hexc('#8d8069'), hexc('#bfb197'))
-    moss = t.maprange(t.noise(v, 3.2, 5, 0.65), 0.47, 0.62, 0.0, 0.85)
+    col = t.mix(t.maprange(t.noise(v, 90.0, 4, 0.7), 0.3, 0.7, 0.0, 1.0), hexc('#71664f'), hexc('#998b70'))
+    moss = t.maprange(t.noise(v, 3.2, 5, 0.65), 0.36, 0.54, 0.0, 0.92)
     col = t.mix(moss, col, t.mix(t.noise(v, 60.0, 3, 0.6), hexc('#46582c'), hexc('#7d8f4c')))
     set_in(t, p, 'Base Color', col)
     p.inputs['Roughness'].default_value = 0.95

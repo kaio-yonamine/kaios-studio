@@ -23,11 +23,11 @@ const io = new NodeIO()
   .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 
 /** 画像の質（既定 84）。面の広い背景と、近くで見るものは高めにする */
-const QUALITY = { backdrop: 82, ground_a: 72, ext_Front: 92, ext_Plants_Border_rgba: 80, ext_Plants_Hero_rgba: 76, ext_Plants_Shrubs_rgba: 78, in_Walls: 92, in_Floor: 88, in_Rug: 86, in_Window: 90, in_Mail: 90, in_Statue: 82, in_Wainscot: 90 };
+const QUALITY = { backdrop: 82, ground_a: 72, ext_Front: 92, ext_Plants_Border_rgba: 72, ext_Plants_Hero_rgba: 66, ext_Plants_Shrubs_rgba: 74, in_Walls: 92, in_Floor: 88, in_Rug: 86, in_Window: 90, in_Mail: 90, in_Statue: 82, in_Wainscot: 90 };
 /** 縮める画像の大きさ。表示メモリ（幅×高さ×4×1.33）の合計を PC 1,100MB・スマホ 380MB に収める。
  * 4096px は、床・壁・机・腰板・建物の正面・屋根・背景だけに使う。スマホ用はこの半分 */
 const MAX_SIZE = {
-  ext_Plants_Border_rgba: 2048, ext_Plants_Shrubs_rgba: 1536, ext_Plants_Hero_rgba: 3072, ground_a: 2560,
+  ext_Plants_Border_rgba: 2048, ext_Plants_Shrubs_rgba: 1536, ext_Plants_Hero_rgba: 2560, ground_a: 2560,
   ext_Yard: 2560, ext_Rest: 2048, ext_Door: 1536, ext_Sign: 1024,
   bb_src_tree_small_02_0: 1024, bb_src_pine_tree_01_1: 768, bb_src_pine_tree_01_2: 684, bb_src_fir_tree_01_1: 628, bb_src_fir_tree_01_2: 684,
   in_Walls: 3072, in_Wainscot: 3072, in_Rug: 2048, in_Chair: 2048, in_Easel: 2048, in_Furniture: 2048, in_Mail: 2048, in_Pens: 2560, in_Statue: 2560, in_Window: 2048,
@@ -35,9 +35,11 @@ const MAX_SIZE = {
   nrm_Floor: 2048, orm_Floor: 1024, nrm_Table: 1024, orm_Table: 1024, nrm_Wainscot: 1024, orm_Wainscot: 1024,
   nrm_Mail: 1024, orm_Mail: 1024, nrm_Pens: 512, orm_Pens: 512, nrm_Lamp: 512, orm_Lamp: 512,
 };
+/** スマホ縦の画面では、下の 1/3 が石の小道と芝になる。ここだけ半分より大きく残す */
+const MAX_SIZE_SM = { ext_Yard: 2048, ground_a: 1792 };
 /** 残す三角形の割合（PC 用・スマホ用） */
-const KEEP = { In_Statue: 0.85, In_Pens: 0.75, Plants_Border: 0.42, Plants_Shrubs: 0.75, Yard: 0.45 };
-const KEEP_SM = { Plants_Border: 0.32, Plants_Shrubs: 0.5, Plants_Hero: 0.55, Yard: 0.35, In_Statue: 0.6, In_Pens: 0.55 };
+const KEEP = { In_Statue: 0.85, In_Pens: 0.75, Plants_Border: 0.42, Plants_Shrubs: 0.75, Plants_Hero: 0.76, Yard: 0.41 };
+const KEEP_SM = { Plants_Border: 0.32, Plants_Shrubs: 0.5, Plants_Hero: 0.38, Yard: 0.42, In_Statue: 0.6, In_Pens: 0.55 };
 /** 座標を丸める目盛り（m）。全部品で共通の目盛りなので、部品どうしの継ぎ目はずれない */
 const GRID = (name) => (name === 'In_Statue' ? 2 ** -14 : name.startsWith('In_') ? 2 ** -15 : name.startsWith('Plants_') ? 2 ** -11 : 2 ** -13);
 const ROOM = { x0: -2.6, x1: 2.7, z0: -2, z1: 2.6, h: 3.0 };
@@ -215,7 +217,7 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
           solid[q] = data[p + 3] > (name === 'ground_a' ? 8 : 200) ? 1 : 0;
         }
       fillEmpty(rgb, solid, size);
-      const w = Math.min(N, small ? (MAX_SIZE[name] ?? N * 2) / 2 : (MAX_SIZE[name] ?? N));
+      const w = Math.min(N, small ? (MAX_SIZE_SM[name] ?? (MAX_SIZE[name] ?? N * 2) / 2) : (MAX_SIZE[name] ?? N));
       const color = await sharp(rgb, { raw: { width: size, height: size, channels: 3 } })
         .extract({ left: 0, top: 0, width: N, height: H }).png({ compressionLevel: 1 }).toBuffer();
       const a = await sharp(alpha, { raw: { width: N, height: H, channels: 1 } }).resize({ width: w }).toColourspace('b-w').raw().toBuffer();
@@ -254,7 +256,7 @@ for (const f of only.length ? only : ['exterior', 'exterior-sm', 'interior', 'in
           if (wall[p] && !core[p]) for (let k = 0; k < 3; k++) data[p * 3 + k] = inner[p * 3 + k];
       }
       fillEmpty(data, cover, N);
-      const w = Math.min(N, small ? (MAX_SIZE[name] ?? N * 2) / 2 : (MAX_SIZE[name] ?? N));
+      const w = Math.min(N, small ? (MAX_SIZE_SM[name] ?? (MAX_SIZE[name] ?? N * 2) / 2) : (MAX_SIZE[name] ?? N));
       out = await sharp(data, { raw: info }).resize({ width: w }).webp({ quality, smartSubsample: true, effort: 6 }).toBuffer();
     }
     if (info.channels === 4 || out.length < before.length || isData || name.startsWith('in_')) tex.setImage(out).setMimeType('image/webp');
