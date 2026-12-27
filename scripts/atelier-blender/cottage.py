@@ -748,7 +748,7 @@ M = {
     'ink': plain('vane_black', '#141414', 0.45, metal=0.72),
     # 植物用（高精細アルファテクスチャ＋頂点色ライティング対応）
     'hyd_leaf': botanical_img_mat('hyd_leaf', 'hydrangea_leaf.png', rough=0.44, sss=0.18, tint_attr='leaf_tint'),
-    'hyd_floret': botanical_img_mat('hyd_floret', 'hydrangea_floret.png', rough=0.58, sss=0.35, tint_attr='leaf_tint'),
+    'hyd_floret': botanical_img_mat('hyd_floret', 'hydrangea_floret.png', rough=0.58, sss=0.35, tint_attr='leaf_tint', glow=0.14),
     'floret': botanical_img_mat('floret', 'hydrangea_floret.png', rough=0.6, sss=0.3, tint_attr='leaf_tint', tint_amt=1.0, glow=0.10),
     'small_leaf': plain('small_leaf', '#4f7038', 0.62, noise_amt=0.25, noise_scale=14, color2='#7c9450', ao_str=0.35),
     'thyme': plain('thyme', '#5a6d35', 0.8, noise_amt=0.3, noise_scale=30, color2='#83904e', ao_str=0.4),
@@ -2595,7 +2595,7 @@ def build_hydrangea(x, y, z0, scale=1.0, n_heads=11, seed=700, blush='cream'):
     if blush == 'blue':
         floret_tones = [(0.82, 0.90, 1.0, 1.0), (0.88, 0.93, 1.0, 1.0), (0.94, 0.96, 0.98, 1.0), (0.76, 0.84, 0.97, 1.0)]
     else:
-        floret_tones = [(1.0, 0.99, 0.95, 1.0), (0.95, 0.98, 0.90, 1.0), (0.97, 0.97, 0.98, 1.0), (0.90, 0.94, 0.84, 1.0)]
+        floret_tones = [(1.0, 0.98, 0.92, 1.0), (0.98, 0.98, 0.88, 1.0), (1.0, 0.97, 0.94, 1.0), (0.93, 0.95, 0.83, 1.0)]
     for hi in range(n_heads):
         a = (hi / max(1, n_heads)) * math.tau * 1.618 + rnd.uniform(-0.25, 0.25)
         r = (0.02 if hi == 0 else rnd.uniform(0.11, 0.30)) * scale

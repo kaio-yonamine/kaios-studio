@@ -351,7 +351,7 @@ def realize_instances(inst_list, decimate_map=None):
     return out_names
 
 
-def unwrap_zero_overlap(o, angle_deg=66, margin=0.0016, repair=True, shape='CONCAVE'):
+def unwrap_zero_overlap(o, angle_deg=66, margin=0.0016, repair=True, shape='CONCAVE', method='SCALED'):
     """滑らかな UV 展開＋重なった面だけを再展開してオーバーラップをゼロにする"""
     select_only([o])
     me = o.data
@@ -360,7 +360,7 @@ def unwrap_zero_overlap(o, angle_deg=66, margin=0.0016, repair=True, shape='CONC
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.smart_project(angle_limit=math.radians(angle_deg), island_margin=margin, scale_to_bounds=False)
-    bpy.ops.uv.pack_islands(margin=margin, rotate=True, shape_method=shape)
+    bpy.ops.uv.pack_islands(margin=margin, margin_method=method, rotate=True, shape_method=shape)
     if repair:
         for step_a in (30, 10, 1):
             bpy.ops.mesh.select_all(action='DESELECT')
@@ -373,7 +373,7 @@ def unwrap_zero_overlap(o, angle_deg=66, margin=0.0016, repair=True, shape='CONC
             bpy.ops.object.mode_set(mode='EDIT')
             bpy.ops.uv.smart_project(angle_limit=math.radians(step_a), island_margin=margin, scale_to_bounds=False)
             bpy.ops.mesh.select_all(action='SELECT')
-            bpy.ops.uv.pack_islands(margin=margin, rotate=True, shape_method=shape)
+            bpy.ops.uv.pack_islands(margin=margin, margin_method=method, rotate=True, shape_method=shape)
         else:
             bpy.ops.object.mode_set(mode='OBJECT')
     else:
@@ -571,7 +571,8 @@ elif STEP == 'bake':
         t_u = time.time()
         is_plant = g.startswith('Plants_')
         unwrap_zero_overlap(o, angle_deg=66, margin=0.0007 if not is_plant else 0.0004,
-                            repair=not is_plant, shape='CONVEX' if is_plant else 'CONCAVE')
+                            repair=not is_plant, shape='CONVEX' if is_plant else 'CONCAVE',
+                            method='FRACTION' if is_plant else 'SCALED')  # 小さな花びらが何万枚もあるので、余白は画像の実寸で決める（2 画素弱）
         o['bake_group'] = g
         print(f'UV {g}: {len(o.data.polygons)} tris ({round(time.time()-t_u, 1)}s)', flush=True)
 
