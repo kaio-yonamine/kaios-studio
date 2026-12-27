@@ -2,14 +2,18 @@
 // 床・真鍮・陶器・ガラスなどに、見る角度に応じて重ねる。毎コマ描き直さないので、負荷はほとんど増えない。
 
 import {
-  AdditiveBlending,
+  AddEquation,
   CubeCamera,
+  CustomBlending,
   HalfFloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
   ShaderMaterial,
   Vector3,
   WebGLCubeRenderTarget,
+  ZeroFactor,
   type Object3D,
   type Scene,
   type WebGLRenderer,
@@ -116,10 +120,13 @@ export const REFLECT_GLSL = /* glsl */ `
   }
 `;
 
-/** 窓ガラス。透けて見える奥の景色に、映り込みの光だけを足す */
-export function glassMaterial(env: EnvUniforms, strength = 1): ShaderMaterial {
+/**
+ * 窓ガラス。透けて見える奥の景色に、映り込みの光を足す。
+ * outsideDim: 家の外（x の小さい側）から見たとき、奥の部屋をどれだけ暗くするか。昼の外からは、部屋の中は暗く見える
+ */
+export function glassMaterial(env: EnvUniforms, strength = 1, outsideDim = 0): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { ...env, uStrength: { value: strength } },
+    uniforms: { ...env, uStrength: { value: strength }, uOutsideDim: { value: outsideDim } },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
       varying vec3 vN;
@@ -133,6 +140,7 @@ export function glassMaterial(env: EnvUniforms, strength = 1): ShaderMaterial {
       varying vec3 vWorld;
       varying vec3 vN;
       uniform float uStrength;
+      uniform float uOutsideDim;
       ${REFLECT_GLSL}
       void main() {
         vec3 v = normalize(vWorld - cameraPosition);
@@ -143,12 +151,18 @@ export function glassMaterial(env: EnvUniforms, strength = 1): ShaderMaterial {
         // 真横に近い窓が真っ白にならないよう、映り込みの強さに上限を付ける
         float f = min(0.3, 0.04 + 0.96 * pow(1.0 - clamp(-dot(v, n), 0.0, 1.0), 5.0));
         vec3 e = uEnvOn > 0.5 ? envAt(vWorld, reflect(v, n), 0.04) : vec3(0.0);
-        gl_FragColor = vec4(e * f * uStrength, 1.0);
+        gl_FragColor = vec4(e * f * uStrength, cameraPosition.x < vWorld.x ? uOutsideDim : 0.0);
         #include <colorspace_fragment>
       }
     `,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    // 色は「映り込み＋奥×(1−暗さ)」。画面の透明度は変えない
+    blending: CustomBlending,
+    blendEquation: AddEquation,
+    blendSrc: OneFactor,
+    blendDst: OneMinusSrcAlphaFactor,
+    blendSrcAlpha: ZeroFactor,
+    blendDstAlpha: OneFactor,
   });
 }

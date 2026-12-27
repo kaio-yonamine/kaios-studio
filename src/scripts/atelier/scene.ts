@@ -5,6 +5,7 @@
 
 import {
   Color,
+  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
@@ -373,7 +374,9 @@ export function buildAtelier(opts: {
   }
 
   // ---- 窓ガラス ----（interior.py の窓の寸法 WY・WZ・WWd・WHt と揃える）
-  const windowGlass = new Mesh(track(new PlaneGeometry(WINDOW.w, WINDOW.h)), track(glassMaterial(probe.uniforms, 0.65)));
+  const windowGlass = new Mesh(track(new PlaneGeometry(WINDOW.w, WINDOW.h)), track(glassMaterial(probe.uniforms, 0.65, 0.6)));
+  // 部屋の中からも外からも見える
+  windowGlass.material.side = DoubleSide;
   windowGlass.rotation.y = Math.PI / 2;
   windowGlass.position.set(ROOM.x0 - 0.0825, WINDOW.y, WINDOW.z);
   windowGlass.renderOrder = 2;

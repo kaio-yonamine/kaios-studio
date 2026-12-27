@@ -80,6 +80,8 @@ const BODY: Record<SurfaceKind, string> = {
       vec2 uv = onX > 0.5 ? vec2(w.z, w.y) : (onZ > 0.5 ? vec2(w.x, w.y) : vec2(w.x, w.z));
       float wall = max(max(onX, onZ), onTop) * (1.0 - floorA);
       if (wall > 0.5) {
+        // 焼き込みの壁は黄みが強いので、生成りの白へ少し寄せて明るくする
+        diffuseColor.rgb *= vec3(1.07, 1.09, 1.16);
         vec3 a = surf(uv * 0.5);
         vec3 b = surf(uv.yx * 2.3 + 0.37);
         // 机のランプと左の窓の光が、壁のこて跡に斜めから当たる
