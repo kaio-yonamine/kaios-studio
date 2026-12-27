@@ -108,7 +108,10 @@ export const REFLECT_GLSL = /* glsl */ `
     vec3 hue = mix(base / max(0.02, max(base.r, max(base.g, base.b))), vec3(1.0, 0.76, 0.36), 0.7 * smoothstep(1.0, 1.25, base.r / max(1e-3, base.g)));
     float el = dot(e, vec3(0.30, 0.59, 0.11));
     // 映る明暗の差を強めて、平らな塗り色でなく金属に見せる
+    // 塗装した金属（緑のランプなど）は、焼き込んだ深い色を保ち、映り込みを薄く乗せるだけにする
+    float painted = 1.0 - smoothstep(0.95, 1.1, base.r / max(1e-3, base.g));
     vec3 asMetal = dot(base, vec3(0.45, 0.45, 0.10)) * hue * 0.75 + e * hue * smoothstep(0.0, 0.5, el) * 0.95;
+    asMetal = mix(asMetal, base * 0.8 + e * 0.10, painted);
     return mix(base * (1.0 - f * 0.6 * open) + e * f * open, asMetal * mix(0.35, 1.0, open), metal);
   }
 `;
@@ -137,7 +140,8 @@ export function glassMaterial(env: EnvUniforms, strength = 1): ShaderMaterial {
         if (dot(n, v) > 0.0) n = -n;
         // 昔のガラスのように、面がわずかに波打つ
         n = normalize(n + 0.006 * vec3(sin(vWorld.y * 9.0 + vWorld.z * 4.0), sin(vWorld.x * 7.0 + vWorld.z * 8.0), sin(vWorld.y * 6.0 + vWorld.x * 5.0)));
-        float f = 0.04 + 0.96 * pow(1.0 - clamp(-dot(v, n), 0.0, 1.0), 5.0);
+        // 真横に近い窓が真っ白にならないよう、映り込みの強さに上限を付ける
+        float f = min(0.3, 0.04 + 0.96 * pow(1.0 - clamp(-dot(v, n), 0.0, 1.0), 5.0));
         vec3 e = uEnvOn > 0.5 ? envAt(vWorld, reflect(v, n), 0.04) : vec3(0.0);
         gl_FragColor = vec4(e * f * uStrength, 1.0);
         #include <colorspace_fragment>
