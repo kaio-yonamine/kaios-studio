@@ -68,7 +68,7 @@ GROUPS = {
     # イーゼルの受け皿は小さいが目に入るので、1 枚の画像で細かく焼く
     'Tray': {'easel_tray', 'frames'},
     # Contact で写す郵便受け
-    'Mail': {'mailbox', 'key_rack', 'lavender'},
+    'Mail': {'mailbox', 'key_rack'},
     # 窓辺の角のダビデ像（高さ 2m の石膏像）。大きく映るので、ひとつで 1 枚の大きな画像を使う
     'Statue': {'statue_holder'},
     # 壁の腰板（アンティーク）。四方の壁に回るので、1 枚の大きな画像を使う

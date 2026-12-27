@@ -575,6 +575,31 @@ elif STEP == 'bake':
         o['bake_group'] = g
         print(f'UV {g}: {len(o.data.polygons)} tris ({round(time.time()-t_u, 1)}s)', flush=True)
 
+    # RESUME=1: 組ごとに済みの印（ext_<組>.done）を残し、途中で止まっても続きから焼く。UV の並びは ext_uv.npz に固定する
+    RESUME = bool(os.environ.get('RESUME'))
+    if RESUME:
+        lock = f'{W}/ext_uv.npz'
+        if os.path.exists(lock):
+            saved = np.load(lock)
+            for g, o in groups.items():
+                assert len(saved[g]) == len(o.data.loops) * 2, f'{g} の形が変わっています。{lock} と *.done を外して焼き直してください'
+                o.data.uv_layers['bake'].data.foreach_set('uv', saved[g])
+                o.data.update()
+            print('UV LOCKED', flush=True)
+        else:
+            out_ = {}
+            for g, o in groups.items():
+                out_[g] = np.empty(len(o.data.loops) * 2, np.float32)
+                o.data.uv_layers['bake'].data.foreach_get('uv', out_[g])
+            np.savez(lock, **out_)
+            print('UV SAVED', flush=True)
+
+    def done(g, mark=False):
+        f = f'{W}/ext_{g}.done'
+        if mark and RESUME:
+            open(f, 'w').close()
+        return RESUME and os.path.exists(f)
+
     scene.render.bake.margin_type = 'EXTEND'
     scene.render.bake.use_pass_direct = True
     scene.render.bake.use_pass_indirect = True
@@ -599,7 +624,7 @@ elif STEP == 'bake':
 
     only = {s.strip() for s in os.environ.get('ONLY_GROUPS', '').split(',') if s.strip()}
     for g, o in groups.items():
-        if only and g not in only:
+        if (only and g not in only) or done(g):
             continue
         t = time.time()
         is_plant = g.startswith('Plants_')
@@ -626,13 +651,14 @@ elif STEP == 'bake':
         scene.view_settings.exposure = -0.3 if is_plant else 0.0  # 日なたの花びらと葉が白く飛ばないように
         img.save_render(f'{W}/ext_{g}.png', scene=scene)
         scene.view_settings.exposure = 0.0
+        done(g, True)
         print('BAKED', g, SIZES[g], f'{SAMPLES[g]}spp', round(time.time() - t, 1), 's', flush=True)
 
     bpy.data.collections['Interior'].hide_render = True
     # 各植物グループの透過アルファ（葉・花弁の正確な輪郭）を別パスで焼き、RGBA 画像に合成する
     plant_groups = ('Plants_Hero', 'Plants_Border', 'Plants_Shrubs')
     for g in plant_groups:
-        if only and g not in only:
+        if (only and g not in only) or done(g + '_alpha'):
             continue
         o = groups[g]
         for s in o.material_slots:
@@ -670,6 +696,7 @@ elif STEP == 'bake':
         out_img.filepath_raw = f'{W}/ext_{g}_rgba.png'
         out_img.file_format = 'PNG'
         out_img.save()
+        done(g + '_alpha', True)
         print('ALPHA OK', g, flush=True)
 
     bpy.ops.wm.save_as_mainfile(filepath=f'{W}/ext_baked.blend')

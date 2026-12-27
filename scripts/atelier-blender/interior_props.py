@@ -695,7 +695,7 @@ box(0.40, 0.007, 0.295, M['old_paper'], g_, (0.006, 0.0155, 0.004), bevel=0, nam
 for i_, (y_, z_, r_) in enumerate(((0.024, 0.10, 0.0235), (0.022, 0.150, 0.0215), (0.062, 0.126, 0.022))):
     paper_roll(node('chest_roll', pc, (0.42, CHH + y_, z_), (0, 0.05 * i_, math.pi / 2)), r_, 0.34 - 0.03 * i_, seg=44)
 
-# ---- 郵便受けの横の、真鍮の鍵掛けと乾いたラベンダーの束（扉の側） ----
+# ---- 郵便受けの横の、真鍮の鍵掛け（扉の側）と、受け箱に挿した乾いたラベンダーの束 ----
 kr = node('key_rack', pos=(0.785, 1.205, z1 - E - 0.005), rot=(0, math.pi, 0))  # 中では +z が部屋の側、+x が扉の側
 timber('key_board', 0.24, 0.016, 0.062, kr, (0, -0.008, 0), 'x', 0.005, 3, mat=M['cedar'])
 for i, kx in enumerate((-0.080, -0.027, 0.027, 0.080)):
@@ -722,15 +722,13 @@ key(kr, 0.080, -0.013, 0.046, 0.046, M['old_brass'], -0.04)
 tg_ = node('key_tag', kr, (0.078, -0.080, 0.050), (0.03, -0.1, 0.12))
 box(0.024, 0.040, 0.0009, M['old_paper'], tg_, (0, -0.012, 0), bevel=0, name='key_tag')
 
-LVX, LVY = 1.000, 1.285
-lv = node('lavender', pos=(LVX, LVY, z1 - E - 0.005), rot=(0, math.pi, 0))
-lathe('lav_hook', [(0.009, 0), (0.009, 0.002), (0.004, 0.004), (0.004, 0.018), (0.008, 0.024), (0, 0.028)], M['metal'], lv, (0, 0, 0), 14, (math.pi / 2, 0, 0))
+# 束は花を上にして、受け箱の端に挿す（壁に掛けると、スマホ縦の画面の端で切れる）。形は下向きに作り、上下を返して置く
+lv = node('mail_lavender', mail, (-0.168, BY0 + 0.014 - 0.042, 0.068), (-0.05, 0, math.pi - 0.10))
 _lr = random.Random(21)
 TY = -0.105  # 束ねた所
 bl_, st_ = [], []
-stem('lav_string', [(0, -0.002, 0.014), (0.004, -0.05, 0.022), (0, TY, 0.030)], 0.0012, M['old_paper'], lv, 5)
 grid_mesh('lav_tie', 18, 4, lambda u, v: ((0.0155 + 0.002 * math.sin(math.pi * v)) * math.cos(2 * math.pi * u), TY + (v - 0.5) * 0.020, 0.030 + (0.0135 + 0.002 * math.sin(math.pi * v)) * math.sin(2 * math.pi * u)), M['linen'], lv, closed_u=True)
-for i in range(30):  # 花を下にして干した束: 上に茎の切り口、下へ花が広がる
+for i in range(30):  # 上に茎の切り口、下へ花が広がる
     a, q = i * 2.4, math.sqrt((i + 0.5) / 30)
     cx_, cz_ = 0.013 * q * math.cos(a), 0.011 * q * math.sin(a)
     up_ = (cx_ * 1.9, TY + _lr.uniform(0.035, 0.065), 0.030 + cz_ * 1.5)
