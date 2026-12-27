@@ -67,6 +67,11 @@ const HEAD = /* glsl */ `
     float l = dot(c, vec3(0.30, 0.59, 0.11));
     return c + tint * k * exp(-l * 14.0) + c * k * 5.0 * exp(-l * 7.0);
   }
+  // 朝の光のめりはり: 影をわずかに締め、日なたを明るくする。sat は色の濃さ
+  vec3 grade(vec3 c, float sat) {
+    float l = dot(c, vec3(0.30, 0.59, 0.11));
+    return max(vec3(0.0), mix(vec3(l), c, sat)) * mix(0.88, 1.10, smoothstep(0.04, 0.5, l));
+  }
 `;
 
 const BODY: Record<SurfaceKind, string> = {
@@ -80,6 +85,8 @@ const BODY: Record<SurfaceKind, string> = {
       vec2 uv = onX > 0.5 ? vec2(w.z, w.y) : (onZ > 0.5 ? vec2(w.x, w.y) : vec2(w.x, w.z));
       float wall = max(max(onX, onZ), onTop) * (1.0 - floorA);
       if (wall > 0.5) {
+        // 日陰の漆喰が灰色に沈まないよう、わずかに暖かく明るくする
+        diffuseColor.rgb *= vec3(1.07, 1.045, 1.01);
         vec3 a = surf(uv * 0.5);
         vec3 b = surf(uv.yx * 2.3 + 0.37);
         // 机のランプと左の窓の光が、壁のこて跡に斜めから当たる
@@ -122,7 +129,12 @@ const BODY: Record<SurfaceKind, string> = {
   gloss: '',
   indoor: '',
   outdoor: /* glsl */ `
-    diffuseColor.rgb = lift(diffuseColor.rgb, 0.012, vec3(0.8, 0.95, 1.15)) * vec3(1.08, 1.05, 1.01);
+    diffuseColor.rgb = grade(lift(diffuseColor.rgb, 0.012, vec3(0.8, 0.95, 1.15)) * vec3(1.08, 1.05, 1.01), 1.08);
+    // 扉の上の明かり取り窓（cottage.py の transom_in）。日に焼けて桃色に見えるので、奥の灯りがほのかに透ける色にする
+    if (abs(vWorld.z - 2.66) < 0.012 && abs(vWorld.x - 0.05) < 0.5 && vWorld.y > 2.17 && vWorld.y < 2.37) {
+      float glow = exp(-pow((vWorld.x - 0.05) * 2.6, 2.0)) * smoothstep(2.40, 2.18, vWorld.y);
+      diffuseColor.rgb = mix(vec3(0.050, 0.036, 0.026), vec3(0.46, 0.25, 0.09), glow);
+    }
   `,
   plants: /* glsl */ `
     {
@@ -131,11 +143,12 @@ const BODY: Record<SurfaceKind, string> = {
       float leaf = smoothstep(0.25, 0.7, (min(c.r, c.g) - c.b) / max(1e-3, max(c.r, c.g)));
       vec3 g = dot(c, vec3(0.30, 0.59, 0.11)) * vec3(0.80, 1.16, 0.34);
       c = mix(c, g, leaf * 0.62);
-      diffuseColor.rgb = lift(c, 0.012, vec3(0.8, 1.0, 0.9)) * vec3(1.06, 1.05, 1.01);
+      // 花びらは葉より色を立てる
+      diffuseColor.rgb = grade(lift(c, 0.012, vec3(0.8, 1.0, 0.9)) * vec3(1.06, 1.05, 1.01), mix(1.22, 1.05, leaf));
     }
   `,
   tree: /* glsl */ `
-    diffuseColor.rgb = lift(diffuseColor.rgb, 0.011, vec3(0.75, 1.0, 0.8)) * vec3(1.02, 1.08, 0.94);
+    diffuseColor.rgb = grade(lift(diffuseColor.rgb, 0.011, vec3(0.75, 1.0, 0.8)) * vec3(1.02, 1.08, 0.94), 1.0);
   `,
   ground: /* glsl */ `
     {
@@ -150,7 +163,7 @@ const BODY: Record<SurfaceKind, string> = {
         grass = max(grass, texture2D(uGrassMask, vec2((uv.x + 13.0) / 26.0, 1.0 - (uv.y + 11.0) / 24.0)).r);
       #endif
       vec3 g3 = grassTone(diffuseColor.rgb, n) * (1.0 + grit * 0.28);
-      diffuseColor.rgb = lift(mix(diffuseColor.rgb * 1.08, g3, grass), 0.008, vec3(0.8, 1.0, 0.8));
+      diffuseColor.rgb = grade(lift(mix(diffuseColor.rgb * 1.08, g3, grass), 0.008, vec3(0.8, 1.0, 0.8)), 1.04);
     }
   `,
   backdrop: /* glsl */ `
