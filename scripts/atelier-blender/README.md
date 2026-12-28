@@ -82,6 +82,7 @@ STEP=window $B -b --python $SC/exterior_web.py    # → $WORK/web/window.png。W
 - 室内だけの光（窓からの日差し・手元のランプ・扉からの外光）は `interior_light.py`、仕事場の小物（梁・カーテン・棚・かご・エプロンなど）は `interior_props.py` にあります。
 - 小道の曲がり方は `garden_path.py` にあります（`cottage.py` と `grass_mask.py` の両方が使います）。
 - 背景の中心と半径（`exterior_web.py` の `C`・`BACK_R`）より内側の木は立て板、外側の森は背景の画像になります。内側に低木を植えると、背景で斜めに伸びて見えます。
+- 背景の画像はサイトでは空だけを使い、写っている森は見せません。家の奥の森と草地は `src/scripts/atelier/forest.ts` が、近くの木と同じ画像を実際に離れた場所へ立てて作ります（材質名 `web_src_…` で探すので、木の種類や名前を変えたら `KINDS` も直す）。
 - 外観の `Glass` は窓ガラスだけの形です（素材なし、外向きの法線）。ガラスの奥は暗い室内を焼いてあります。
 - 花壇に潜る面を作ると真っ黒に焼けて抜けに見えます。庭の形を変えるときは `cottage.py` の `buried()` で外してください。
 
