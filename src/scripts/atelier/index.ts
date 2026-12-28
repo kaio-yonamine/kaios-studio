@@ -1,8 +1,8 @@
 // アトリエの空間を描き、スクロール量に合わせてカメラを動かす。
 // 最初は扉の右の看板の文字に寄った場所（sign）。オープニングで白い画面に筆で書いた文字が、実はこの看板の文字で、
 // カメラが引くと小屋が現れ、扉をくぐって部屋の中へ入っていく。
-// カメラは「止まる場所（stop）」を順にめぐる。stop の前後はスクロールしても少しの間とどまり、
-// その間に説明の文字を読めるようにする。表示は目標へなめらかに追いつかせ、急に動かさない。
+// カメラは「止まる場所（stop）」を順にめぐる。1 回のスクロールで 1 つ進み、場所ごとに止まって文字を見せる。
+// 道順・カメラの動きの速さは path.ts、スクロールの操作の受け付けは navigate.ts にある。
 //
 // 軽さとなめらかさのための設計:
 // - 完全オンデマンド描画ループ: カメラ・揺れが目標に収束したら requestAnimationFrame を完全停止（アイドル時 CPU/GPU 0%）
@@ -12,7 +12,6 @@
 // - ホバーの Raycaster 判定はフレームあたり最大1回・Works 付近のみに制限し、毎フレームの配列生成もゼロにする
 
 import {
-  CatmullRomCurve3,
   Color,
   Fog,
   Mesh,
@@ -31,16 +30,18 @@ import {
 } from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {
+  ATELIER_STOPS,
   ROOM,
   SIGN,
   cameraFovFor,
   isLightDevice,
   isPortraitViewport,
-  signCameraDistance,
   webglAvailable,
   type ScreenRect,
 } from './config';
 import { EXTERIOR_SRC, preloadExterior } from './exterior';
+import { createNavigator } from './navigate';
+import { buildRoute, createMover, panelNearness, type Pose } from './path';
 import { INTERIOR_SRC, buildAtelier, layoutWorks, preloadInterior, type PinnedWork } from './scene';
 
 export { webglAvailable };
@@ -55,209 +56,35 @@ export function preloadAtelier() {
   return Promise.all([preloadExterior(extSrc), preloadInterior(intSrc)]).catch(() => undefined);
 }
 
-type V3 = [number, number, number];
-export interface Stop {
-  id: string;
-  pos: V3;
-  look: V3;
-}
+const STOP_COUNT = ATELIER_STOPS.length;
+const OUTSIDE = ATELIER_STOPS.findIndex((s) => s.id === 'outside');
+const ROOM_STOP = ATELIER_STOPS.findIndex((s) => s.id === 'room');
+const WORKS_STOP = ATELIER_STOPS.findIndex((s) => s.id === 'works');
+
+/** 扉は、カメラがこの距離（扉の面からの m）に来たら開きはじめ、開ききる。扉の内側の先（約 1m）に当たる前に開き終える */
+const DOOR_OPEN_FROM = 4.2;
+const DOOR_OPEN_TO = 1.6;
+/** 扉の正面のこの距離まで来たら、横の木などが画面に入らないので、中を見せる描き方に切り替える */
+const INSIDE_VIEW_FROM = 2.6;
 
 /**
- * 壁の作品をすべて収めるカメラの位置。作品が増えて壁の紙が増えると、そのぶん引いて見る。
- * 縦長の画面で文字の枠を避けるのは viewShift（画面のずらし）が受け持つので、ここでは紙の並びの中央を見る。
+ * これより離れた場所へ移るとき（ヘッダーのリンクなど）は、間の場所を早回しで通り抜けず、
+ * いったん白く溶けて、着いた場所から見せる
  */
-function worksStop(count: number, fov: number, aspect: number, portrait: boolean): Stop {
-  const b = layoutWorks(count).bounds;
-  const cx = (b.x0 + b.x1) / 2;
-  const cy = (b.y0 + b.y1) / 2;
-  const tanV = Math.tan(((fov / 2) * Math.PI) / 180);
-  const tanH = tanV * aspect;
-  const margin = 0.12;
-  const fitW = (b.x1 - b.x0 + margin * 2) / 2 / (tanH * (portrait ? 1 : 0.68));
-  // 縦は画面の上 6 割ほどに収める
-  const fitH = (b.y1 - b.y0 + margin * 2) / 2 / (tanV * (portrait ? 0.5 : 0.7));
-  const dist = Math.min(3.4, Math.max(1.3, fitW, fitH));
-  const lookY = cy - (portrait ? 0 : tanV * dist * 0.06);
-  // PC は左下に文字の枠があるので、紙の並びを画面の右寄りに置く
-  const lookX = portrait ? cx : cx - tanH * dist * 0.28;
-  return { id: 'works', pos: [lookX - (portrait ? 0 : 0.12), lookY + 0.02, -2 + dist], look: [lookX, lookY, -2] };
-}
-
-/**
- * 看板の文字が画面に大きく収まる場所。距離の決め方は config.ts の signCameraDistance（文字の枠が横 62%・縦 55%、
- * オープニングで看板の枠まで描くので板の全体も横 88%・縦 76% に収まる近さ）。
- * config.ts の initialSignRect も同じ式を使い、Three.js を読む前から筆の文字をこの位置に重ねる
- */
-function signStop(fov: number, aspect: number): Stop {
-  const d = signCameraDistance(fov, aspect);
-  return { id: 'sign', pos: [SIGN.x, SIGN.y, SIGN.z + d], look: [SIGN.x, SIGN.y, SIGN.z] };
-}
-
-interface Key extends Stop {
-  stop?: boolean;
-  /**
-   * この点へ向かう道のりを何倍の長さとして扱うか（既定 1）。大きいほどその間をゆっくり進む。
-   * 扉をくぐる所は道のりが短く一瞬で過ぎてしまうため、ここで時間を多めに割り振る
-   */
-  slow?: number;
-}
-
-/**
- * カメラの道順。stop: true の点で止まり（文字を出す）、その間の点は通り過ぎるだけ。
- * 看板の文字 → 引いて小屋の全体（左手前から） → 扉へ近づく → 扉をくぐる → 部屋全体 → 壁の作品 → イーゼル → 棚の封筒。
- * stop の並びは config.ts の ATELIER_STOPS（HTML の目印 /#about など）と揃える
- */
-function keysFor(portrait: boolean, works: Stop, sign: Stop): Key[] {
-  const door = ROOM.z1;
-  if (!portrait) {
-    return [
-      { ...sign, stop: true },
-      { id: 'pull', pos: [1.1, 1.75, door + 4.2], look: [0.9, 1.9, door] },
-      { id: 'outside', stop: true, pos: [-8.6, 1.6, 13.0], look: [0.4, 2.85, 0.6] },
-      { id: 'approach', pos: [0.05, 1.6, door + 3.0], look: [0.05, 1.3, door] },
-      { id: 'threshold', slow: 2, pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
-      { id: 'inside', slow: 2, pos: [0.4, 1.58, door - 0.7], look: [0, 1.05, -1.35] },
-      { id: 'room', stop: true, slow: 1.5, pos: [1.5, 1.66, 2.05], look: [-0.3, 1.12, -1.35] },
-      { ...works, stop: true },
-      { id: 'about', stop: true, pos: [0.45, 1.38, 1.15], look: [1.5, 1.22, -0.62] },
-      // 扉の側の壁の郵便受け（外の看板の下の投函口の裏）
-      { id: 'contact', stop: true, pos: [0.6, 1.38, 1.95], look: [1.15, 1.0, 2.6] },
-    ];
-  }
-  return [
-    { ...sign, stop: true },
-    { id: 'pull', pos: [1.0, 1.8, door + 5.2], look: [0.8, 2.0, door] },
-    { id: 'outside', stop: true, pos: [-9.6, 1.6, 16.0], look: [0.3, 3.0, 0.4] },
-    { id: 'approach', pos: [0.05, 1.6, door + 3.4], look: [0.05, 1.35, door] },
-    { id: 'threshold', slow: 2, pos: [0.05, 1.5, door + 0.35], look: [0.05, 1.2, door - 3] },
-    { id: 'inside', slow: 2, pos: [0.35, 1.6, door - 0.4], look: [0, 1.05, -1.35] },
-    { id: 'room', stop: true, slow: 1.5, pos: [1.0, 1.7, 2.1], look: [-0.12, 1.12, -1.35] },
-    { ...works, stop: true },
-    { id: 'about', stop: true, pos: [0.35, 1.45, 1.6], look: [1.75, 1.25, -0.5] },
-    { id: 'contact', stop: true, pos: [0.72, 1.4, 1.52], look: [1.33, 0.95, 2.6] },
-  ];
-}
-
-/**
- * 止まる場所の番号（0→stops-1、小数）を、道順の点の番号（0→keys-1、小数）へ。
- * 止まる場所の間に通過点があるときは、移動距離（slow の倍率をかけたもの）に比例して割り振り、速さが揃うようにする。
- */
-function keyParamTable(keys: Key[]) {
-  const at: number[] = [];
-  let si = -1;
-  let i = 0;
-  while (i < keys.length) {
-    if (keys[i].stop) {
-      si++;
-      at[i] = si;
-      // 次の止まる場所までの通過点
-      let j = i + 1;
-      while (j < keys.length && !keys[j].stop) j++;
-      if (j < keys.length) {
-        const d: number[] = [0];
-        for (let k = i + 1; k <= j; k++) {
-          const [a, b] = [keys[k - 1].pos, keys[k].pos];
-          d.push(d[d.length - 1] + Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * (keys[k].slow ?? 1));
-        }
-        const total = d[d.length - 1] || 1;
-        for (let k = i + 1; k < j; k++) at[k] = si + d[k - i] / total;
-      }
-      i = j;
-    } else i++;
-  }
-  return (s: number) => {
-    for (let k = 0; k < at.length - 1; k++) {
-      if (s <= at[k + 1]) return k + (s - at[k]) / Math.max(1e-6, at[k + 1] - at[k]);
-    }
-    return at.length - 1;
-  };
-}
-
-/**
- * 看板（stop 0）から外観（stop 1）までの区間で、カメラと看板の距離が一定の割合で増えていくように、
- * 進み具合（0→1）を道順の点の番号へ割り振る表を作る。
- * 近くでは少し下がるだけで看板が大きく縮んで見え、遠くでは大きく下がっても見た目はあまり変わらないため、
- * 道のりに比例して動かすと動き出しが一瞬で、終わりが間延びして見える。距離の対数で割り振ると、引きの速さが揃って見える
- */
-function pullParamTable(curve: CatmullRomCurve3, keyCount: number, outsideKey: number) {
-  const N = 240;
-  const kps = new Float64Array(N + 1);
-  const logD = new Float64Array(N + 1);
-  const p = new Vector3();
-  const center = new Vector3(SIGN.x, SIGN.y, SIGN.z);
-  for (let i = 0; i <= N; i++) {
-    const kp = (outsideKey * i) / N;
-    curve.getPoint(kp / Math.max(1, keyCount - 1), p);
-    kps[i] = kp;
-    // 途中で距離が縮む所があっても逆戻りしないよう、それまでの最大値を使う
-    logD[i] = Math.max(i > 0 ? logD[i - 1] : -Infinity, Math.log(Math.max(1e-3, p.distanceTo(center))));
-  }
-  const l0 = logD[0];
-  const l1 = logD[N];
-  return (s: number) => {
-    const goal = l0 + (l1 - l0) * clamp01(s);
-    let lo = 0;
-    let hi = N;
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (logD[mid] < goal) lo = mid;
-      else hi = mid;
-    }
-    const span = logD[hi] - logD[lo];
-    const f = span > 1e-9 ? clamp01((goal - logD[lo]) / span) : 0;
-    return kps[lo] + (kps[hi] - kps[lo]) * f;
-  };
-}
-
-/** stop の前後でとどまる幅（スクロール量の割合） */
-const HOLD = 0.04;
-/**
- * カメラは止まる場所の間を、ばねのように動かす（臨界減衰）。
- * 指数の追従は動き出しがいちばん速く、スクロールがスナップで一気に次の場所へ進むと一瞬で着いてしまうため、
- * 止まった状態からゆっくり動き出し、ゆっくり止まるようにする。値が小さいほどゆっくり。
- * 目安（95% まで進む時間）は約 4.7 / 値 秒。区間ごとに道のりの長さと見どころに合わせて変える。
- * [看板→外観, 外観→部屋全体（扉をくぐって入る）, 部屋全体→Works, Works→About, About→Contact]
- */
-const SEGMENT_OMEGA = [1.9, 1.05, 1.55, 1.55, 1.55];
-/** 道順の位置（0→stops-1、小数）での、ばねの速さ */
-function omegaAt(s: number) {
-  const i = Math.max(0, Math.min(SEGMENT_OMEGA.length - 1, Math.floor(s)));
-  return SEGMENT_OMEGA[i];
-}
-
-/**
- * スクロールの速さの上限。カメラが次の場所へ向かっている間は、同じ向きへのスクロール入力
- * （ホイール・トラックパッド・スワイプ・キー）を捨てる。ためて後から追いつかせることはしない。
- * 残りの道のりがこの値（区間の割合）を切ったら、次の入力を受け付ける。逆向き（戻る）入力はいつでも受け付ける
- */
-const SCROLL_GATE_REMAIN = 0.2;
-/**
- * カメラの速さの上限（区間/秒）は、止まった状態から1区間だけ進むときの最高速（ω/e）。
- * 1区間ずつの移動（PR #44 の動き）はちょうどこの速さが最高なので見た目は変わらず、
- * 区間の終わり際に次の入力が重なったときだけ、これより速くならないよう抑える
- */
-const maxSpeedAt = (s: number) => omegaAt(s) / Math.E;
-/** これより遠い移動（ヘッダーのリンクで離れた場所へ移るときなど）はスクロールではないので、速さを抑えない */
-const SPEED_CAP_RANGE = 1.5;
+const CUT_DISTANCE = 1.5;
+/** マウスで見回すとき、カメラが回り込む中心までの距離（m） */
+const SWAY_PIVOT = 3;
+/** 白へ溶ける時間と、戻る時間（秒） */
+const CUT_OUT = 0.26;
+const CUT_IN = 0.5;
 
 const smooth = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-/** スクロール量（0→1）→ 経路上の位置（0→stops-1） */
-export function pathParam(p: number, n: number) {
-  const seg = n - 1;
-  const x = clamp01(p) * seg;
-  const i = Math.min(seg - 1, Math.floor(x));
-  const local = x - i;
-  const h = HOLD * seg;
-  // 区間の両端 h ぶんはとどまり、その間をなめらかに移る
-  const t = clamp01((local - h) / (1 - 2 * h));
-  return i + smooth(t);
-}
-
 export interface AtelierOptions {
   canvas: HTMLCanvasElement;
-  getProgress: () => number;
+  /** スクロールが道順のどこにあるか（0 が看板の前→場所の数-1、小数。筆で書いている間は負の値） */
+  getParam: () => number;
   /**
    * 看板の文字の枠が画面のどこに見えるか（CSS px）と、道順の位置（0 が看板の前）を知らせる。
    * オープニングの筆の文字を、この枠にぴったり重ねて描くのに使う（重なりが見える間だけ呼ぶ）
@@ -273,8 +100,10 @@ export interface AtelierOptions {
   canLeaveSign?: () => boolean;
   /** 描く準備ができたとき（キャンバスを見せてよい） */
   onReady?: () => void;
-  /** 道順の場所 i（0 が看板の前）までスクロールを戻す（速さの上限を超えて進んだぶんを捨てるのに使う） */
-  scrollToStop?: (i: number) => void;
+  /** 道順の場所 i（0 が看板の前）へスクロールを合わせる */
+  scrollToStop: (i: number) => void;
+  /** 離れた場所へ移るときの、白い画面の濃さ（0→1） */
+  onCut?: (white: number) => void;
   /** 道順の場所 i で、ヘッダーと文字の枠に隠れない範囲（CSS px、上端と下端） */
   getClearArea?: (i: number, portrait: boolean) => { top: number; bottom: number };
   /** 動きを抑える設定: カメラは移動させず、いちばん近い場所へ切り替えるだけにする */
@@ -357,15 +186,8 @@ export function startAtelier(opts: AtelierOptions) {
   scene.add(atelier.root);
 
   const camera = new PerspectiveCamera(38, 1, 0.06, 80);
-  let keys: Key[] = [];
-  let stops: Stop[] = [];
-  let nearBuf: number[] = [];
-  let toKey: (s: number) => number = (s) => s;
-  let doorKey = 1;
-  let roomStopIndex = 2;
-  let worksStopIndex = 3;
-  let posCurve: CatmullRomCurve3;
-  let lookCurve: CatmullRomCurve3;
+  const nearBuf: number[] = new Array(STOP_COUNT).fill(0);
+  let route: ReturnType<typeof buildRoute>;
   // 大きさはキャンバスの見た目の大きさ（CSS で画面のいちばん大きい高さ 100lvh に固定）から取る。
   // スマホのブラウザは、スクロールで下のバーが出入りするたびに window の高さが変わるが、
   // それに合わせると縦横比が変わって家や部屋が伸び縮みして見えるため
@@ -379,7 +201,7 @@ export function startAtelier(opts: AtelierOptions) {
   let viewShift: number[] = [];
   const measureShift = () => {
     const portrait = isPortraitViewport(sizeW, sizeH);
-    viewShift = stops.map((_, i) => {
+    viewShift = ATELIER_STOPS.map((_, i) => {
       if (i === 0 || !opts.getClearArea) return 0;
       const a = opts.getClearArea(i, portrait);
       return (a.top + a.bottom - sizeH) / 2;
@@ -402,22 +224,7 @@ export function startAtelier(opts: AtelierOptions) {
     camera.aspect = w / Math.max(1, h);
     camera.fov = cameraFovFor(w, h);
     camera.updateProjectionMatrix();
-    keys = keysFor(
-      portrait,
-      worksStop(opts.works.length, camera.fov, camera.aspect, portrait),
-      signStop(camera.fov, camera.aspect),
-    );
-    stops = keys.filter((k) => k.stop);
-    nearBuf = new Array(stops.length).fill(0);
-    doorKey = keys.findIndex((k) => k.id === 'approach');
-    roomStopIndex = stops.findIndex((s) => s.id === 'room');
-    worksStopIndex = stops.findIndex((s) => s.id === 'works');
-    posCurve = new CatmullRomCurve3(keys.map((s) => new Vector3(...s.pos)), false, 'centripetal');
-    lookCurve = new CatmullRomCurve3(keys.map((s) => new Vector3(...s.look)), false, 'centripetal');
-    const toKeyByStop = keyParamTable(keys);
-    const outsideKey = keys.findIndex((k) => k.id === 'outside');
-    const toPullKey = pullParamTable(posCurve, keys.length, outsideKey);
-    toKey = (s) => (s < 1 ? toPullKey(s) : toKeyByStop(s));
+    route = buildRoute(portrait, camera.fov, camera.aspect, layoutWorks(opts.works.length).bounds);
     measureShift();
     signOverlaySettled = false;
     invalidate();
@@ -432,7 +239,7 @@ export function startAtelier(opts: AtelierOptions) {
   const ray = new Raycaster();
   const ndc = new Vector2();
   const hitWorkAt = (clientX: number, clientY: number): string | null => {
-    if (Math.abs(cur - worksStopIndex) > 0.3 || sizeW <= 0 || sizeH <= 0) return null;
+    if (Math.abs(cur - WORKS_STOP) > 0.3 || sizeW <= 0 || sizeH <= 0) return null;
     ndc.set((clientX / sizeW) * 2 - 1, -(clientY / sizeH) * 2 + 1);
     ray.setFromCamera(ndc, camera);
     const hit = ray.intersectObjects(atelier.pinned, true)[0];
@@ -455,7 +262,7 @@ export function startAtelier(opts: AtelierOptions) {
   const PAN_FOLLOW_DRAG = 14;
   const PAN_FOLLOW_RETURN = 3.6;
   const clampYaw = (v: number) => Math.max(-MAX_PAN_YAW, Math.min(MAX_PAN_YAW, v));
-  const isAtAtelier = () => !opts.reduceMotion && Math.abs(cur - roomStopIndex) <= 0.35;
+  const isAtAtelier = () => !opts.reduceMotion && Math.abs(cur - ROOM_STOP) <= 0.35;
   const canPanAtAtelier = () =>
     isAtAtelier() && !isOverlayBlocking() && !rootEl.classList.contains('is-menu-open');
 
@@ -579,57 +386,6 @@ export function startAtelier(opts: AtelierOptions) {
     window.addEventListener('blur', onMouseUp);
   }
 
-  // ---- スクロールの速さの上限（上限を超えた入力は捨てる） ----
-  /** カメラがまだ向かっている向き（+1 先へ／-1 戻る／0 ほぼ着いた） */
-  const travelDir = () => {
-    if (opts.reduceMotion) return 0;
-    const d = pathParam(opts.getProgress(), stops.length) - cur;
-    return Math.abs(d) < SCROLL_GATE_REMAIN ? 0 : Math.sign(d);
-  };
-  const gateActive = () =>
-    !disposed && !isOverlayBlocking() && !rootEl.classList.contains('is-menu-open') && rootEl.classList.contains('is-atelier');
-  /** dir（+1 先へ／-1 戻る）の入力を捨てるべきか */
-  const shouldDrop = (dir: number) => dir !== 0 && gateActive() && travelDir() === dir;
-
-  const onGateWheel = (e: WheelEvent) => {
-    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-    if (shouldDrop(Math.sign(e.deltaY)) && e.cancelable) e.preventDefault();
-  };
-  let gateTouchY = 0;
-  let gateTouchX = 0;
-  const onGateTouchStart = (e: TouchEvent) => {
-    if (e.touches.length !== 1) return;
-    gateTouchY = e.touches[0].clientY;
-    gateTouchX = e.touches[0].clientX;
-  };
-  const onGateTouchMove = (e: TouchEvent) => {
-    if (e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const dy = gateTouchY - t.clientY; // 指を上へ払う（+）と先へ進む
-    const dx = gateTouchX - t.clientX;
-    gateTouchY = t.clientY;
-    gateTouchX = t.clientX;
-    if (Math.abs(dy) <= Math.abs(dx)) return;
-    if (e.target instanceof Element && e.target.closest('.site-header, .contact')) return;
-    if (shouldDrop(Math.sign(dy)) && e.cancelable) e.preventDefault();
-  };
-  const FORWARD_KEYS = new Set(['ArrowDown', 'PageDown', 'End']);
-  const BACK_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
-  const onGateKey = (e: KeyboardEvent) => {
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
-    const el = e.target;
-    if (el instanceof Element && el.closest('input, textarea, select, [contenteditable]')) return;
-    let dir = 0;
-    if (e.key === ' ') dir = e.shiftKey ? -1 : 1;
-    else if (FORWARD_KEYS.has(e.key)) dir = 1;
-    else if (BACK_KEYS.has(e.key)) dir = -1;
-    if (shouldDrop(dir)) e.preventDefault();
-  };
-  window.addEventListener('wheel', onGateWheel, { passive: false });
-  window.addEventListener('touchstart', onGateTouchStart, { passive: true });
-  window.addEventListener('touchmove', onGateTouchMove, { passive: false });
-  window.addEventListener('keydown', onGateKey);
-
   const onPointerMove = (e: PointerEvent) => {
     if (isOverlayBlocking() || rootEl.classList.contains('is-menu-open')) return;
     pointer.x = (e.clientX / Math.max(1, sizeW)) * 2 - 1;
@@ -647,32 +403,10 @@ export function startAtelier(opts: AtelierOptions) {
     }
   };
 
-  // 入力を捨てきれなかったとき（スクロールの慣性中のスワイプなど、取り消せない入力）の受け皿。
-  // カメラの位置から許す範囲（向かっている場所の次の場所まで）より先へスクロールが進んだら、その場所へ戻す。
-  // ヘッダーのリンクや戻る／進むで離れた場所へ移るときは、カメラが着くまで対象外にする
-  let jumpBypass = false;
-  const onAnchorClick = (e: MouseEvent) => {
-    const a = e.target instanceof Element ? e.target.closest('a[href*="#"]') : null;
-    if (a) jumpBypass = true;
-  };
-  const onHistoryJump = () => {
-    jumpBypass = true;
-  };
-  const clampScroll = () => {
-    if (opts.reduceMotion || jumpBypass || !opts.scrollToStop || !gateActive()) return;
-    const t = pathParam(opts.getProgress(), stops.length);
-    const maxStop = Math.min(stops.length - 1, Math.floor(cur + SCROLL_GATE_REMAIN) + 1);
-    const minStop = Math.max(0, Math.ceil(cur - SCROLL_GATE_REMAIN) - 1);
-    if (t > maxStop + 0.02) opts.scrollToStop(maxStop);
-    else if (t < minStop - 0.02) opts.scrollToStop(minStop);
-  };
   const onScroll = () => {
-    clampScroll();
+    nav.onScroll();
     wake();
   };
-  document.addEventListener('click', onAnchorClick, true);
-  window.addEventListener('hashchange', onHistoryJump);
-  window.addEventListener('popstate', onHistoryJump);
   const onVisibilityChange = () => {
     if (!document.hidden) invalidate();
   };
@@ -690,17 +424,33 @@ export function startAtelier(opts: AtelierOptions) {
     window.addEventListener('pointermove', onPointerMove, { passive: true });
   }
 
-  let cur = pathParam(opts.getProgress(), stops.length);
-  if (opts.reduceMotion) cur = Math.round(cur);
-  /** cur の速さ（ばねで使う） */
-  let curVel = 0;
+  /** カメラの行き先（0 が看板の前→場所の数-1、小数） */
+  const goalNow = () => {
+    const g = Math.max(0, opts.getParam());
+    return opts.reduceMotion ? Math.round(g) : g;
+  };
+  /** カメラの位置 */
+  let cur = goalNow();
+  const mover = createMover(cur);
+  /** 離れた場所へ移る途中の、白い画面の濃さ。向き +1 で溶け、-1 で戻る */
+  let cut = 0;
+  let cutDir = 0;
 
+  const nav = createNavigator({
+    getGoal: opts.getParam,
+    getCamera: () => cur,
+    goTo: opts.scrollToStop,
+    isActive: () =>
+      !disposed && !isOverlayBlocking() && !rootEl.classList.contains('is-menu-open') && rootEl.classList.contains('is-atelier'),
+    last: STOP_COUNT - 1,
+    reduceMotion: !!opts.reduceMotion,
+  });
+
+  const pose: Pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
   const pos = new Vector3();
   const look = new Vector3();
   const right = new Vector3();
   const up = new Vector3();
-  const panTarget = new Vector3();
-  const WORLD_UP = new Vector3(0, 1, 0);
   const corner = new Vector3();
   const signRect: ScreenRect = { x: 0, y: 0, w: 0, h: 0 };
   // ---- 描く前の準備（warm） ----
@@ -836,37 +586,31 @@ export function startAtelier(opts: AtelierOptions) {
     const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
     last = now;
 
-    const n = stops.length;
-    const goal = opts.reduceMotion ? Math.round(pathParam(opts.getProgress(), n)) : pathParam(opts.getProgress(), n);
+    const goal = goalNow();
     // 文字を書き終え、3D の準備が済むまでは、看板の前で待つ
     const held = cur < COVER_END && (!ready || opts.canLeaveSign?.() === false);
     const target = held ? 0 : goal;
     const prev = cur;
-    if (jumpBypass && Math.abs(target - cur) < SCROLL_GATE_REMAIN) jumpBypass = false;
     if (opts.reduceMotion) {
       cur = target;
-      curVel = 0;
     } else {
-      // 臨界減衰のばね（その刻みの間は目標が動かないとして厳密に解く）。
-      // 区間の速さは、今いる位置と目標のうち手前側の区間で決める（入室の途中で戻っても同じ速さのまま）
-      const e0 = cur - target;
-      const w = omegaAt(Math.min(cur, target));
-      const k = Math.exp(-w * dt);
-      const c = curVel + w * e0;
-      cur = target + (e0 + c * dt) * k;
-      curVel = (curVel - w * c * dt) * k;
-      // スクロールで進むときは、カメラの速さに上限を設ける（どんなに速くスクロールしても、この速さまで）
-      if (Math.abs(e0) <= SPEED_CAP_RANGE) {
-        const vMax = maxSpeedAt(Math.min(prev, target));
-        const maxStep = vMax * dt;
-        if (Math.abs(cur - prev) > maxStep) cur = prev + Math.sign(cur - prev) * maxStep;
-        if (Math.abs(curVel) > vMax) curVel = Math.sign(curVel) * vMax;
+      if (cutDir === 0 && !held && Math.abs(target - cur) > CUT_DISTANCE) cutDir = 1;
+      if (cutDir > 0) {
+        cut = Math.min(1, cut + dt / CUT_OUT);
+        if (cut === 1) {
+          // 真っ白な間に、着く場所へカメラを移す
+          mover.jump(Math.round(target));
+          cutDir = -1;
+        }
+      } else {
+        if (cutDir < 0) {
+          cut = Math.max(0, cut - dt / CUT_IN);
+          if (cut === 0) cutDir = 0;
+        }
+        mover.step(target, dt);
       }
-      cur = Math.min(n - 1, Math.max(0, cur));
-      if (Math.abs(target - cur) < 1e-4 && Math.abs(curVel) < 1e-3) {
-        cur = target;
-        curVel = 0;
-      }
+      cur = Math.min(STOP_COUNT - 1, Math.max(0, mover.at));
+      opts.onCut?.(smooth(cut));
     }
 
     // 看板の前（筆で文字を書いている間）は揺らさない。筆の文字を 3D の看板の文字にぴったり重ねるため
@@ -894,37 +638,35 @@ export function startAtelier(opts: AtelierOptions) {
     const swayMoved = swayAmt > 0 && (Math.abs(sway.x - sx) > 1e-4 || Math.abs(sway.y - sy) > 1e-4);
     const panMoved = Math.abs(panYaw - prevPan) > 1e-4;
     // 映り込みの写し取りは一瞬画面が止まるので、カメラが止まっているときに行う
-    const atRest = cur === target && curVel === 0;
+    const atRest = cur === target && !mover.moving && cutDir === 0;
     const reflect = envStale && atRest && !hidden() && now - contentChangedAt > ENV_SETTLE;
     const needRender = reflect || readyNow !== wasReady || cur !== prev || swayMoved || panMoved || dirty;
 
     if (needRender) {
-      const kp = toKey(cur);
-      const u = kp / Math.max(1, keys.length - 1);
-      posCurve.getPoint(u, pos);
-      lookCurve.getPoint(u, look);
-
-      // 扉へ近づく途中から内側へ開きはじめ、くぐる手前で開ききる
-      atelier.setDoor(smooth(clamp01((kp - doorKey + 0.45) / 0.95)));
+      route(cur, pose);
+      // 外の道のりでは、看板の前（扉のすぐ横）を通り過ぎるまで扉は閉じたまま
+      const toDoor = cur < OUTSIDE ? Infinity : pose.z - ROOM.z1;
+      atelier.setDoor(smooth(clamp01((DOOR_OPEN_FROM - toDoor) / (DOOR_OPEN_FROM - DOOR_OPEN_TO))));
       // 部屋の全体が見える場所（room）まで来たら外観は隠す（窓の外は写真の板が見せる）。
       // それより手前では、足もとに扉の敷居や外の床が見えるので残しておく。
       // 逆に扉をくぐるまでは、窓の外の大きな写真の板（約 17m×11m）を隠して描く量を減らす
-      atelier.setOutside(kp < doorKey + 2.9);
-      atelier.setWindowView(kp > doorKey);
+      atelier.setOutside(cur < ROOM_STOP - 0.01);
+      atelier.setWindowView(toDoor < INSIDE_VIEW_FROM);
 
       camera.setViewOffset(sizeW, sizeH, 0, -shiftAt(cur), sizeW, sizeH);
+      // 室内の横スワイプ見回し（panYaw）は左右の向きに足す。壁の垂直は傾かない
+      const yaw = pose.yaw - panYaw;
+      pos.set(pose.x, pose.y, pose.z);
+      look.set(Math.sin(yaw) * Math.cos(pose.pitch), Math.sin(pose.pitch), -Math.cos(yaw) * Math.cos(pose.pitch));
       camera.position.copy(pos);
-      camera.lookAt(look);
+      camera.lookAt(look.add(pos));
       if (swayAmt > 1e-5) {
         right.set(1, 0, 0).applyQuaternion(camera.quaternion);
         up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+        // 見ている物を中心に回り込むように、向きも少し戻す
+        camera.getWorldDirection(look).multiplyScalar(SWAY_PIVOT).add(pos);
         camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
         camera.lookAt(look);
-      }
-      // 室内の横スワイプ見回し: ワールド上方向（Y軸）まわりに視線方向を回転させ、壁の垂直を傾けずに見渡す
-      if (Math.abs(panYaw) > 1e-4) {
-        panTarget.copy(look).sub(camera.position).applyAxisAngle(WORLD_UP, panYaw).add(camera.position);
-        camera.lookAt(panTarget);
       }
 
       // 白い画面で隠れている間は描かず、代わりに準備を進める
@@ -969,9 +711,7 @@ export function startAtelier(opts: AtelierOptions) {
 
     // どの stop の近くにいるか（再利用配列で GC 負荷ゼロ）
     if (opts.onStop) {
-      for (let i = 0; i < stops.length; i++) {
-        nearBuf[i] = clamp01(1 - Math.abs(cur - i) / 0.35);
-      }
+      for (let i = 0; i < STOP_COUNT; i++) nearBuf[i] = panelNearness(cur, i) * (1 - cut);
       opts.onStop(Math.round(cur), nearBuf);
     }
 
@@ -979,7 +719,8 @@ export function startAtelier(opts: AtelierOptions) {
       dirty ||
       (envStale && !hidden()) ||
       Math.abs(target - cur) > 1e-4 ||
-      Math.abs(curVel) > 1e-3 ||
+      mover.moving ||
+      cutDir !== 0 ||
       Math.abs(panTargetYaw - panYaw) > 1e-4 ||
       (swayAmt > 0 && (Math.abs(pointer.x - sway.x) > 1e-3 || Math.abs(pointer.y - sway.y) > 1e-3));
 
@@ -1011,13 +752,7 @@ export function startAtelier(opts: AtelierOptions) {
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('touchcancel', onTouchEnd);
-      window.removeEventListener('wheel', onGateWheel);
-      window.removeEventListener('touchstart', onGateTouchStart);
-      window.removeEventListener('touchmove', onGateTouchMove);
-      window.removeEventListener('keydown', onGateKey);
-      document.removeEventListener('click', onAnchorClick, true);
-      window.removeEventListener('hashchange', onHistoryJump);
-      window.removeEventListener('popstate', onHistoryJump);
+      nav.dispose();
       if (!coarse) {
         window.removeEventListener('pointermove', onPointerMove);
         opts.canvas.removeEventListener('mousedown', onMouseDown);
