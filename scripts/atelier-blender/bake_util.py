@@ -66,10 +66,25 @@ def fill_empty(a, cover):
     return out
 
 
-def finish(img, path, clean=True):
+def finish(img, path, clean=True, dark=0.0):
     """焼いた画像の穴を埋めて保存する。.exr は光の画像（clean ならノイズも取る）、.png は法線・粗さなどの値の画像"""
     a = read(img)
     cover = a[..., 3] > 0.5
+    if dark:  # ほかの部品に隠れて真っ黒に焼けた所も穴とみなし、まわりの明るい色で埋める（縁の 2 画素も含める）
+        # 粒（ノイズ）で 1 画素だけ暗い所は残し、5×5 画素がそろって暗い所だけを対象にする
+        def shift(m, n, op):
+            for _ in range(n):
+                h = m.copy()
+                h[1:] = op(h[1:], m[:-1])
+                h[:-1] = op(h[:-1], m[1:])
+                h[:, 1:] = op(h[:, 1:], m[:, :-1])
+                h[:, :-1] = op(h[:, :-1], m[:, 1:])
+                m = h
+            return m
+
+        black = ~cover | (a[..., :3].max(-1) < dark)
+        hid = cover & shift(cover & shift(black, 3, np.logical_and), 6, np.logical_or)
+        cover &= ~hid
     print('COVER', os.path.basename(path), f'{cover.mean():.2f}', flush=True)
     a = fill_empty(a, cover)
     exr = path.endswith('.exr')

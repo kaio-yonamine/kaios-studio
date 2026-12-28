@@ -3,13 +3,16 @@
 #   Blender -b --python bake_interior.py
 #   QUICK=1 で試し焼き（画像 1/4・少ないサンプル）
 import bpy, math, os, sys, time
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_util import finish
+from interior_light import prepare
 
 WORK = os.environ.get('WORK', '/tmp/blend')  # 作業フォルダ（.blend・焼き込み画像の置き場）
 
 QUICK = bool(os.environ.get('QUICK'))
+QDIV = int(os.environ.get('QDIV', '4'))  # 試し焼きで画像を何分の 1 にするか
 OUT = f'{WORK}/out'
 os.makedirs(OUT, exist_ok=True)
 EXPOSURE = float(os.environ.get('EXPOSURE', '0.4'))
@@ -33,10 +36,8 @@ door.rotation_euler.z += 1.75
 
 IN = bpy.data.collections['Interior']
 
-# 外の草と木（大量の複製）は焼き込みを何倍も遅くするだけで、室内の光にはほとんど効かないので外す
-for o in list(scene.objects):
-    if o.instance_type == 'COLLECTION' or any(m.type == 'NODES' for m in getattr(o, 'modifiers', [])):
-        o.hide_render = True
+# 外の草と木は焼き込みを何倍も遅くし、窓の日差しも細切れにするので外す。日差しと補いの明かりもここで決める
+prepare(scene)
 
 # サイト側で別に描くもの（画像そのもの・ガラス）は焼かない
 SKIP = ('window_glass', 'jar', 'cover', 'sketch', 'portrait')
@@ -52,22 +53,22 @@ GROUPS = {
     # 広い面は 1 枚ずつ画像を使い、1m あたりの画素を増やす
     'Floor': {'floor', 'floor_nail', 'floor_sub'},
     'Walls': {'ceiling', 'cornice', 'wall_back_in', 'wall_right_in', 'wall_left_in', 'wall_front_in', 'skirting'},
-    'Window': {'window'},
+    'Window': {'window', 'curtain'},
     'Rug': {'rug', 'rug_line', 'rug_fringe'},
-    'Furniture': {'paper', 'paper_stack', 'shelf'},
+    'Furniture': {'paper', 'paper_stack', 'shelf', 'wall_shelf', 'canvases', 'basket', 'hook', 'floor_cloth', 'plan_chest'},
     # デスクライトは目に入りやすいので、ひとつだけで 1 枚の画像を使い、細かく焼く
     'Lamp': {'desk_lamp_arm_01_holder', 'lamp_stand'},
     # 椅子も手前に大きく映るので、ひとつで 1 枚の画像を使う
     'Chair': {'painted_wooden_chair_02_holder'},
     # 机の上の画材（パレット・筆洗い・筆・チューブ・布・インク瓶）は細かいので、ひとまとめで 1 枚の大きな画像を使う
-    'Pens': {'desk_props', 'ink'},
+    'Pens': {'desk_props', 'ink', 'sill_props'},
     # テーブルは部屋の主役なので、ひとつで 1 枚の大きな画像を使う
     'Table': {'table'},
     'Easel': {'easel'},
     # イーゼルの受け皿は小さいが目に入るので、1 枚の画像で細かく焼く
-    'Tray': {'easel_tray'},
+    'Tray': {'easel_tray', 'frames'},
     # Contact で写す郵便受け
-    'Mail': {'mailbox'},
+    'Mail': {'mailbox', 'key_rack'},
     # 窓辺の角のダビデ像（高さ 2m の石膏像）。大きく映るので、ひとつで 1 枚の大きな画像を使う
     'Statue': {'statue_holder'},
     # 壁の腰板（アンティーク）。四方の壁に回るので、1 枚の大きな画像を使う
@@ -80,9 +81,9 @@ PBR = {'Floor': 2048, 'Table': 2048, 'Wainscot': 2048, 'Mail': 2048, 'Lamp': 102
 # 映り込みが二重にならないよう、光込みの画像からつやを外すグループ（ダビデ像はつや消しの石膏なので、もともと外す）
 NO_GLOSSY = ('Statue', 'Floor', 'Table', 'Wainscot')
 if QUICK:
-    SIZES = {k: v // 4 for k, v in SIZES.items()}
+    SIZES = {k: v // QDIV for k, v in SIZES.items()}
     SAMPLES = {k: 32 for k in SAMPLES}
-    PBR = {k: v // 4 for k, v in PBR.items()}
+    PBR = {k: v // QDIV for k, v in PBR.items()}
 
 
 def top_parent(o):
@@ -171,6 +172,29 @@ for o in [o for o in IN.all_objects if o.type == 'MESH' and group_of(o) in ('Flo
         w.weight = 100
         bpy.ops.object.modifier_apply(modifier=w.name)
 
+# 腰板に隠れる壁の下と、目の高さから決して見えない下向きの面（机の裏・敷物の裏など）も消して、画素を見える面に回す
+for o in [o for o in IN.all_objects if o.type == 'MESH' and not o.hide_render]:
+    n_ = o.name.split('.')[0]
+    wall = n_ in ('wall_back_in', 'wall_left_in', 'wall_right_in')
+    if not wall and group_of(o) not in ('Table', 'Rug', 'Furniture', 'Chair', 'Pens', 'Tray', 'Wainscot', 'Lamp'):
+        continue
+    mw = o.matrix_world
+    nm = mw.to_3x3().inverted().transposed()
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    if wall:
+        inv = mw.inverted()
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=inv @ Vector((0, 0, 0.70)),
+                               plane_no=(mw.to_3x3().transposed() @ Vector((0, 0, -1))).normalized(), clear_outer=True)
+    else:
+        dead = [f for f in bm.faces if (nm @ f.normal).normalized().z < -0.97 and (mw @ f.calc_center_median()).z < 1.15]
+        if not dead or len(dead) == len(bm.faces):
+            bm.free()
+            continue
+        bmesh.ops.delete(bm, geom=dead, context='FACES')
+    bm.to_mesh(o.data)
+    bm.free()
+
 groups = {}
 for o in [o for o in IN.all_objects if o.type == 'MESH']:
     g = None if o.get('no_bake') else group_of(o)
@@ -181,7 +205,7 @@ for g, objs in groups.items():
     print('GROUP', g, len(objs), flush=True)
 
 
-FLAT_UV = ('mail_env', 'mail_card', 'mail_label_face')
+FLAT_UV = ('mail_env', 'mail_card', 'mail_label_face', 'frame_art')
 
 
 def flat_uv(o):
@@ -214,6 +238,26 @@ def flat_uv(o):
                 uv.data[li].uv = (co.dot(u) + off, co.dot(v))
             off += 0.05
 
+
+def cloth_uv(o, nu, nv):
+    """ひだのある布を、広げた 1 枚の布として並べる（ひだごとに切り離すと、すき間が多くノイズ除去も効きにくい）"""
+    me = o.data
+    uv = me.uv_layers['bake']
+    assert len(me.polygons) == nu * nv
+    rows = [[me.vertices[j * (nu + 1) + i].co for i in range(nu + 1)] for j in range(nv + 1)]
+    # 横の位置は、布に沿った長さ（全部の段の平均）で決める
+    step = [sum((r[i + 1] - r[i]).length for r in rows) / len(rows) for i in range(nu)]
+    xs = [0.0]
+    for d in step:
+        xs.append(xs[-1] + d)
+    h = max(v.co.z for v in me.vertices) - min(v.co.z for v in me.vertices)
+    for p in me.polygons:
+        # 頂点の番号は格子の並びのまま（段 × 列）
+        for li in p.loop_indices:
+            row, col = divmod(me.loops[li].vertex_index, nu + 1)
+            uv.data[li].uv = (xs[col], h * row / nv)
+
+
 # 焼き込み用の UV（グループごとに 1 枚の画像へ詰める）
 # UV の操作（smart_project・pack_islands）は、オブジェクトごとに材質の画像の縦横比で UV を縮める。
 # 横長の絵柄を貼った紙はそれで潰れるので、UV を作るあいだだけ紙の材質から画像を外しておく
@@ -244,6 +288,8 @@ for g, objs in groups.items():
     for o in objs:
         if o.name.startswith(FLAT_UV):
             flat_uv(o)
+        elif o.name.split('.')[0] == 'curtain_cloth':
+            cloth_uv(o, 136, 40)
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
     if g == 'Statue':
@@ -270,6 +316,38 @@ for g, objs in groups.items():
 
 for n, im in _held:
     n.image = im
+
+# UV の詰め方は実行のたびに変わることがある。グループごとに分けて焼くときは UV_LOCK=ファイル.npz を付けて、最初の並びを使い回す
+# （付けないと、先に焼いた画像と書き出す UV が食い違って、絵がばらばらに貼られる）
+if os.environ.get('UV_LOCK'):
+    lock = os.environ['UV_LOCK']
+    objs_ = [o for ob in groups.values() for o in ob]
+    if os.path.exists(lock):
+        saved = np.load(lock)
+        redo = {o.name for g in os.environ.get('UV_REDO', '').split(',') if g for o in groups[g]}
+        for o in objs_:
+            if o.name in redo:  # UV_REDO=Window のように名指しした組は、並びを作り直す
+                continue
+            d = saved[o.name]
+            assert len(d) == len(o.data.loops) * 2, f'UV_LOCK: {o.name} の形が変わっています。{lock} を消して全部焼き直してください'
+            o.data.uv_layers['bake'].data.foreach_set('uv', d)
+            o.data.update()
+        if redo:
+            out_ = {k: saved[k] for k in saved.files if k not in redo}
+            for o in objs_:
+                if o.name in redo:
+                    out_[o.name] = np.empty(len(o.data.loops) * 2, np.float32)
+                    o.data.uv_layers['bake'].data.foreach_get('uv', out_[o.name])
+            np.savez(lock, **out_)
+        print('UV LOCKED', len(objs_), flush=True)
+    else:
+        out_ = {}
+        for o in objs_:
+            d = np.empty(len(o.data.loops) * 2, np.float32)
+            o.data.uv_layers['bake'].data.foreach_get('uv', d)
+            out_[o.name] = d
+        np.savez(lock, **out_)
+        print('UV SAVED', len(objs_), flush=True)
 
 scene.render.bake.margin = 0
 scene.render.bake.use_pass_direct = True
@@ -309,7 +387,7 @@ for g, objs in groups.items():
     scene.render.bake.use_pass_glossy = g not in NO_GLOSSY
     select_only(objs)
     bpy.ops.object.bake(type="COMBINED", use_clear=True, margin=0)
-    finish(img, f'{OUT}/in_{g}.exr')
+    finish(img, f'{OUT}/in_{g}.exr', dark=0.010 if g in ('Walls', 'Window') else 0.0)
     print('BAKED', g, round(time.time() - t0, 1), 's', flush=True)
 
 # ---------------- 法線と粗さ ----------------
