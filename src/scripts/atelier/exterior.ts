@@ -35,6 +35,7 @@ import { LOGO, LOGO_INK } from '../../data/logo';
 import { DOOR, ROOM, SIGN } from './config';
 import { buildGrass, GRASS_MASK_SRC } from './grass';
 import { EnvProbe, glassMaterial } from './reflection';
+import { buildForest } from './forest';
 import { enrich, type SurfaceKind } from './surface';
 
 export { DOOR, ROOM, SIGN };
@@ -133,16 +134,6 @@ export function buildExterior(opts: {
     group.add(text);
   }
 
-  // 背景の写真は足もとが抜けていて、地面の画像の縁が透ける所に空の色が見えてしまう。草地の色の板で塞ぐ
-  {
-    const mat = track(enrich(new MeshBasicMaterial({ color: 0x9a875e, depthWrite: false, fog: false }), 'backdrop', opts.surface));
-    const under = new Mesh(track(new PlaneGeometry(20, 20)), mat);
-    under.rotation.x = -Math.PI / 2;
-    under.position.set(-3, -0.44, 9);
-    under.renderOrder = -2.5;
-    group.add(under);
-  }
-
   // 窓ガラスに映る景色。建物は写さず、家の前に立って見た空と森だけを写す
   const probe = track(
     new EnvProbe(new Vector3(0, 1.8, 5), new Vector3(-25, -1, -25), new Vector3(25, 40, 30), opts.light ? 128 : 256),
@@ -198,6 +189,7 @@ export function buildExterior(opts: {
       root.updateMatrixWorld(true);
       const named = (m: Object3D, re: RegExp) => re.test(m.name) || re.test(m.parent?.name ?? '');
       const meshes: Mesh[] = [];
+      const treeMaps = new Map<string, Texture>();
       root.traverse((o) => {
         if ((o as Mesh).isMesh) meshes.push(o as Mesh);
       });
@@ -247,6 +239,7 @@ export function buildExterior(opts: {
           src.map.anisotropy = opts.light ? 4 : 8;
           track(src.map);
         }
+        if (tree && src.map) treeMaps.set(src.name, src.map);
         src.dispose();
         m.material = mat;
         track(m.geometry);
@@ -262,6 +255,15 @@ export function buildExterior(opts: {
           }
         }
       }
+      // 家の奥の森と、庭の外へ続く草地
+      const forest = buildForest({ maps: treeMaps, surface: opts.surface, light: !!opts.light });
+      forest.traverse((o) => {
+        if (!(o as Mesh).isMesh) return;
+        track((o as Mesh).geometry);
+        track((o as Mesh).material as ShaderMaterial);
+      });
+      hiddenInside.push(forest);
+      group.add(forest);
       door = root.getObjectByName('Door') ?? null;
       if (door && lastDoorOpen >= 0) door.rotation.y = lastDoorOpen * 1.75;
       group.add(root);

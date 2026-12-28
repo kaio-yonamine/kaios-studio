@@ -28,9 +28,10 @@ export const SURFACE_SRC = '/atelier/surface.webp';
  * outdoor: 建物
  * plants: 花壇の草花
  * tree: 近くの木の板
- * ground / backdrop: 地面と、遠くの空・森
+ * ground / backdrop: 地面と、空（森は forest.ts）
+ * window: 室内の窓から見える外の写真
  */
-export type SurfaceKind = 'plaster' | 'gloss' | 'wood' | 'paper' | 'indoor' | 'outdoor' | 'plants' | 'tree' | 'ground' | 'backdrop';
+export type SurfaceKind = 'plaster' | 'gloss' | 'wood' | 'paper' | 'indoor' | 'outdoor' | 'plants' | 'tree' | 'ground' | 'backdrop' | 'window';
 
 export function loadSurface(onLoad: () => void): Texture {
   const t = new TextureLoader().load(SURFACE_SRC, onLoad);
@@ -53,7 +54,8 @@ export const GRASS_GLSL = /* glsl */ `
   }
 `;
 
-const HEAD = /* glsl */ `
+/** 質感と色の調整に使う関数（森の木と草地も同じものを使う） */
+export const SURFACE_HEAD = /* glsl */ `
   uniform sampler2D uSurface;
   varying vec3 vWorld;
   // 画像が届く前（中身が 0）は質感なしとして扱う
@@ -71,6 +73,18 @@ const HEAD = /* glsl */ `
   vec3 grade(vec3 c, float sat) {
     float l = dot(c, vec3(0.30, 0.59, 0.11));
     return max(vec3(0.0), mix(vec3(l), c, sat)) * mix(0.88, 1.10, smoothstep(0.04, 0.5, l));
+  }
+  // 朝もや: カメラから遠いほど、地面に近いほど濃い。森の奥行きはこの濃さの差で見える
+  const vec3 MIST = vec3(0.55, 0.54, 0.36);
+  float mistAmount(vec3 w) {
+    float d = max(0.0, distance(w, cameraPosition) - 17.0) / 56.0;
+    return (1.0 - exp(-pow(d, 1.25))) * mix(1.0, 0.6, smoothstep(1.0, 15.0, w.y));
+  }
+  vec3 mist(vec3 c, vec3 w) {
+    // 木々の間から差す朝日の筋。日差しの向き（cottage.py の SUN_DIR・SUN_EL）に沿って同じ明るさになる
+    vec2 across = vec2(dot(w, vec3(0.811, 0.0, 0.584)), dot(w, vec3(0.256, 0.899, -0.355)));
+    float ray = surf(across * vec2(0.045, 0.012)).z + surf(across * vec2(0.11, 0.02) + 0.4).z * 0.5;
+    return mix(c, MIST * (1.0 + 0.30 * clamp(ray, -0.6, 1.0)), mistAmount(w));
   }
 `;
 
@@ -149,6 +163,7 @@ const BODY: Record<SurfaceKind, string> = {
   `,
   tree: /* glsl */ `
     diffuseColor.rgb = grade(lift(diffuseColor.rgb, 0.011, vec3(0.75, 1.0, 0.8)) * vec3(1.02, 1.08, 0.94), 1.0);
+    diffuseColor.rgb = mist(diffuseColor.rgb, vWorld);
   `,
   ground: /* glsl */ `
     {
@@ -166,7 +181,7 @@ const BODY: Record<SurfaceKind, string> = {
       diffuseColor.rgb = grade(lift(mix(diffuseColor.rgb * 1.08, g3, grass), 0.008, vec3(0.8, 1.0, 0.8)), 1.04);
     }
   `,
-  backdrop: /* glsl */ `
+  window: /* glsl */ `
     {
       vec3 c = diffuseColor.rgb;
       // 足もとの平らな所に写り込んだ青い部分は、草地として扱う
@@ -181,6 +196,25 @@ const BODY: Record<SurfaceKind, string> = {
       float dark = exp(-dot(c, vec3(0.30, 0.59, 0.11)) * 9.0);
       c = lift(c, 0.006, vec3(0.75, 1.0, 0.85)) + vec3(0.010, 0.0155, 0.0145) * dark;
       diffuseColor.rgb = c * vec3(1.05, 1.03, 0.99);
+    }
+  `,
+  backdrop: /* glsl */ `
+    {
+      // 写真の森は使わず、空だけを見せる（森は forest.ts が実際の奥行きに立てる）。
+      // 画像は C から見た景色で、縦は仰角 66〜-24 度（exterior_web.py の LAT）
+      vec3 d = vWorld - vec3(-5.5, 1.6, 10.5);
+      float el = degrees(atan(d.y, length(d.xz)));
+      vec3 c = diffuseColor.rgb;
+      vec3 above = textureLod(map, vec2(vMapUv.x, (66.0 - max(el, 29.0)) / 90.0), 6.0).rgb;
+      c = mix(above, c, smoothstep(23.5, 29.0, el));
+      // 地平に近い空は朝もやに溶ける
+      c = mix(MIST * 1.06, c * vec3(1.05, 1.03, 0.99), smoothstep(-1.0, 22.0, el));
+      // いちばん奥の木立。写真の森を小さく縮めて、もやの中にうっすら見せる
+      float far = clamp(el * 2.6, 0.5, 30.0);
+      vec3 t = textureLod(map, vec2(fract(vMapUv.x * 2.6), (66.0 - far) / 90.0), 1.0).rgb;
+      float dark = 1.0 - smoothstep(0.10, 0.42, dot(t, vec3(0.30, 0.59, 0.11)));
+      c = mix(c, MIST * vec3(0.60, 0.66, 0.62), dark * 0.5 * (1.0 - smoothstep(8.0, 10.5, el)));
+      diffuseColor.rgb = c;
     }
   `,
 };
@@ -222,7 +256,7 @@ export function enrich(
   const indoor = kind === 'plaster' || kind === 'wood' || kind === 'indoor' || kind === 'gloss';
   const { env, normal, orm } = opts;
   const sheen = env ? SHEEN[kind] : undefined;
-  let head = opts.grassMask ? `#define USE_GRASS_MASK\nuniform sampler2D uGrassMask;\n${HEAD}` : HEAD;
+  let head = opts.grassMask ? `#define USE_GRASS_MASK\nuniform sampler2D uGrassMask;\n${SURFACE_HEAD}` : SURFACE_HEAD;
   let gloss = '';
   if (env && sheen) {
     head += `\n${REFLECT_GLSL}`;

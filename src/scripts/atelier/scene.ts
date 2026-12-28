@@ -395,7 +395,7 @@ export function buildAtelier(opts: {
     const D = 6;
     const w = 2 * D * Math.tan(((WINDOW_VIEW.hfov / 2) * Math.PI) / 180);
     const h = w * WINDOW_VIEW.aspect;
-    const mat = track(enrich(new MeshBasicMaterial({ color: 0xdbe7f0, fog: false }), 'backdrop', surface));
+    const mat = track(enrich(new MeshBasicMaterial({ color: 0xdbe7f0, fog: false }), 'window', surface));
     windowViewMesh = new Mesh(track(new PlaneGeometry(w, h)), mat);
     // 板は +x（部屋の側）を向ける
     windowViewMesh.rotation.y = Math.PI / 2;
