@@ -7,6 +7,7 @@
 // - 動かしている間: カメラは操作の量だけ進み、戻せばすぐ戻る。速すぎるぶんは捨てる（path.ts の createRig）
 // - 手を離したら: 動かしていた向きの場所まで、そのままの勢いからなめらかに進んで止まる
 // - 1 回の操作で進めるのは隣の場所まで。勢いよく回しても、場所を飛ばさない
+// - 場所に着いたら、操作を続けていても少しの間（DWELL）は止まって見せる
 import type { Rig } from './path';
 
 export interface NavigatorOptions {
@@ -23,8 +24,8 @@ export interface NavigatorOptions {
   wake: () => void;
 }
 
-/** 場所にいるとみなす近さ（道順の割合） */
-const NEAR = 0.12;
+/** 場所に着いてから、次へ動かせるようになるまでの時間（ms） */
+const DWELL = 700;
 /** 手を離したとき、これだけ動いていれば、その向きの場所まで進む。それより小さければ元の場所へ戻る */
 const COMMIT = 0.05;
 /** 1 区間ぶんのホイールの量（px） */
@@ -38,8 +39,7 @@ const WHEEL_IDLE = 130;
 const WHEEL_GAP = 170;
 /** その操作でいちばん速かったときに比べてここまで弱まったら、惰性の終わりとみなして手を離した扱いにする */
 const WHEEL_FADE = 0.18;
-/** 回し続けているとき、場所に着いてから次へ進むまでの間（ms）と、回し続けているとみなす強さ */
-const WHEEL_DWELL = 350;
+/** 回し続けているとみなす速さ（その操作でいちばん速かったときに対する割合）。場所で止まった後、操作し直さなくても次へ進める */
 const WHEEL_SUSTAIN = 0.6;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -54,22 +54,53 @@ export function createNavigator(o: NavigatorOptions) {
   let max = 0;
   let origin = 0;
   let holding = false;
+  /** 着いて止まっている場所と、着いた時刻 */
+  let restStop = -1;
+  let restAt = 0;
+  const rested = () => restStop >= 0 && performance.now() - restAt >= DWELL;
+  /** 場所で止まっている間に始まった操作で、まだ動かせない */
+  let locked = false;
+  /** 動かせない間に操作された量 */
+  let pushed = 0;
+  /**
+   * 看板の前では、文字を書き終えるのを待つ間の「先へ」の操作を 1 回だけ覚えておき、止まる時間が過ぎたら進む。
+   * 待っていることが画面から分からず、操作が効かないように見えるため
+   */
+  let pending = 0;
+  const forget = () => {
+    clearTimeout(pending);
+    pending = 0;
+  };
+  const queueStart = () => {
+    forget();
+    if (!o.isActive() || !o.atSign()) return;
+    if (!rested()) {
+      pending = window.setTimeout(queueStart, 60);
+      return;
+    }
+    rig.glideTo(1);
+    o.wake();
+  };
+  const isStart = (dir: number) => dir > 0 && min === 0 && max === 0;
   /**
    * 操作のはじめ。動ける範囲を、いる場所の両隣（途中ならその区間の両端）までにする。
-   * 着く間際なら、着くのを待たずに次の区間へ進める。離れかけなら、戻しても元の場所まで
+   * 場所に着いて間もないときは動かさない
    */
   const begin = () => {
     const k = Math.round(rig.at);
-    const off = rig.at - k;
-    const here = Math.abs(off) < 0.01;
-    const landing = Math.abs(off) < NEAR && rig.velocity * off < 0;
-    const through = here || landing;
-    min = clamp(through ? k - 1 : Math.floor(rig.at), 0, last);
-    max = clamp(through ? k + 1 : Math.ceil(rig.at), 0, last);
+    const here = Math.abs(rig.at - k) < 0.01;
+    locked = here && !rested();
+    min = locked ? k : clamp(here ? k - 1 : Math.floor(rig.at), 0, last);
+    max = locked ? k : clamp(here ? k + 1 : Math.ceil(rig.at), 0, last);
     origin = rig.at;
+    pushed = 0;
+    forget();
   };
   const drag = (delta: number) => {
     holding = true;
+    // 指を置いたまま止まる時間が過ぎたら、そこから動かせるようにする
+    if (locked && rested()) begin();
+    pushed += delta;
     rig.drag(delta, min, max);
     o.wake();
   };
@@ -77,6 +108,10 @@ export function createNavigator(o: NavigatorOptions) {
   const release = (dir: number) => {
     if (!holding) return;
     holding = false;
+    if (locked && isStart(dir) && pushed > COMMIT) {
+      queueStart();
+      return;
+    }
     const g = rig.goal;
     const d = dir || Math.sign(g - origin);
     const to = d > 0 ? Math.ceil(g - COMMIT) : d < 0 ? Math.floor(g + COMMIT) : Math.round(g);
@@ -93,8 +128,6 @@ export function createNavigator(o: NavigatorOptions) {
   let low = Infinity;
   /** この操作の残りの入力（惰性など）は使わない */
   let spent = false;
-  /** 進める端まで来た時刻 */
-  let edgeAt = 0;
   let idle = 0;
 
   const onWheel = (e: WheelEvent) => {
@@ -109,19 +142,18 @@ export function createNavigator(o: NavigatorOptions) {
     wheelAt = now;
 
     if (isPage(dir)) {
+      forget();
       // 書いていた勢いのまま看板の前を飛び出さないよう、この操作の残りは使わない
       wheelDir = dir;
       spent = true;
       peak = Math.max(gap > WHEEL_GAP ? 0 : peak, rate);
       low = Infinity;
-      // 書き終えた看板を見せる間を、場所に着いたときより長めに取る
-      edgeAt = now + WHEEL_DWELL;
       return;
     }
     if (e.cancelable) e.preventDefault();
 
     const again = spent && rate > 0.3 && rate > low * 2.5;
-    const sustained = spent && now - edgeAt > WHEEL_DWELL && rate >= peak * WHEEL_SUSTAIN && rig.settled;
+    const sustained = spent && rested() && rate >= peak * WHEEL_SUSTAIN;
     if (gap > WHEEL_GAP || dir !== wheelDir || again || sustained) {
       wheelDir = dir;
       peak = 0;
@@ -138,12 +170,10 @@ export function createNavigator(o: NavigatorOptions) {
     const edge = dir > 0 ? max : min;
     if (rig.goal === edge || rate < peak * WHEEL_FADE) {
       spent = true;
-      edgeAt = now;
       release(dir);
     } else {
       idle = window.setTimeout(() => {
         spent = true;
-        edgeAt = performance.now();
         release(dir);
       }, WHEEL_IDLE);
     }
@@ -179,6 +209,7 @@ export function createNavigator(o: NavigatorOptions) {
       const dy = startY - y; // 指を上へ払う（+）と先へ進む
       if (dy !== 0 && isPage(Math.sign(dy))) {
         touch = 'page';
+        forget();
         return;
       }
       if (e.cancelable) e.preventDefault();
@@ -243,9 +274,11 @@ export function createNavigator(o: NavigatorOptions) {
       o.goTo(dir > 0 ? last : 0);
       return;
     }
-    // すでに同じ向きへ走っている間は、着くまで次へ進まない
-    if (rig.at !== rig.goal && Math.sign(rig.goal - rig.at) === dir && Math.abs(rig.at - Math.round(rig.at)) > NEAR) return;
     begin();
+    if (locked) {
+      if (isStart(dir)) queueStart();
+      return;
+    }
     rig.glideTo(dir > 0 ? max : min);
     o.wake();
   };
@@ -258,14 +291,23 @@ export function createNavigator(o: NavigatorOptions) {
   window.addEventListener('keydown', onKey, { signal });
 
   return {
+    /** 毎コマ呼ぶ。カメラが場所に着いて止まっているかを伝える（文字を書き終えるまでの看板の前は、着いたとみなさない） */
+    track(resting: boolean) {
+      const k = resting ? Math.round(rig.at) : -1;
+      if (k === restStop) return;
+      restStop = k;
+      restAt = performance.now();
+    },
     /** 進行中の操作をやめる（リンクなどで別の場所へ移るとき） */
     cancel() {
+      forget();
       holding = false;
       touch = 'none';
       spent = true;
       clearTimeout(idle);
     },
     dispose() {
+      forget();
       clearTimeout(idle);
       ac.abort();
     },

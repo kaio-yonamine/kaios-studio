@@ -626,6 +626,7 @@ export function startAtelier(opts: AtelierOptions) {
     cur = Math.min(STOP_COUNT - 1, Math.max(0, rig.at));
     opts.onCut?.(smooth(cut));
     const moving = rig.moving || cutDir !== 0;
+    nav.track(!held && cutDir === 0 && rig.settled && Math.abs(cur - Math.round(cur)) < 0.01);
     if (!moving && Number.isInteger(cur) && cur !== restedAt) {
       restedAt = cur;
       opts.onRest?.(cur);
