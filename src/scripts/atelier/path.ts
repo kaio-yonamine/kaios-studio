@@ -249,7 +249,7 @@ export function buildRoute(portrait: boolean, fov: number, aspect: number, wall:
 /** 操作への付いてきやすさ。大きいほど、指やホイールにぴったり付く（遅れは約 2 / 値 秒） */
 const FOLLOW_OMEGA = 11;
 /** 操作している間の速さの上限（手を離した後の速さの何倍か）。どんなに速く動かしても、これ以上は速くしない */
-const DRAG_LIMIT = 1.7;
+const DRAG_LIMIT = 1.1;
 /** 止まり際。残りの道のりの何倍/秒で近づくか。小さいほど手前からゆっくり止まる */
 const LAND_RATE = 5;
 

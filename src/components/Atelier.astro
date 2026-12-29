@@ -153,7 +153,7 @@ const recent = getRecentWorks(3);
   /** 筆が追いつく速さ。95% まで進む時間は約 4.7 / 値 秒 */
   const INK_OMEGA = 11;
   /** 筆の速さの上限（1 秒あたりの割合）。一気にスクロールしても、書いている様子が見えるようにする */
-  const INK_MAX_SPEED = 1.1;
+  const INK_MAX_SPEED = 0.65;
   /** これ以上書けたら、カメラが看板から離れてよい */
   const INK_DONE = 0.998;
   let inkAt = 0;
