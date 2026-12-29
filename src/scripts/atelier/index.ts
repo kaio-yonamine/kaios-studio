@@ -583,7 +583,8 @@ export function startAtelier(opts: AtelierOptions) {
     raf = 0;
     if (disposed || document.hidden || isOverlayBlocking()) return;
 
-    const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+    // 描画が重い端末でも動きが間延びしないよう、実際に経った時間で進める（長く止まった後だけは跳ばさない）
+    const dt = Math.min(0.12, Math.max(0.001, (now - last) / 1000));
     last = now;
 
     const goal = goalNow();

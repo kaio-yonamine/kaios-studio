@@ -35,11 +35,11 @@ export interface WallBounds {
 }
 
 /**
- * 場所 i から i+1 へ、カメラを走らせる時間（秒）。前後の加速と減速に、これとは別に合わせて 1 秒ほどかかる。
+ * 場所 i から i+1 へ、カメラを走らせる時間（秒）。前後の加速と減速に、これとは別に合わせて 0.8 秒ほどかかる。
  * 速さの調整はここで行う。
  * [看板→外観, 外観→部屋（小道を歩いて扉をくぐる）, 部屋→Works, Works→About, About→Contact]
  */
-export const SHOT_SECONDS = [2.2, 4.2, 1.8, 2.0, 2.4] as const;
+export const SHOT_SECONDS = [1.4, 2.7, 1.1, 1.25, 1.6] as const;
 
 /** 壁の作品をすべて収めるカメラの位置。作品が増えて壁の紙が増えると、そのぶん引いて見る */
 function worksView(b: WallBounds, fov: number, aspect: number, portrait: boolean): View {
@@ -222,7 +222,7 @@ export function buildRoute(portrait: boolean, fov: number, aspect: number, wall:
 // ---- 時間の動き ----
 
 /** 動き出しと止まり際のやわらかさ。大きいほどきびきび動く */
-const EASE_OMEGA = 4.2;
+const EASE_OMEGA = 5.8;
 /** この近さ（道順の割合）まで着いたら、次のショットへ移ってよい。続けて送っても、場所ごとにいったん落ち着く */
 const LAND = 0.04;
 
@@ -281,7 +281,7 @@ export function createMover(start: number) {
 // ---- 文字の枠 ----
 
 /** 文字の枠は、カメラが場所を離れて（または着く前の）これだけの時間（秒）の道のりで出入りする。長いと、動いている景色に文字が重なる */
-const PANEL_SECONDS = 0.45;
+const PANEL_SECONDS = 0.35;
 /** 場所 i の文字の枠の濃さ（0→1）。ショットの長さが違っても、出入りの間合いが揃うように時間で決める */
 export function panelNearness(s: number, i: number) {
   const shot = s < i ? i - 1 : i;
