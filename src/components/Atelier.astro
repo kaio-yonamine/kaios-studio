@@ -9,7 +9,7 @@
 // それ以外の環境では、文字は普通のページとして縦に並ぶ。
 import { about } from '../data/about';
 import { getPublishedWorks, getRecentWorks, getShotMetrics } from '../data/works';
-import { ATELIER_STOPS, ATELIER_STOP_COUNT, ATELIER_WRITE_SCREENS } from '../scripts/atelier/config';
+import { ATELIER_STOPS, ATELIER_WRITE_SCREENS, stopScreens } from '../scripts/atelier/config';
 
 const allWorks = getPublishedWorks();
 // 3D の壁に貼る最小限の情報だけを HTML 属性経由で渡し、クライアント JS に作品説明文の全文が含まれないようにする
@@ -28,6 +28,8 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
 
 <div class="atelier" data-atelier data-works={pinnedWorksJson}>
   <canvas class="atelier__canvas" aria-hidden="true"></canvas>
+  <!-- ヘッダーのリンクなどで離れた場所へ移るときに、いったん溶けて隠す白い画面 -->
+  <div class="atelier__cut" data-cut aria-hidden="true"></div>
   <!-- 画面の四隅をわずかに落として、視線を中央へ集める -->
   <div class="atelier__vignette" aria-hidden="true"></div>
 
@@ -40,7 +42,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
   <div
     class="atelier__track"
     data-atelier-track
-    style={`--stops: ${ATELIER_STOP_COUNT}; --write: ${ATELIER_WRITE_SCREENS}`}
+    style={`--write: ${ATELIER_WRITE_SCREENS}; --travel: ${stopScreens(ATELIER_STOPS.length - 1)}`}
   >
     <!-- 筆で書く区間（ここは止めずに自由にスクロールでき、終わりが看板の前で止まる場所になる） -->
     <span class="atelier__snap-write" aria-hidden="true"></span>
@@ -48,7 +50,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
          id のあるものは、ヘッダーの /#about などでその場所まで移るのにも使う -->
     {
       snapStops.map((s) => (
-        <span class="atelier__anchor" id={s.anchorId} style={`--i: ${s.index}`} aria-hidden="true" />
+        <span class="atelier__anchor" id={s.anchorId} style={`--at: ${+stopScreens(s.index).toFixed(4)}`} aria-hidden="true" />
       ))
     }
   </div>
@@ -117,9 +119,11 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
   import {
     ATELIER_WRITE_SCREENS,
     initialSignRect,
+    stopScreens,
     webglAvailable,
     type ScreenRect,
   } from '../scripts/atelier/config';
+  import { paramAtScreens } from '../scripts/atelier/path';
   import { createInkRenderer } from '../scripts/atelier/ink';
   import type { PinnedWork } from '../scripts/atelier/scene';
 
@@ -129,6 +133,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
   const track = wrap?.querySelector<HTMLElement>('[data-atelier-track]');
   const panels = [...(wrap?.querySelectorAll<HTMLElement>('[data-panel]') ?? [])];
   const hintBtn = wrap?.querySelector<HTMLButtonElement>('[data-atelier-hint]');
+  const cutEl = wrap?.querySelector<HTMLElement>('[data-cut]');
   const white = wrap?.querySelector<HTMLElement>('[data-white]');
   const inkCanvas = wrap?.querySelector<HTMLCanvasElement>('[data-ink]');
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -139,13 +144,11 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
   // window.innerHeight はバーの出入りで変わり、そのたびにカメラの位置が少し跳ぶため
   let cachedVh = document.documentElement.clientHeight || window.innerHeight;
   let cachedTrackTop = 0;
-  let cachedTrackHeight = 1;
 
   const measureLayout = () => {
     cachedVh = document.documentElement.clientHeight || window.innerHeight;
     if (track) {
       cachedTrackTop = track.getBoundingClientRect().top + window.scrollY;
-      cachedTrackHeight = track.offsetHeight;
     }
   };
 
@@ -155,12 +158,8 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     return Math.min(1, Math.max(0, (window.scrollY - cachedTrackTop) / Math.max(1, WRITE * cachedVh)));
   };
 
-  /** 書き終えたあと、カメラの道順の進み具合（0→1） */
-  const progress = () => {
-    if (!track) return 0;
-    const w = WRITE * cachedVh;
-    return (window.scrollY - cachedTrackTop - w) / Math.max(1, cachedTrackHeight - cachedVh - w);
-  };
+  /** スクロールがカメラの道順のどこにあるか（0 が看板の前→最後の場所、小数） */
+  const routeParam = () => (track ? paramAtScreens((window.scrollY - cachedTrackTop) / Math.max(1, cachedVh)) : 0);
 
   const smooth = (t: number) => t * t * (3 - 2 * t);
   const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -231,6 +230,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     return rect;
   };
 
+  let lastCut = '';
   let lastWhiteOpacity = '';
   let lastInkOpacity = '';
   let lastWhiteVisible = true;
@@ -365,7 +365,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
         canvas,
         isBusy: inkBusy,
         canLeaveSign: () => inkAt >= INK_DONE,
-        getProgress: progress,
+        getParam: routeParam,
         works: pinnedWorks,
         reduceMotion,
         prioritizeRoom: hasSectionHash,
@@ -380,12 +380,14 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
           return { top: header, bottom: portrait && panel ? panel.offsetTop : canvas.clientHeight };
         },
         scrollToStop: (i) => {
-          const anchors = track.querySelectorAll<HTMLElement>('.atelier__anchor');
-          const top =
-            i <= 0
-              ? cachedTrackTop + WRITE * cachedVh
-              : (anchors[i - 1]?.getBoundingClientRect().top ?? 0) + window.scrollY;
-          window.scrollTo({ top: Math.round(top), behavior: 'instant' });
+          window.scrollTo({ top: Math.round(cachedTrackTop + stopScreens(i) * cachedVh), behavior: 'instant' });
+        },
+        onCut: (v) => {
+          const o = v.toFixed(3);
+          if (!cutEl || o === lastCut) return;
+          lastCut = o;
+          cutEl.style.opacity = o;
+          cutEl.style.visibility = v > 0 ? 'visible' : 'hidden';
         },
       });
       wakeCamera = atelier.renderNow;
@@ -418,6 +420,7 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
   /* ---- WebGL が使えない・スクリプトが無いとき: 普通のページとして縦に並べる ---- */
   .atelier__canvas,
   .atelier__vignette,
+  .atelier__cut,
   .atelier__track,
   .atelier__write,
   .atelier__panel--hint {
@@ -477,24 +480,34 @@ const snapStops = ATELIER_STOPS.filter((s) => s.index > 0);
     pointer-events: none;
     background: radial-gradient(ellipse 78% 82% at 50% 48%, rgba(28, 16, 6, 0) 52%, rgba(28, 16, 6, 0.3) 100%);
   }
+  :global(html.is-atelier-ready) .atelier__cut {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    display: block;
+    background: #fff;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
   /* 最初のコマ（看板の前）が描けたら見せる。白い画面と筆の文字が上に重なっているので切り替えは見えない */
   :global(html.is-atelier-ready) .atelier__canvas {
     opacity: 1;
   }
-  /* スクロールの区間。はじめに筆で書く区間（--write 画面ぶん）、そのあとカメラが止まる場所ごとに 125svh */
+  /* スクロールの区間。はじめに筆で書く区間（--write 画面ぶん）、そのあとカメラの道のり。--travel は最後の場所までの長さ（画面の高さの何倍か） */
   :global(html.is-atelier) .atelier__track {
     position: relative;
     display: block;
-    height: calc(100vh + var(--write) * 100vh + (var(--stops) - 1) * 125vh);
-    height: calc(100svh + var(--write) * 100svh + (var(--stops) - 1) * 125svh);
+    height: calc((1 + var(--travel)) * 100vh);
+    height: calc((1 + var(--travel)) * 100svh);
     /* 透明な高さだけの要素。キャンバス（壁の作品のクリック・部屋の見回し）への操作を遮らない */
     pointer-events: none;
   }
   .atelier__anchor {
     position: absolute;
     left: 0;
-    top: calc(var(--write) * 100vh + var(--i) * 125vh);
-    top: calc(var(--write) * 100svh + var(--i) * 125svh);
+    top: calc(var(--at) * 100vh);
+    top: calc(var(--at) * 100svh);
   }
 
   /* ---- 止まる場所でスクロールを止める（scroll snap） ----

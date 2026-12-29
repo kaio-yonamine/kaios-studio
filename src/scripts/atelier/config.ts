@@ -22,8 +22,15 @@ export const SIGN = {
 export const ATELIER_WRITE_SCREENS = 2.4;
 
 /**
+ * 場所から次の場所までのスクロール区間（画面の高さの何倍か）。
+ * 区間が長いと、指やホイールを何度も動かさないと半分を越えられず、元の場所へ引き戻される。1 回の軽いスワイプで次へ進める長さにする。
+ * 最初（看板→外観）だけは、筆で書いていた勢いのまま飛び出さないように少し長めに取る
+ */
+export const ATELIER_TRAVEL_SCREENS = [0.9, 0.6, 0.6, 0.6, 0.6] as const;
+
+/**
  * カメラが止まる場所の定義。
- * index と id をここで一元管理し、HTML アンカー（/#about など）と Three.js の経路点を自動で揃える。
+ * index と id をここで一元管理し、HTML アンカー（/#about など）とカメラの道順（path.ts の shotsFor）を自動で揃える。
  */
 export const ATELIER_STOPS = [
   { index: 0, id: 'sign', anchorId: undefined },
@@ -34,7 +41,9 @@ export const ATELIER_STOPS = [
   { index: 5, id: 'contact', anchorId: 'atelier-contact' },
 ] as const;
 
-export const ATELIER_STOP_COUNT = ATELIER_STOPS.length;
+/** 場所 i で止まるスクロール位置（道のりの先頭から、画面の高さの何倍か） */
+export const stopScreens = (i: number): number =>
+  ATELIER_TRAVEL_SCREENS.slice(0, i).reduce((sum, v) => sum + v, ATELIER_WRITE_SCREENS);
 
 export interface ScreenRect {
   x: number;
