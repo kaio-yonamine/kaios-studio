@@ -1,123 +1,228 @@
-// スクロールの操作を、場所から場所への移動に変える。
+// 指・ホイール・トラックパッド・キーの操作を、カメラの道順に沿った動きに変える。
 //
-// 部屋をめぐる間は、ホイール・トラックパッド・キーの 1 回の操作で、隣の場所へ 1 つだけ進む。
-// ブラウザのスナップに任せると、ホイールを 1 目盛り回しただけでは半分を越えられず、元の場所へ引き戻されるため。
-// 指の操作はブラウザのスクロールとスナップのまま受け、カメラを指に付いてこさせる。
-// 筆で書く区間（オープニング）では何もせず、いつものスクロールで書き進める。
+// ページのスクロールは、筆で書く区間（オープニング）だけで使う。看板の前がページの終わりで、
+// そこから先はページを動かさず、操作の量をそのままカメラへ渡す（カメラが指やホイールに吸い付いてくる）。
+// ブラウザのスクロールやスナップと取り合いにならないので、途中で手を離しても、勢いよく回しても、位置が跳ばない。
 //
-// どれだけ速くスクロールしても、カメラが向かっている間の同じ向きの入力は捨てる（ためて後から追いつかせない）。
-// 逆向き（戻る）の入力はいつでも受け付ける。
+// - 動かしている間: カメラは操作の量だけ進み、戻せばすぐ戻る。速すぎるぶんは捨てる（path.ts の createRig）
+// - 手を離したら: 動かしていた向きの場所まで、そのままの勢いからなめらかに進んで止まる
+// - 1 回の操作で進めるのは隣の場所まで。勢いよく回しても、場所を飛ばさない
+import type { Rig } from './path';
 
 export interface NavigatorOptions {
-  /** スクロールが道順のどこにあるか（0→last、小数。筆で書く区間では負の値） */
-  getGoal: () => number;
-  /** カメラが道順のどこにあるか */
-  getCamera: () => number;
-  /** 場所 i へスクロールを合わせる */
-  goTo: (i: number) => void;
-  /** いま操作を受け付けるか（お問い合わせやメニューが開いている間は false） */
-  isActive: () => boolean;
+  rig: Rig;
+  /** 最後の場所の番号 */
   last: number;
-  reduceMotion: boolean;
+  /** 筆で書く区間のスクロールを終え、看板の前にいるか */
+  atSign: () => boolean;
+  /** いま操作を受け付けるか（お問い合わせやメニューが開いている間などは false） */
+  isActive: () => boolean;
+  /** 場所 i へ移る（離れていれば切り替える） */
+  goTo: (i: number) => void;
+  /** 動きが要るので描画を起こす */
+  wake: () => void;
 }
 
-/** 目標までの残り（道順の割合）がこれを切ったら、次の入力を受け付ける */
-const ARRIVED = 0.12;
-/** ホイールの入力がこの時間（ms）途切れたら、別の操作とみなす */
-const WHEEL_GAP = 160;
-/** 触れただけの小さな動きでは進まないようにする量（px） */
-const WHEEL_START = 16;
-/** 回し続けているときに、次の場所へ進むまでの最短の間（ms） */
-const WHEEL_REPEAT = 700;
-/** 回し続けているとみなす速さ（その操作でいちばん速かった入力に対する割合）。指を離した後の惰性はこれより弱まっている */
+/** 場所にいるとみなす近さ（道順の割合） */
+const NEAR = 0.12;
+/** 手を離したとき、これだけ動いていれば、その向きの場所まで進む。それより小さければ元の場所へ戻る */
+const COMMIT = 0.05;
+/** 1 区間ぶんのホイールの量（px） */
+const WHEEL_SPAN = 520;
+/** 1 区間ぶんの指の動き（画面の高さに対する割合） */
+const TOUCH_SPAN = 0.55;
+
+/** ホイールの入力がこの時間（ms）途切れたら、手を離したとみなす */
+const WHEEL_IDLE = 130;
+/** この時間（ms）より間が空いた入力は、別の操作とみなす */
+const WHEEL_GAP = 170;
+/** その操作でいちばん速かったときに比べてここまで弱まったら、惰性の終わりとみなして手を離した扱いにする */
+const WHEEL_FADE = 0.18;
+/** 回し続けているとき、場所に着いてから次へ進むまでの間（ms）と、回し続けているとみなす強さ */
+const WHEEL_DWELL = 350;
 const WHEEL_SUSTAIN = 0.6;
 
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
 export function createNavigator(o: NavigatorOptions) {
+  const { rig, last } = o;
   const ac = new AbortController();
   const { signal } = ac;
 
-  /** カメラがまだ向かっている向き（+1 先へ／-1 戻る／0 ほぼ着いた） */
-  const travelDir = () => {
-    if (o.reduceMotion) return 0;
-    const d = Math.max(0, o.getGoal()) - o.getCamera();
-    return Math.abs(d) < ARRIVED ? 0 : Math.sign(d);
+  // ---- 1 回の操作 ----
+  let min = 0;
+  let max = 0;
+  let origin = 0;
+  let holding = false;
+  /**
+   * 操作のはじめ。動ける範囲を、いる場所の両隣（途中ならその区間の両端）までにする。
+   * 着く間際なら、着くのを待たずに次の区間へ進める。離れかけなら、戻しても元の場所まで
+   */
+  const begin = () => {
+    const k = Math.round(rig.at);
+    const off = rig.at - k;
+    const here = Math.abs(off) < 0.01;
+    const landing = Math.abs(off) < NEAR && rig.velocity * off < 0;
+    const through = here || landing;
+    min = clamp(through ? k - 1 : Math.floor(rig.at), 0, last);
+    max = clamp(through ? k + 1 : Math.ceil(rig.at), 0, last);
+    origin = rig.at;
   };
-  const shouldDrop = (dir: number) => travelDir() === dir;
-
-  /** いま向かっている場所の隣（dir の向き）。端なら undefined */
-  const neighbour = (dir: number) => {
-    const g = o.getGoal();
-    const i = dir > 0 ? Math.floor(g + 0.02) + 1 : Math.ceil(g - 0.02) - 1;
-    return i < 0 || i > o.last ? undefined : i;
+  const drag = (delta: number) => {
+    holding = true;
+    rig.drag(delta, min, max);
+    o.wake();
   };
-  /** ブラウザの普通のスクロールに任せる所か（筆で書く区間と、看板の前から上へ戻るとき） */
-  const isFree = (dir: number) => {
-    const g = o.getGoal();
-    return g < -0.01 || (g < 0.02 && dir < 0);
+  /** 手を離した。dir は離したときの向き（分からなければ 0） */
+  const release = (dir: number) => {
+    if (!holding) return;
+    holding = false;
+    const g = rig.goal;
+    const d = dir || Math.sign(g - origin);
+    const to = d > 0 ? Math.ceil(g - COMMIT) : d < 0 ? Math.floor(g + COMMIT) : Math.round(g);
+    rig.glideTo(clamp(to, min, max));
+    o.wake();
   };
+  /** ページのスクロール（筆で書く区間）に任せる向きか */
+  const isPage = (dir: number) => rig.goal <= 1e-3 && rig.at < 0.02 && (dir < 0 || !o.atSign());
 
   // ---- ホイール・トラックパッド ----
   let wheelAt = -Infinity;
   let wheelDir = 0;
-  let wheelSum = 0;
-  let wheelPeak = 0;
-  /** この操作で最後に進んだ時刻。まだなら undefined */
-  let steppedAt: number | undefined;
-  /** 筆で書く区間から続いている操作で、まだ看板の前を離れていないか */
-  let fromWriting = false;
+  let peak = 0;
+  let low = Infinity;
+  /** この操作の残りの入力（惰性など）は使わない */
+  let spent = false;
+  /** 進める端まで来た時刻 */
+  let edgeAt = 0;
+  let idle = 0;
 
   const onWheel = (e: WheelEvent) => {
-    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || !o.isActive()) return;
+    if (e.ctrlKey || !o.isActive()) return;
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
     const now = performance.now();
     const dir = Math.sign(e.deltaY);
-    const size = Math.abs(e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
-    if (now - wheelAt > WHEEL_GAP || dir !== wheelDir) {
-      wheelDir = dir;
-      wheelSum = 0;
-      wheelPeak = 0;
-      steppedAt = undefined;
-      fromWriting = false;
-    }
+    const size = Math.abs(e.deltaY) * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1);
+    const gap = now - wheelAt;
     // 重い画面では入力がまとめて届くので、1 件の大きさではなく時間あたりの量で比べる
-    const rate = size / Math.min(WHEEL_GAP, Math.max(8, now - wheelAt));
+    const rate = size / clamp(gap, 8, WHEEL_GAP);
     wheelAt = now;
-    wheelPeak = Math.max(wheelPeak, rate);
-    if (isFree(dir)) {
-      // 書いていた勢いのまま看板の前を飛び出さないよう、この操作では一度進んだものとして数える
-      steppedAt = now;
-      fromWriting = true;
+
+    if (isPage(dir)) {
+      // 書いていた勢いのまま看板の前を飛び出さないよう、この操作の残りは使わない
+      wheelDir = dir;
+      spent = true;
+      peak = Math.max(gap > WHEEL_GAP ? 0 : peak, rate);
+      low = Infinity;
+      // 書き終えた看板を見せる間を、場所に着いたときより長めに取る
+      edgeAt = now + WHEEL_DWELL;
       return;
     }
-    // 取り消せない入力（ブラウザがすでにスクロールを始めている）のぶんは、onScroll とスナップが元へ戻す
     if (e.cancelable) e.preventDefault();
-    if (shouldDrop(dir)) return;
-    wheelSum += size;
-    if (steppedAt === undefined ? wheelSum < WHEEL_START : now - steppedAt < WHEEL_REPEAT || rate < wheelPeak * WHEEL_SUSTAIN) return;
-    const to = neighbour(dir);
-    if (to === undefined) return;
-    steppedAt = now;
-    fromWriting = false;
-    o.goTo(to);
+
+    const again = spent && rate > 0.3 && rate > low * 2.5;
+    const sustained = spent && now - edgeAt > WHEEL_DWELL && rate >= peak * WHEEL_SUSTAIN && rig.settled;
+    if (gap > WHEEL_GAP || dir !== wheelDir || again || sustained) {
+      wheelDir = dir;
+      peak = 0;
+      low = Infinity;
+      spent = false;
+      begin();
+    }
+    peak = Math.max(peak, rate);
+    low = Math.min(low, rate);
+    if (spent) return;
+
+    clearTimeout(idle);
+    drag((dir * size) / WHEEL_SPAN);
+    const edge = dir > 0 ? max : min;
+    if (rig.goal === edge || rate < peak * WHEEL_FADE) {
+      spent = true;
+      edgeAt = now;
+      release(dir);
+    } else {
+      idle = window.setTimeout(() => {
+        spent = true;
+        edgeAt = performance.now();
+        release(dir);
+      }, WHEEL_IDLE);
+    }
   };
 
   // ---- 指 ----
-  let touchX = 0;
-  let touchY = 0;
+  /** wait: 向きが決まるまで待つ／own: カメラを動かす／page: ページや見回しに任せる */
+  let touch: 'none' | 'wait' | 'own' | 'page' = 'none';
+  let startX = 0;
+  let startY = 0;
+  let lastY = 0;
+  let lastT = 0;
+  /** 指の速さ（px/ms、+ が先へ） */
+  let speed = 0;
+  /** 最後にはっきり動かした向きと、その向きを決めた位置 */
+  let heading = 0;
+  let turnY = 0;
+
   const onTouchStart = (e: TouchEvent) => {
-    if (e.touches.length !== 1) return;
-    touchX = e.touches[0].clientX;
-    touchY = e.touches[0].clientY;
+    if (touch === 'own') release(0);
+    touch = 'none';
+    if (e.touches.length !== 1 || !o.isActive()) return;
+    if (e.target instanceof Element && e.target.closest('.site-header, .contact')) return;
+    touch = 'wait';
+    startX = e.touches[0].clientX;
+    startY = lastY = e.touches[0].clientY;
   };
   const onTouchMove = (e: TouchEvent) => {
-    if (e.touches.length !== 1 || !o.isActive()) return;
-    const t = e.touches[0];
-    const dx = touchX - t.clientX;
-    const dy = touchY - t.clientY; // 指を上へ払う（+）と先へ進む
-    touchX = t.clientX;
-    touchY = t.clientY;
-    if (Math.abs(dy) <= Math.abs(dx)) return;
-    if (e.target instanceof Element && e.target.closest('.site-header, .contact')) return;
-    if (e.cancelable && shouldDrop(Math.sign(dy))) e.preventDefault();
+    if ((touch !== 'wait' && touch !== 'own') || e.touches.length !== 1) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (touch === 'wait') {
+      const dx = x - startX;
+      const dy = startY - y; // 指を上へ払う（+）と先へ進む
+      if (dy !== 0 && isPage(Math.sign(dy))) {
+        touch = 'page';
+        return;
+      }
+      if (e.cancelable) e.preventDefault();
+      if (Math.hypot(dx, dy) < 8) return;
+      // 横の動きは部屋の見回し（index.ts）に譲る。比率はそちらと揃える
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        touch = 'page';
+        return;
+      }
+      touch = 'own';
+      clearTimeout(idle);
+      begin();
+      lastY = y;
+      lastT = performance.now();
+      speed = dy / 100;
+      heading = Math.sign(dy);
+      turnY = y;
+      return;
+    }
+    if (e.cancelable) e.preventDefault();
+    const now = performance.now();
+    const d = lastY - y;
+    const dt = Math.max(1, now - lastT);
+    speed += (d / dt - speed) * (1 - Math.exp(-dt / 40));
+    lastY = y;
+    lastT = now;
+    // 同じ向きに動いている間は基準を進め、10px 戻したら向きが変わったとみなす
+    if ((turnY - y) * heading > 0) turnY = y;
+    else if (Math.abs(turnY - y) > 10) {
+      heading = -heading;
+      turnY = y;
+    }
+    drag(d / (window.innerHeight * TOUCH_SPAN));
+  };
+  const onTouchEnd = () => {
+    if (touch === 'own') {
+      // 止めてから離したときは、払ったとはみなさない
+      const flick = performance.now() - lastT < 90 && Math.abs(speed) > 0.12;
+      holding = true;
+      // 短く払っただけでも、払った向きの場所まで進む
+      if (flick) rig.drag(Math.sign(speed) * COMMIT * 1.5, min, max);
+      release(flick ? Math.sign(speed) : heading);
+    }
+    touch = 'none';
   };
 
   // ---- キー ----
@@ -125,63 +230,44 @@ export function createNavigator(o: NavigatorOptions) {
     if (e.altKey || e.ctrlKey || e.metaKey || !o.isActive()) return;
     const el = e.target instanceof Element ? e.target : null;
     if (el?.closest('input, textarea, select, [contenteditable]')) return;
-    // 看板の前・最後の場所へは、間を飛ばして移る
-    if (e.key === 'Home' || e.key === 'End') {
-      if (e.key === 'Home' && o.getGoal() < 0) return;
-      e.preventDefault();
-      jumping = true;
-      o.goTo(e.key === 'Home' ? 0 : o.last);
-      return;
-    }
     let dir = 0;
     if (e.key === ' ') {
       if (el?.closest('button, summary')) return;
       dir = e.shiftKey ? -1 : 1;
-    } else if (e.key === 'ArrowDown' || e.key === 'PageDown') dir = 1;
-    else if (e.key === 'ArrowUp' || e.key === 'PageUp') dir = -1;
-    if (dir === 0 || isFree(dir)) return;
+    } else if (['ArrowDown', 'PageDown', 'End'].includes(e.key)) dir = 1;
+    else if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) dir = -1;
+    if (dir === 0 || isPage(dir)) return;
     e.preventDefault();
-    // 押しっぱなしでは進めない
-    if (e.repeat || shouldDrop(dir)) return;
-    const to = neighbour(dir);
-    if (to !== undefined) o.goTo(to);
-  };
-
-  // ---- 取り消せない入力の受け皿 ----
-  // 慣性中のスワイプなど、取り消せない入力でカメラの隣の場所より先へ進んだら、隣の場所へ戻す。
-  // ヘッダーのリンクや戻る／進むで離れた場所へ移るときは対象外
-  let jumping = false;
-  const allowJump = () => {
-    jumping = true;
-  };
-  const onScroll = () => {
-    const g = Math.max(0, o.getGoal());
-    if (o.reduceMotion || !o.isActive()) return;
-    const c = o.getCamera();
-    if (jumping) {
-      if (Math.abs(g - c) < ARRIVED) jumping = false;
+    if (e.repeat) return;
+    if (e.key === 'Home' || e.key === 'End') {
+      o.goTo(dir > 0 ? last : 0);
       return;
     }
-    // 書いていた勢いは、看板の前で止める
-    const max = fromWriting && performance.now() - wheelAt < 500 ? 0 : Math.min(o.last, Math.floor(c + ARRIVED) + 1);
-    const min = Math.max(0, Math.ceil(c - ARRIVED) - 1);
-    if (g > max + 0.02) o.goTo(max);
-    else if (g < min - 0.02) o.goTo(min);
+    // すでに同じ向きへ走っている間は、着くまで次へ進まない
+    if (rig.at !== rig.goal && Math.sign(rig.goal - rig.at) === dir && Math.abs(rig.at - Math.round(rig.at)) > NEAR) return;
+    begin();
+    rig.glideTo(dir > 0 ? max : min);
+    o.wake();
   };
 
   window.addEventListener('wheel', onWheel, { passive: false, signal });
   window.addEventListener('touchstart', onTouchStart, { passive: true, signal });
   window.addEventListener('touchmove', onTouchMove, { passive: false, signal });
+  window.addEventListener('touchend', onTouchEnd, { passive: true, signal });
+  window.addEventListener('touchcancel', onTouchEnd, { passive: true, signal });
   window.addEventListener('keydown', onKey, { signal });
-  document.addEventListener(
-    'click',
-    (e) => {
-      if (e.target instanceof Element && e.target.closest('a[href*="#"]')) allowJump();
-    },
-    { capture: true, signal },
-  );
-  window.addEventListener('hashchange', allowJump, { signal });
-  window.addEventListener('popstate', allowJump, { signal });
 
-  return { onScroll, dispose: () => ac.abort() };
+  return {
+    /** 進行中の操作をやめる（リンクなどで別の場所へ移るとき） */
+    cancel() {
+      holding = false;
+      touch = 'none';
+      spent = true;
+      clearTimeout(idle);
+    },
+    dispose() {
+      clearTimeout(idle);
+      ac.abort();
+    },
+  };
 }
