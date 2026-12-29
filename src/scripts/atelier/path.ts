@@ -5,8 +5,8 @@
 // - 位置は通る点をなめらかな曲線で結び、向きは角度（左右・上下）で補間する。
 //   見る点を曲線で結ぶと、カメラのそばを見る点が通るときに視線が急に振れるため
 // - ショットの中は「画面の景色が流れる速さ」が一定になるように割り振る（近くの物の前では小さく、遠くの物の前では大きく動く）。
-//   動き出しと止まり際のなめらかさは、時間のほう（createMover）が受け持つ
-import { ATELIER_STOPS, ATELIER_TRAVEL_SCREENS, ATELIER_WRITE_SCREENS, ROOM, SIGN, signCameraDistance } from './config';
+//   動き出しと止まり際のなめらかさは、時間のほう（createRig）が受け持つ
+import { ROOM, SIGN, signCameraDistance } from './config';
 
 export type V3 = readonly [number, number, number];
 
@@ -35,11 +35,12 @@ export interface WallBounds {
 }
 
 /**
- * 場所 i から i+1 へ、カメラを走らせる時間（秒）。前後の加速と減速に、これとは別に合わせて 0.8 秒ほどかかる。
+ * 場所 i から i+1 へ、手を離した後にカメラを走らせる時間（秒）。前後の加速と減速に、これとは別に合わせて 0.6 秒ほどかかる。
+ * 操作している間の速さの上限も、これをもとに決める。
  * 速さの調整はここで行う。
  * [看板→外観, 外観→部屋（小道を歩いて扉をくぐる）, 部屋→Works, Works→About, About→Contact]
  */
-export const SHOT_SECONDS = [1.4, 2.7, 1.1, 1.25, 1.6] as const;
+export const SHOT_SECONDS = [1.7, 2.7, 1.1, 1.25, 1.6] as const;
 
 /** 壁の作品をすべて収めるカメラの位置。作品が増えて壁の紙が増えると、そのぶん引いて見る */
 function worksView(b: WallBounds, fov: number, aspect: number, portrait: boolean): View {
@@ -85,13 +86,8 @@ function shotsFor(portrait: boolean, fov: number, aspect: number, wall: WallBoun
     : { pos: [0.6, 1.38, 1.95], look: [1.15, 1.0, door] };
 
   return [
-    // まっすぐ下がって扉と看板を見せてから、左手前へ回り込んで小屋の全体へ
-    [
-      sign,
-      { pos: [1.05, 1.75, door + (portrait ? 5.2 : 4.4)], look: [portrait ? 1.0 : 0.85, 1.95, door] },
-      { pos: [-3.2, 1.7, door + (portrait ? 9.8 : 7.8)], look: [portrait ? 0.95 : 0.8, 2.35, door] },
-      outside,
-    ],
+    // 看板を見たまま、下がりながら左手前へ回り込んで小屋の全体へ（buildPullBack で一続きの弧にする）
+    [sign, outside],
     // 庭の小道に沿って歩き、扉の正面へ出て、そのまま中へ
     [
       outside,
@@ -210,9 +206,38 @@ function buildShot(views: View[]) {
   };
 }
 
+/**
+ * 看板の前から小屋の全体への引き。通る点を結ぶと、下がる動きと回り込む動きの切り替わりが目につくため、
+ * 「見ている物・そこからの距離・回り込みの角度」の 3 つを、始めから終わりまで同時に、一定の割合で変えていく。
+ * - 距離は同じ倍率で伸ばす（近くでは少し、遠くでは大きく下がり、小さくなっていく速さが揃う）
+ * - 見ている物のずれは距離に合わせて広げる（看板が画面の中をまっすぐ滑り、行ったり来たりしない）
+ */
+function buildPullBack([from, to]: View[]) {
+  const d = to.pos.map((v, i) => v - to.look[i]);
+  const dist0 = from.pos[2] - from.look[2];
+  const dist1 = Math.hypot(d[0], d[1], d[2]);
+  const around = Math.atan2(d[0], d[2]);
+  const rise = Math.asin(d[1] / dist1);
+  return (f: number, out: Pose) => {
+    const u = Math.min(1, Math.max(0, f));
+    const dist = dist0 * (dist1 / dist0) ** u;
+    const shift = (u * dist) / dist1;
+    // 筆の文字（正面向きの平らな絵）が看板と入れ替わる間はほぼ正面のまま下がり、そこから徐々に回り込む
+    const turn = (u < 0.5 ? u * u : u - 0.25) / 0.75;
+    const a = around * turn;
+    const e = rise * turn;
+    out.x = from.look[0] + (to.look[0] - from.look[0]) * shift + dist * Math.sin(a) * Math.cos(e);
+    out.y = from.look[1] + (to.look[1] - from.look[1]) * shift + dist * Math.sin(e);
+    out.z = from.look[2] + (to.look[2] - from.look[2]) * shift + dist * Math.cos(a) * Math.cos(e);
+    out.yaw = -a;
+    out.pitch = -e;
+    return out;
+  };
+}
+
 /** 道順の位置（0→場所の数-1、小数）から、カメラの姿勢を求める */
 export function buildRoute(portrait: boolean, fov: number, aspect: number, wall: WallBounds) {
-  const shots = shotsFor(portrait, fov, aspect, wall).map(buildShot);
+  const shots = shotsFor(portrait, fov, aspect, wall).map((views, i) => (i === 0 ? buildPullBack(views) : buildShot(views)));
   return (s: number, out: Pose) => {
     const i = Math.min(shots.length - 1, Math.max(0, Math.floor(s)));
     return shots[i](s - i, out);
@@ -221,62 +246,89 @@ export function buildRoute(portrait: boolean, fov: number, aspect: number, wall:
 
 // ---- 時間の動き ----
 
-/** 動き出しと止まり際のやわらかさ。大きいほどきびきび動く */
-const EASE_OMEGA = 5.8;
-/** この近さ（道順の割合）まで着いたら、次のショットへ移ってよい。続けて送っても、場所ごとにいったん落ち着く */
-const LAND = 0.04;
+/** 操作への付いてきやすさ。大きいほど、指やホイールにぴったり付く（遅れは約 2 / 値 秒） */
+const FOLLOW_OMEGA = 11;
+/** 操作している間の速さの上限（手を離した後の速さの何倍か）。どんなに速く動かしても、これ以上は速くしない */
+const DRAG_LIMIT = 1.7;
+/** 止まり際。残りの道のりの何倍/秒で近づくか。小さいほど手前からゆっくり止まる */
+const LAND_RATE = 5;
 
 /**
- * カメラの位置（道順の割合）を、目標へ動かす。
- * 目標へ一定の速さで進む点を置き、それを臨界減衰のばねで追う。走っている間は一定の速さで、動き出しと止まり際だけがやわらかくなる。
- * 目標が途中で変わっても（引き返しても）速さは途切れず、一定の速さを超えることもない
+ * カメラの位置（道順の割合）を動かす。操作は「行き先の点（goal）」を動かし、カメラはそれを臨界減衰のばねで追う。
+ * - drag: 操作の量だけ goal を動かす。goal はカメラから一定以上離れないので、速すぎる操作のぶんは捨てられ、
+ *   カメラが後から追いつこうと走り続けることも、逆へ戻したときに遅れることもない
+ * - glideTo: 手を離した後、いまの速さから続けて場所まで進み、ゆっくり止まる
  */
-export function createMover(start: number) {
-  let lead = start;
+export function createRig(start: number) {
   let at = start;
   let vel = 0;
+  let goal = start;
+  let target: number | undefined;
+  let glide = 0;
+  const speedFrom = (s: number, dir: number) => {
+    const i = dir > 0 ? Math.floor(s + 1e-6) : Math.ceil(s - 1e-6) - 1;
+    return 1 / SHOT_SECONDS[Math.min(SHOT_SECONDS.length - 1, Math.max(0, i))];
+  };
   return {
     get at() {
       return at;
     },
+    get goal() {
+      return goal;
+    },
+    get velocity() {
+      return vel;
+    },
+    /** 向かっている場所（操作している間は undefined） */
+    get target() {
+      return target;
+    },
     get moving() {
-      return vel !== 0;
+      return vel !== 0 || at !== goal || (target !== undefined && goal !== target);
+    },
+    /** 場所にほぼ着いたか */
+    get settled() {
+      return Math.abs(at - goal) < 0.03 && (target === undefined || goal === target);
     },
     jump(to: number) {
-      lead = at = to;
-      vel = 0;
+      at = goal = to;
+      vel = glide = 0;
+      target = undefined;
     },
-    step(target: number, dt: number) {
-      let rest = dt;
-      while (rest > 1e-9 && lead !== target) {
-        const dir = Math.sign(target - lead);
-        // 場所の上では、カメラ自身が着くまで待ってから次のショットへ進む
-        if (Number.isInteger(lead) && (at - lead) * dir < -LAND) break;
-        const seg = dir > 0 ? Math.floor(lead) : Math.ceil(lead) - 1;
-        const bound = dir > 0 ? Math.min(target, seg + 1) : Math.max(target, seg);
-        const speed = 1 / SHOT_SECONDS[Math.min(SHOT_SECONDS.length - 1, Math.max(0, seg))];
-        const need = Math.abs(bound - lead) / speed;
-        if (need > rest) {
-          lead += dir * speed * rest;
-          break;
-        }
-        lead = bound;
-        rest -= need;
+    drag(delta: number, min: number, max: number) {
+      target = undefined;
+      const reach = (2 * DRAG_LIMIT * speedFrom(at, Math.sign(delta))) / FOLLOW_OMEGA;
+      const next = Math.min(at + reach, Math.max(at - reach, goal + delta));
+      goal = Math.min(max, Math.max(min, next));
+    },
+    glideTo(to: number) {
+      target = to;
+      glide = Math.max(0, vel * Math.sign(to - goal));
+    },
+    step(dt: number) {
+      if (target !== undefined && goal !== target) {
+        const dir = Math.sign(target - goal);
+        const cruise = speedFrom(goal, dir);
+        const left = Math.abs(target - goal);
+        glide += (cruise - glide) * (1 - Math.exp(-7 * dt));
+        glide = Math.min(glide, LAND_RATE * left + 0.12 * cruise);
+        goal = left <= glide * dt ? target : goal + dir * glide * dt;
       }
-      // 臨界減衰のばね（その刻みの間は lead が動かないとして厳密に解く）
-      const e = at - lead;
-      const k = Math.exp(-EASE_OMEGA * dt);
-      const c = vel + EASE_OMEGA * e;
-      at = lead + (e + c * dt) * k;
-      vel = (vel - EASE_OMEGA * c * dt) * k;
-      if (lead === target && Math.abs(at - target) < 1e-4 && Math.abs(vel) < 1e-3) {
-        at = target;
+      // 臨界減衰のばね（その刻みの間は goal が動かないとして厳密に解く）
+      const e = at - goal;
+      const k = Math.exp(-FOLLOW_OMEGA * dt);
+      const c = vel + FOLLOW_OMEGA * e;
+      at = goal + (e + c * dt) * k;
+      vel = (vel - FOLLOW_OMEGA * c * dt) * k;
+      if (Math.abs(at - goal) < 1e-4 && Math.abs(vel) < 1e-3 && (target === undefined || goal === target)) {
+        at = goal;
         vel = 0;
       }
       return at;
     },
   };
 }
+export type Rig = ReturnType<typeof createRig>;
 
 // ---- 文字の枠 ----
 
@@ -287,18 +339,4 @@ export function panelNearness(s: number, i: number) {
   const shot = s < i ? i - 1 : i;
   const seconds = SHOT_SECONDS[Math.min(SHOT_SECONDS.length - 1, Math.max(0, shot))];
   return Math.min(1, Math.max(0, 1 - (Math.abs(s - i) * seconds) / PANEL_SECONDS));
-}
-
-// ---- スクロール量と道順の対応 ----
-
-const LAST = ATELIER_STOPS.length - 1;
-/** スクロール量（道のり 0 からの、画面の高さの何倍か）→ 道順の位置（0→場所の数-1、小数）。指の動きにそのまま比例させる。筆で書く区間では負の値 */
-export function paramAtScreens(screens: number) {
-  let y = screens - ATELIER_WRITE_SCREENS;
-  if (y <= 0) return y;
-  for (let i = 0; i < LAST; i++) {
-    if (y < ATELIER_TRAVEL_SCREENS[i]) return i + y / ATELIER_TRAVEL_SCREENS[i];
-    y -= ATELIER_TRAVEL_SCREENS[i];
-  }
-  return LAST;
 }
