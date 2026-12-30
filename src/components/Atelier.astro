@@ -22,8 +22,6 @@ const pinnedWorksJson = JSON.stringify(
 );
 // 文字の枠に載せるのは新しい順に3件まで（すべての作品は壁に並び、一覧は Works ページで見られる）
 const recent = getRecentWorks(3);
-// 案内の板の形。扉の横の看板と同じ、四隅が丸く欠けた板
-const SIGN_PATH = 'M13 2H143A11 11 0 0 0 154 13V67A11 11 0 0 0 143 78H13A11 11 0 0 0 2 67V13A11 11 0 0 0 13 2Z';
 ---
 
 <div class="atelier" data-atelier data-works={pinnedWorksJson}>
@@ -40,7 +38,7 @@ const SIGN_PATH = 'M13 2H143A11 11 0 0 0 154 13V67A11 11 0 0 0 143 78H13A11 11 0
   </div>
 
   <!-- 小屋の扉。押すと中へ入る。3D の扉の位置に重ねる。
-       押せることは、小道のわきの立て札・扉のすき間からもれる灯り・漂う光の粒という、この場所にありそうな物だけで知らせる -->
+       押せることは、扉の上の手描き風の吹き出し・扉のすき間からもれる灯り・漂う光の粒で知らせる -->
   <button class="atelier__door" type="button" data-door aria-label="扉を開けて中に入る">
     <svg class="atelier__door-spill" aria-hidden="true">
       <defs>
@@ -54,30 +52,12 @@ const SIGN_PATH = 'M13 2H143A11 11 0 0 0 154 13V67A11 11 0 0 0 143 78H13A11 11 0
     <span class="atelier__door-motes" aria-hidden="true">
       {Array.from({ length: 7 }, (_, i) => <i style={`--n: ${i}`}></i>)}
     </span>
-    <span class="atelier__door-sign" aria-hidden="true">
-      <svg viewBox="0 0 156 128">
-        <defs>
-          <linearGradient id="door-sign-face" x1="0" y1="0" x2="0.3" y2="1">
-            <stop offset="0" stop-color="#f6ecda"></stop>
-            <stop offset="1" stop-color="#e3d5bb"></stop>
-          </linearGradient>
-          <linearGradient id="door-sign-post">
-            <stop offset="0" stop-color="#8d6c4e"></stop>
-            <stop offset="1" stop-color="#553c29"></stop>
-          </linearGradient>
-          <radialGradient id="door-sign-shade">
-            <stop offset="0" stop-color="#1c2408" stop-opacity="0.6"></stop>
-            <stop offset="1" stop-color="#1c2408" stop-opacity="0"></stop>
-          </radialGradient>
-        </defs>
-        <ellipse cx="86" cy="125" rx="34" ry="5" fill="url(#door-sign-shade)"></ellipse>
-        <path fill="url(#door-sign-post)" d="M73 70H83V124L81 126L78 123L75 126L73 124Z"></path>
-        <path fill="#8a7458" transform="translate(1.6 2.4)" d={SIGN_PATH}></path>
-        <path fill="url(#door-sign-face)" d={SIGN_PATH}></path>
-        <path class="atelier__door-line" d="M19 6.5H137A14 14 0 0 0 149.5 19V61A14 14 0 0 0 137 73.5H19A14 14 0 0 0 6.5 61V19A14 14 0 0 0 19 6.5Z"></path>
-        <text class="atelier__door-script" x="78" y="43">Come in</text>
-        <text class="atelier__door-caps atelier__door-caps--mouse" x="79" y="62">CLICK THE DOOR</text>
-        <text class="atelier__door-caps atelier__door-caps--touch" x="79" y="62">TAP THE DOOR</text>
+    <span class="atelier__door-bubble" aria-hidden="true">
+      <!-- 筆で描いたような、少しゆがんだ輪郭 -->
+      <svg viewBox="0 0 176 74">
+        <path class="atelier__door-bubble-paper" d="M24 5.5C58 2.5 121 2 151 4.5C166 6 172.5 14 173 28C173.5 43 167 52 151 53.5C133 55 114 54.5 98 55C95.5 61 92 66.5 86.5 71.5C86 65.5 84.5 60 81 55.5C61 56 41 55.5 25 54C9 52.5 2.5 44 3 29.5C3.5 14 9 7 24 5.5Z"></path>
+        <text class="atelier__door-label--mouse" x="88" y="37">Click the door</text>
+        <text class="atelier__door-label--touch" x="88" y="37">Tap the door</text>
       </svg>
     </span>
   </button>
@@ -353,13 +333,9 @@ const SIGN_PATH = 'M13 2H143A11 11 0 0 0 154 13V67A11 11 0 0 0 143 78H13A11 11 0
     doorBtn.style.height = `${(y1 - y0 + DOOR_PAD * 2).toFixed(1)}px`;
     const local = (i: number) => [c[i * 2] - left, c[i * 2 + 1] - top];
     const px = (v: number) => `${v.toFixed(1)}px`;
-    const [postX, postY] = local(8);
-    // 幅の狭い画面でも、札が端で切れないようにする
-    const postMax = document.documentElement.clientWidth - 76 - left;
-    doorBtn.style.setProperty('--post-x', px(Math.min(postX, postMax)));
-    doorBtn.style.setProperty('--post-y', px(postY));
-    // 立て札の傾きは、扉の上の辺（正面の壁の水平線）の見え方に合わせる
-    doorBtn.style.setProperty('--slant', `${((Math.atan2(c[3] - c[1], c[2] - c[0]) * 180) / Math.PI).toFixed(2)}deg`);
+    // 吹き出しの先は、扉の上の辺の中央
+    doorBtn.style.setProperty('--tip-x', px((c[0] + c[2]) / 2 - left));
+    doorBtn.style.setProperty('--tip-y', px((c[1] + c[3]) / 2 - top));
     // 光の粒は、扉の開いた側のすき間から出る
     const [gapX, gapY] = local(2);
     doorBtn.style.setProperty('--gap-x', px(gapX - (x1 - x0) * 0.12));
@@ -367,7 +343,7 @@ const SIGN_PATH = 'M13 2H143A11 11 0 0 0 154 13V67A11 11 0 0 0 143 78H13A11 11 0
     doorBtn.style.setProperty('--door-h', px(y1 - y0));
     doorSpill?.setAttribute('points', [4, 5, 6, 7].map((i) => local(i).map((v) => v.toFixed(1)).join(',')).join(' '));
   };
-  /** スクロールで入ろうとしたとき、扉が内側へ少し動き、立て札が揺れて、扉を押すよう知らせる */
+  /** スクロールで入ろうとしたとき、扉が内側へ少し動き、吹き出しが弾んで、扉を押すよう知らせる */
   let doorPointed = false;
   let moveDoor: ((open: boolean) => void) | undefined;
   const pointDoor = (on: boolean) => {
@@ -727,9 +703,9 @@ const SIGN_PATH = 'M13 2H143A11 11 0 0 0 154 13V67A11 11 0 0 0 143 78H13A11 11 0
     touch-action: pinch-zoom;
     -webkit-tap-highlight-color: transparent;
   }
-  /* 立て札も扉と同じく押せる */
+  /* 吹き出しも扉と同じく押せる */
   :global(html.is-atelier) .atelier__door.is-active,
-  :global(html.is-atelier) .atelier__door.is-active .atelier__door-sign {
+  :global(html.is-atelier) .atelier__door.is-active .atelier__door-bubble {
     pointer-events: auto;
   }
   .atelier__door:focus-visible {
@@ -779,62 +755,56 @@ const SIGN_PATH = 'M13 2H143A11 11 0 0 0 154 13V67A11 11 0 0 0 143 78H13A11 11 0
   .atelier__door-motes i:nth-child(even) {
     --drift: 0.62;
   }
-  /* 小道のわきの立て札。色と形は扉の横の看板に揃える */
-  .atelier__door-sign {
+  /* 扉の上の吹き出し。紙と墨の色は横の看板に揃える */
+  .atelier__door-bubble {
     position: absolute;
-    left: var(--post-x);
-    top: var(--post-y);
-    width: 128px;
-    transform: translate(-50%, -97%) skewY(var(--slant));
-    transform-origin: 50% 97%;
+    left: var(--tip-x);
+    top: var(--tip-y);
+    width: 164px;
+    translate: -49% -98%;
     pointer-events: none;
   }
-  .atelier__door-sign svg {
+  .atelier__door-bubble svg {
     display: block;
     width: 100%;
     overflow: visible;
-    transform-origin: 50% 97%;
-    filter: drop-shadow(2px 3px 2px rgba(30, 16, 6, 0.35));
+    transform-origin: 49% 97%;
+    filter: drop-shadow(1px 3px 3px rgba(30, 16, 6, 0.35));
+    animation: atelier-door-float 5.2s ease-in-out infinite;
   }
-  .atelier__door-line {
-    fill: none;
-    stroke: #14110f;
-    stroke-width: 1;
-    opacity: 0.8;
+  .atelier__door-bubble-paper {
+    fill: #f7eede;
+    stroke: #2a211a;
+    stroke-width: 1.7;
+    stroke-linejoin: round;
   }
-  .atelier__door-sign text {
+  .atelier__door-bubble text {
     fill: #14110f;
+    font-family: var(--font-paint);
+    font-size: 23px;
+    letter-spacing: 0.02em;
     text-anchor: middle;
   }
-  .atelier__door-script {
-    font-family: var(--font-paint);
-    font-size: 30px;
-  }
-  .atelier__door-caps {
-    font-family: 'Bodoni 72', Didot, 'Bodoni MT', 'Times New Roman', serif;
-    font-size: 10.5px;
-    letter-spacing: 0.14em;
-  }
-  .atelier__door-caps--touch {
+  .atelier__door-label--touch {
     display: none;
   }
   @media (hover: none) and (pointer: coarse) {
-    .atelier__door-caps--mouse {
+    .atelier__door-label--mouse {
       display: none;
     }
-    .atelier__door-caps--touch {
+    .atelier__door-label--touch {
       display: inline;
     }
   }
   @media (max-width: 767px) {
-    .atelier__door-sign {
-      width: 112px;
+    .atelier__door-bubble {
+      width: 146px;
     }
   }
-  .atelier__door.is-nudged .atelier__door-sign svg {
-    animation: atelier-door-swing 2.2s ease-out;
+  .atelier__door.is-nudged .atelier__door-bubble svg {
+    animation: atelier-door-bounce 2.2s ease-out;
   }
-  .atelier__door:not(.is-active) :is(.atelier__door-spill, .atelier__door-motes i) {
+  .atelier__door:not(.is-active) :is(.atelier__door-spill, .atelier__door-motes i, .atelier__door-bubble svg) {
     animation-play-state: paused;
   }
   @keyframes atelier-door-light {
@@ -869,28 +839,38 @@ const SIGN_PATH = 'M13 2H143A11 11 0 0 0 154 13V67A11 11 0 0 0 143 78H13A11 11 0
       transform: translate(calc(var(--drift, 1) * 34px), -42px);
     }
   }
-  @keyframes atelier-door-swing {
+  @keyframes atelier-door-float {
     0%,
     100% {
-      transform: rotate(0deg);
+      transform: translateY(0) rotate(-0.6deg);
+    }
+    50% {
+      transform: translateY(-3px) rotate(0.6deg);
+    }
+  }
+  @keyframes atelier-door-bounce {
+    0%,
+    100% {
+      transform: rotate(-0.6deg);
     }
     12% {
-      transform: rotate(5deg);
+      transform: translateY(-6px) rotate(4deg) scale(1.06);
     }
     32% {
-      transform: rotate(-3.6deg);
+      transform: rotate(-3deg);
     }
     52% {
-      transform: rotate(2.2deg);
+      transform: translateY(-2px) rotate(1.8deg);
     }
     74% {
-      transform: rotate(-1.2deg);
+      transform: rotate(-1deg);
     }
   }
   @media (prefers-reduced-motion: reduce) {
     .atelier__door-spill,
     .atelier__door-motes::before,
-    .atelier__door.is-nudged .atelier__door-sign svg {
+    .atelier__door-bubble svg,
+    .atelier__door.is-nudged .atelier__door-bubble svg {
       animation: none;
     }
     .atelier__door-motes i {
