@@ -68,11 +68,29 @@ const DOOR_OPEN_TO = 1.6;
 /** 小屋の全体を見ている間の、扉の開き具合。少し開けておいて入れることを伝え、指し示すともう少し開く */
 const DOOR_AJAR = 0.13;
 const DOOR_AJAR_HOVER = 0.34;
-/** その開け閉めの速さ（大きいほど速い） */
-const DOOR_AJAR_RATE = 5;
+/** その開け閉めの速さ（臨界減衰のばね。大きいほど速い）。押して中へ入るときは、歩みに合わせて開ききるまでゆっくり動かす */
+const DOOR_AJAR_RATE = 7;
+const DOOR_ENTER_RATE = 3.2;
 /** 扉の枠の内側の左右（x）と、扉の表の面（z）。cottage.py の DL・DW・HY と揃える */
 const DOOR_LEFT = -0.45;
 const DOOR_FACE_Z = ROOM.z1 + 0.08;
+/**
+ * 画面の座標にして onDoor で知らせる点（x, y, z）。
+ * 扉の四隅（左上・右上・右下・左下）、扉のすき間からの灯りが落ちる足もとの四隅（奥の左右・手前の右左）、
+ * 案内の立て札の根もと（横長の画面では踏み段の右前、縦長の画面では小道の左の芝生）
+ */
+const DOOR_POINTS: readonly (readonly [number, number, number])[] = [
+  [DOOR_LEFT, DOOR.h, DOOR_FACE_Z],
+  [DOOR_LEFT + DOOR.w, DOOR.h, DOOR_FACE_Z],
+  [DOOR_LEFT + DOOR.w, 0, DOOR_FACE_Z],
+  [DOOR_LEFT, 0, DOOR_FACE_Z],
+  [0.18, -0.025, DOOR_FACE_Z],
+  [DOOR_LEFT + DOOR.w, -0.025, DOOR_FACE_Z],
+  [1.15, -0.4, 4.1],
+  [0.05, -0.4, 4.1],
+  [2.05, -0.42, 4.9],
+];
+const SIGNPOST_PORTRAIT = [-4.85, -0.42, 8.35] as const;
 /** 扉の正面のこの距離まで来たら、横の木などが画面に入らないので、中を見せる描き方に切り替える */
 const INSIDE_VIEW_FROM = 2.6;
 
@@ -106,10 +124,10 @@ export interface AtelierOptions {
    */
   onSign?: (rect: ScreenRect, param: number, ready: boolean) => void;
   /**
-   * 扉の四隅（左上・右上・右下・左下の x, y。CSS px）と、扉の前にいる度合い（0→1）。扉の前にいる間、動くたびに知らせる。
-   * 押せる範囲と光る縁を、3D の扉に重ねるのに使う
+   * 扉まわりの点（DOOR_POINTS の順に x, y。CSS px）と、扉の前にいる度合い（0→1）。扉の前にいる間、動くたびに知らせる。
+   * 押せる範囲・案内の板・灯りを、3D の扉に重ねるのに使う
    */
-  onDoor?: (corners: readonly number[], near: number) => void;
+  onDoor?: (points: readonly number[], near: number) => void;
   /** 扉の前で、スクロールで先へ進もうとした */
   onDoorBlocked?: () => void;
   works: PinnedWork[];
@@ -515,10 +533,12 @@ export function startAtelier(opts: AtelierOptions) {
   const right = new Vector3();
   const up = new Vector3();
   const corner = new Vector3();
-  const doorCorners: number[] = new Array(8).fill(0);
+  const doorPoints: number[] = new Array(DOOR_POINTS.length * 2).fill(0);
   let doorNear = 0;
   let doorHover = false;
   let ajar = 0;
+  let ajarVel = 0;
+  let doorOpen = 0;
   const signRect: ScreenRect = { x: 0, y: 0, w: 0, h: 0 };
   // ---- 描く前の準備（warm） ----
   // シェーダーの準備・画像の GPU への転送・映り込みの写し取りは、1 回ごとに画面が止まりうる。
@@ -743,11 +763,25 @@ export function startAtelier(opts: AtelierOptions) {
     panYaw += (panTargetYaw - panYaw) * (1 - Math.exp(-dt * panFollow));
     if (Math.abs(panTargetYaw - panYaw) < 1e-4) panYaw = panTargetYaw;
 
-    // 扉は、小屋の全体が見えたら少し開く。中へ入る間は、近づいて開ききるまでそのまま
-    const ajarTo = cur < OUTSIDE - 0.15 || cur >= ROOM_STOP ? 0 : doorHover || cur > OUTSIDE + 0.01 ? DOOR_AJAR_HOVER : DOOR_AJAR;
+    // 扉は、小屋の全体が見えたら少し開き、指し示すともう少し開く。押したら、そこから閉じずにそのまま開ききる
+    const entering = rig.target === ROOM_STOP && cur < ROOM_STOP;
+    const ajarTo = entering || cur >= ROOM_STOP ? 1 : cur < OUTSIDE - 0.15 ? 0 : doorHover ? DOOR_AJAR_HOVER : DOOR_AJAR;
     const prevAjar = ajar;
-    ajar = opts.reduceMotion ? ajarTo : ajar + (ajarTo - ajar) * (1 - Math.exp(-dt * DOOR_AJAR_RATE));
-    if (Math.abs(ajarTo - ajar) < 1e-3) ajar = ajarTo;
+    if (opts.reduceMotion || cur >= ROOM_STOP) {
+      ajar = ajarTo;
+      ajarVel = 0;
+    } else {
+      const w = entering ? DOOR_ENTER_RATE : DOOR_AJAR_RATE;
+      const e = ajar - ajarTo;
+      const k = Math.exp(-w * dt);
+      const c = ajarVel + w * e;
+      ajar = ajarTo + (e + c * dt) * k;
+      ajarVel = (ajarVel - w * c * dt) * k;
+      if (Math.abs(ajarTo - ajar) < 1e-3 && Math.abs(ajarVel) < 1e-2) {
+        ajar = ajarTo;
+        ajarVel = 0;
+      }
+    }
 
     const readyNow = ready;
     const swayMoved = swayAmt > 0 && (Math.abs(sway.x - sx) > 1e-4 || Math.abs(sway.y - sy) > 1e-4);
@@ -761,7 +795,8 @@ export function startAtelier(opts: AtelierOptions) {
       route(cur, pose);
       // 外の道のりでは、看板の前（扉のすぐ横）を通り過ぎるまで扉は閉じたまま
       const toDoor = cur < OUTSIDE ? Infinity : pose.z - ROOM.z1;
-      atelier.setDoor(Math.max(ajar, smooth(clamp01((DOOR_OPEN_FROM - toDoor) / (DOOR_OPEN_FROM - DOOR_OPEN_TO)))));
+      doorOpen = Math.max(ajar, smooth(clamp01((DOOR_OPEN_FROM - toDoor) / (DOOR_OPEN_FROM - DOOR_OPEN_TO))));
+      atelier.setDoor(doorOpen);
       // 部屋の全体が見える場所（room）まで来たら外観は隠す（窓の外は写真の板が見せる）。
       // それより手前では、足もとに扉の敷居や外の床が見えるので残しておく。
       // 逆に扉をくぐるまでは、窓の外の大きな写真の板（約 17m×11m）を隠して描く量を減らす
@@ -817,12 +852,13 @@ export function startAtelier(opts: AtelierOptions) {
       if ((near > 0 && needRender) || near !== doorNear) {
         doorNear = near;
         camera.updateMatrixWorld();
-        for (let i = 0; i < 4; i++) {
-          corner.set(DOOR_LEFT + (i === 1 || i === 2 ? DOOR.w : 0), i < 2 ? DOOR.h : 0, DOOR_FACE_Z).project(camera);
-          doorCorners[i * 2] = ((corner.x + 1) / 2) * sizeW;
-          doorCorners[i * 2 + 1] = ((1 - corner.y) / 2) * sizeH;
+        for (let i = 0; i < DOOR_POINTS.length; i++) {
+          const p = i === DOOR_POINTS.length - 1 && isPortraitViewport(sizeW, sizeH) ? SIGNPOST_PORTRAIT : DOOR_POINTS[i];
+          corner.set(p[0], p[1], p[2]).project(camera);
+          doorPoints[i * 2] = ((corner.x + 1) / 2) * sizeW;
+          doorPoints[i * 2 + 1] = ((1 - corner.y) / 2) * sizeH;
         }
-        opts.onDoor(doorCorners, near);
+        opts.onDoor(doorPoints, near);
       }
     }
     if (hidden() && (stale || envStale)) void warm();
@@ -883,6 +919,10 @@ export function startAtelier(opts: AtelierOptions) {
     },
     get param() {
       return cur;
+    },
+    /** 扉の開き具合（0→1。確認用） */
+    get doorOpen() {
+      return doorOpen;
     },
     dispose() {
       disposed = true;
