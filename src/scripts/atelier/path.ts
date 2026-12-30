@@ -40,7 +40,7 @@ export interface WallBounds {
  * 速さの調整はここで行う。
  * [看板→外観, 外観→部屋（小道を歩いて扉をくぐる）, 部屋→Works, Works→About, About→Contact]
  */
-export const SHOT_SECONDS = [1.7, 2.7, 1.1, 1.25, 1.6] as const;
+export const SHOT_SECONDS = [2.6, 2.7, 1.1, 1.25, 1.6] as const;
 
 /** 壁の作品をすべて収めるカメラの位置。作品が増えて壁の紙が増えると、そのぶん引いて見る */
 function worksView(b: WallBounds, fov: number, aspect: number, portrait: boolean): View {
