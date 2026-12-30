@@ -18,9 +18,6 @@ export const SIGN = {
   h: (SIGN_W * LOGO.h) / LOGO.w,
 } as const;
 
-/** 筆でロゴと看板の枠を書くためのスクロール区間（画面の高さの何倍か） */
-export const ATELIER_WRITE_SCREENS = 2.15;
-
 /**
  * カメラが止まる場所の定義。
  * index と id をここで一元管理し、リンク（/#about など）の行き先とカメラの道順（path.ts の shotsFor）を自動で揃える。
@@ -81,8 +78,9 @@ export function signCameraDistance(fovDeg: number, aspect: number): number {
 /**
  * 最初の場所（signStop, cur=0）での看板ロゴ枠の画面座標（CSS px）。
  * Three.js の PerspectiveCamera 投影と完全に一致するため、Three.js の読み込み完了を待たずにオープニングの筆描きを始められる。
+ * visibleH は、ブラウザの下のバーに隠れずに見えている高さ。看板はその中央に置く（index.ts の viewShift と揃える）。
  */
-export function initialSignRect(width: number, height: number): ScreenRect {
+export function initialSignRect(width: number, height: number, visibleH = height): ScreenRect {
   const aspect = width / Math.max(1, height);
   const fov = cameraFovFor(width, height);
   const tanV = Math.tan(((fov / 2) * Math.PI) / 180);
@@ -92,7 +90,7 @@ export function initialSignRect(width: number, height: number): ScreenRect {
   const h = (SIGN.h / (2 * d * tanV)) * height;
   return {
     x: (width - w) / 2,
-    y: (height - h) / 2,
+    y: (visibleH - h) / 2,
     w,
     h,
   };
