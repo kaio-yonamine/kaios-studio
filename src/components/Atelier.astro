@@ -108,7 +108,7 @@ const recent = getRecentWorks(3);
     webglAvailable,
     type ScreenRect,
   } from '../scripts/atelier/config';
-  import { createInkRenderer } from '../scripts/atelier/ink';
+  import { SCRIPT_END, createInkRenderer } from '../scripts/atelier/ink';
   import type { PinnedWork } from '../scripts/atelier/scene';
 
   const root = document.documentElement;
@@ -153,9 +153,9 @@ const recent = getRecentWorks(3);
   /** 筆が追いつく速さ。95% まで進む時間は約 4.7 / 値 秒 */
   const INK_OMEGA = 11;
   /** 筆の速さの上限（1 秒あたりの割合）。一気にスクロールしても、書いている様子が見えるようにする */
-  const INK_MAX_SPEED = 0.65;
-  /** これ以上書けたら、カメラが看板から離れてよい */
-  const INK_DONE = 0.998;
+  const INK_MAX_SPEED = 0.725;
+  /** これ以上書けたら、カメラが看板から離れてよい（枠は 0.98 で描き終わる。残りの追いつきは待たない） */
+  const INK_DONE = 0.985;
   let inkAt = 0;
   let inkVel = 0;
   let inkRaf = 0;
@@ -164,7 +164,7 @@ const recent = getRecentWorks(3);
   /** カメラの位置（0 が看板の前）。離れている間は、文字は書き終えた形のままにする */
   let cameraParam = 0;
   /** 筆が書き終わったときに、待っているカメラを起こす */
-  let wakeCamera: (() => void) | undefined;
+  let onWritten: (() => void) | undefined;
 
   /** 白く溶けて切り替わっている間か。この間は筆を動かさない（スクロール位置が先に変わり、文字が一瞬書かれて見えるため） */
   let cutting = false;
@@ -191,7 +191,7 @@ const recent = getRecentWorks(3);
     }
     ink?.draw(inkAt);
     if (inkAt !== from) inkMovedAt = now;
-    if (from < INK_DONE && inkAt >= INK_DONE) wakeCamera?.();
+    if (from < INK_DONE && inkAt >= INK_DONE) onWritten?.();
     if (!settled) inkRaf = requestAnimationFrame(inkFrame);
   };
   const wakeInk = () => {
@@ -199,8 +199,8 @@ const recent = getRecentWorks(3);
     inkLast = performance.now();
     inkRaf = requestAnimationFrame(inkFrame);
   };
-  /** 筆が動いている最中か。この間は 3D の準備（画像の転送など、画面が止まる処理）を進めない */
-  const inkBusy = () => inkAt < INK_DONE && performance.now() - inkMovedAt < 150;
+  /** 筆で Kaio's を書いている最中か。この間は 3D の準備（画像の転送など、画面が止まる処理）を進めない */
+  const inkBusy = () => inkAt < SCRIPT_END && performance.now() - inkMovedAt < 150;
   const inkRest = async () => {
     while (inkBusy()) await new Promise((r) => setTimeout(r, 50));
   };
@@ -393,7 +393,9 @@ const recent = getRecentWorks(3);
           cutEl.style.visibility = v > 0 ? 'visible' : 'hidden';
         },
       });
-      wakeCamera = atelier.renderNow;
+      onWritten = atelier.leaveSign;
+      // 3D の読み込みより先に書き終えていたとき
+      if (initial === 0 && !reduceMotion && inkAt >= INK_DONE) onWritten();
       // ヘッダーの /#about などと、ブラウザの「戻る／進む」
       const followLink = () => {
         const i = stopFromHistory() ?? stopFromHash();
