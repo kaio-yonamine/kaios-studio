@@ -71,6 +71,7 @@ const isCurrent = (href: string) => href.startsWith('/') && !href.includes('#') 
     nav.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('a')) setOpen(false);
     });
+    header.querySelector('.site-header__logo')?.addEventListener('click', () => setOpen(false));
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && header.classList.contains('is-open')) {
         setOpen(false);

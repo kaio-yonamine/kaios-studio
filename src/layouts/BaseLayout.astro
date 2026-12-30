@@ -49,6 +49,7 @@ const themeColor = painted ? SITE.themeColor.painted : SITE.themeColor.default;
     <script is:inline>
       document.documentElement.classList.add('js');
     </script>
+    <slot name="head" />
   </head>
   <body>
     <slot />
