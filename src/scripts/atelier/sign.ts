@@ -33,6 +33,26 @@ export function boardHalfPath(cx: number, cy: number, k: number, inset: number, 
   ].join('');
 }
 
+/** 板の輪郭の点の並び（m。中心が原点、y は上が +。左回り） */
+export function boardOutline(arcSteps = 24): [number, number][] {
+  const { w, h, notch } = SIGN_BOARD;
+  const out: [number, number][] = [];
+  // 角を中心とする、内側へ欠けた弧を 4 つ（右上→左上→左下→右下）つなぐ
+  const corners = [
+    [1, 1, 1.5],
+    [-1, 1, 0],
+    [-1, -1, 0.5],
+    [1, -1, 1],
+  ] as const;
+  for (const [sx, sy, from] of corners) {
+    for (let i = 0; i <= arcSteps; i++) {
+      const a = (from - (0.5 * i) / arcSteps) * Math.PI;
+      out.push([(sx * w) / 2 + Math.cos(a) * notch, (sy * h) / 2 + Math.sin(a) * notch]);
+    }
+  }
+  return out;
+}
+
 /** boardHalfPath の正確な道のり（1m あたり k の座標系での長さ）を幾何学的に求める */
 export function boardHalfLength(k: number, inset: number): number {
   const { w, h, notch } = SIGN_BOARD;
