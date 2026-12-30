@@ -52,8 +52,8 @@ interface CompiledChunk {
   start: number;
 }
 
-interface CompiledBoardHalf {
-  kind: 0 | 1;
+interface CompiledBoardLine {
+  range: readonly [number, number];
   path: Path2D;
   len: number;
   strokeWidth: number;
@@ -87,18 +87,17 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
     }
   }
 
-  const boardHalves: CompiledBoardHalf[] = ([0, SIGN_BOARD.lineInset] as const).flatMap((inset, idx) => {
-    const kind = (idx === 0 ? 0 : 1) as 0 | 1;
-    const len = boardHalfLength(K, inset);
-    const strokeWidth = kind === 1 ? SIGN_BOARD.lineWidth * K : 1.6;
-    const opacity = kind === 1 ? 0.85 : 0.55;
-    return ([1, -1] as const).map((side) => ({
-      kind,
-      path: new Path2D(boardHalfPath(LOGO.w / 2, LOGO.h / 2, K, inset, side)),
-      len,
-      strokeWidth,
-      opacity,
-    }));
+  const boardLines: CompiledBoardLine[] = ([0, SIGN_BOARD.lineInset] as const).map((inset, idx) => {
+    // 左右の半周は 1 本の線としてまとめて描く（別々に描くと、上下の中央の重なりだけ濃い点になる）
+    const path = new Path2D();
+    for (const side of [1, -1] as const) path.addPath(new Path2D(boardHalfPath(LOGO.w / 2, LOGO.h / 2, K, inset, side)));
+    return {
+      range: BOARD_RANGES[idx],
+      path,
+      len: boardHalfLength(K, inset),
+      strokeWidth: idx === 1 ? SIGN_BOARD.lineWidth * K : 1.6,
+      opacity: idx === 1 ? 0.85 : 0.55,
+    };
   });
 
   const { x0, x1, y: ruleY, h: ruleH, peak } = LOGO.rule;
@@ -229,9 +228,9 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
     ctx.strokeStyle = LOGO_INK;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (let i = 0; i < boardHalves.length; i++) {
-      const b = boardHalves[i];
-      const [start, end] = BOARD_RANGES[b.kind];
+    for (let i = 0; i < boardLines.length; i++) {
+      const b = boardLines[i];
+      const [start, end] = b.range;
       const bf = smooth(clamp01((v - start) / (end - start)));
       if (bf <= 0) continue;
       ctx.save();

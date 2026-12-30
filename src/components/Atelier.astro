@@ -199,8 +199,11 @@ const recent = getRecentWorks(3);
     inkLast = performance.now();
     inkRaf = requestAnimationFrame(inkFrame);
   };
-  /** 筆で Kaio's を書いている最中か。この間は 3D の準備（画像の転送など、画面が止まる処理）を進めない */
-  const inkBusy = () => inkAt < SCRIPT_END && performance.now() - inkMovedAt < 150;
+  /**
+   * 筆が動いている最中か。この間は 3D の準備（画像の転送など、画面が止まる処理）を進めない。
+   * 画面をほとんど止めない準備（light）は、Kaio's を書き終えたら進めてよい
+   */
+  const inkBusy = (light = false) => inkAt < (light ? SCRIPT_END : INK_DONE) && performance.now() - inkMovedAt < 150;
   const inkRest = async () => {
     while (inkBusy()) await new Promise((r) => setTimeout(r, 50));
   };
@@ -393,9 +396,7 @@ const recent = getRecentWorks(3);
           cutEl.style.visibility = v > 0 ? 'visible' : 'hidden';
         },
       });
-      onWritten = atelier.leaveSign;
-      // 3D の読み込みより先に書き終えていたとき
-      if (initial === 0 && !reduceMotion && inkAt >= INK_DONE) onWritten();
+      onWritten = atelier.wake;
       // ヘッダーの /#about などと、ブラウザの「戻る／進む」
       const followLink = () => {
         const i = stopFromHistory() ?? stopFromHash();

@@ -100,8 +100,11 @@ export interface AtelierOptions {
   onStop?: (index: number, nearness: readonly number[]) => void;
   /** 外観と室内が読み込めたとき */
   onIntroDone?: () => void;
-  /** 筆が動いている最中か。この間は、画面が止まりうる 3D の準備を進めない */
-  isBusy?: () => boolean;
+  /**
+   * 筆が動いている最中か。この間は、画面が止まりうる 3D の準備を進めない。
+   * light: 画面をほとんど止めない準備（シェーダーの用意）について尋ねるとき
+   */
+  isBusy?: (light: boolean) => boolean;
   /** カメラが看板の前から離れてよいか（文字を書き終えるまで false） */
   canLeaveSign?: () => boolean;
   /** 描く準備ができたとき（キャンバスを見せてよい） */
@@ -417,9 +420,9 @@ export function startAtelier(opts: AtelierOptions) {
     if (!document.hidden) invalidate();
   };
 
-  // Contact パネルが閉じたときに未反映の変更があれば再開する
+  // Contact パネルやメニューが閉じたときに再開する（カメラが動いている途中で開かれても、そこで止まったままにしない）
   const classObserver = new MutationObserver(() => {
-    if (!isOverlayBlocking() && dirty) wake();
+    if (!isOverlayBlocking()) wake();
   });
   classObserver.observe(rootEl, { attributes: true, attributeFilter: ['class'] });
 
@@ -507,6 +510,8 @@ export function startAtelier(opts: AtelierOptions) {
   warmCamera.layers.set(WARM_LAYER);
   const warmedAs = new WeakMap<Object3D, string>();
   let warming = false;
+  /** 届いた形と画像を GPU へ送っている途中か */
+  let sending = false;
   let ready = false;
 
   const hidden = () => !ready || cur < COVER_END;
@@ -515,16 +520,16 @@ export function startAtelier(opts: AtelierOptions) {
   /** 準備を続けて進めてよい時間（ms）。これを超えたら画面を描く番を譲る */
   const WARM_SLICE = 6;
   let sliceAt = 0;
-  const mustWait = () => document.hidden || isOverlayBlocking() || !!opts.isBusy?.();
+  const mustWait = (light: boolean) => document.hidden || isOverlayBlocking() || !!opts.isBusy?.(light);
   /** 画面を描く番を譲り、筆が動いている間は待つ */
-  const rest = async () => {
+  const rest = async (light = false) => {
     do await new Promise((r) => setTimeout(r, 8));
-    while (!disposed && mustWait());
+    while (!disposed && mustWait(light));
     sliceAt = performance.now();
   };
   /** 続けて準備を進める途中のひと息。軽い処理は、毎回譲らずにまとめて進める */
-  const breathe = async () => {
-    if (mustWait() || performance.now() - sliceAt >= WARM_SLICE) await rest();
+  const breathe = async (light = false) => {
+    if (mustWait(light) || performance.now() - sliceAt >= WARM_SLICE) await rest(light);
   };
 
   /** 1 つの形だけを 1 画素に描き、形と画像を GPU へ送り終える */
@@ -572,7 +577,7 @@ export function startAtelier(opts: AtelierOptions) {
     const probeLike = new WebGLRenderTarget(1, 1);
     for (const { mesh } of list) {
       for (const target of [probeLike, null]) {
-        await breathe();
+        await breathe(true);
         if (disposed || !hidden()) return;
         renderer.setRenderTarget(target);
         compiling.push(renderer.compileAsync(mesh, camera, scene));
@@ -603,7 +608,10 @@ export function startAtelier(opts: AtelierOptions) {
         const full = assetsReady;
         if (stale) {
           stale = false;
+          sending = true;
           await warmOnce();
+          sending = false;
+          if (!stale) invalidate();
         }
         await rest();
         if (disposed || !hidden()) break;
@@ -619,15 +627,20 @@ export function startAtelier(opts: AtelierOptions) {
       console.warn('[atelier] warm-up failed', err);
       if (assetsReady && !ready) markReady();
     } finally {
-      warming = false;
+      warming = sending = false;
     }
   };
   const markReady = () => {
+    // 白い画面の裏で 1 度だけ全体を描いておく。引きはじめの最初の 1 コマで画面が止まるのを防ぐ
+    renderer.render(scene, camera);
     ready = true;
     opts.onReady?.();
     invalidate();
   };
 
+  /** 引きはじめる前に、届いたばかりの画像を送り終えるのを待つ時間の上限（ms） */
+  const LEAVE_GRACE = 400;
+  let writtenAt = -1;
   let quiet = 0;
   let wasReady = false;
   let lastCursor = '';
@@ -667,7 +680,15 @@ export function startAtelier(opts: AtelierOptions) {
     cur = Math.min(STOP_COUNT - 1, Math.max(0, rig.at));
     opts.onCut?.(smooth(cut));
     const moving = rig.moving || (cutDir !== 0 && !awaitingReady());
-    nav.track(!held && cutDir === 0 && rig.settled && Math.abs(cur - Math.round(cur)) < 0.01);
+    const written = opts.canLeaveSign?.() !== false;
+    if (!written) writtenAt = -1;
+    else if (writtenAt < 0) writtenAt = now;
+    const sendingWait = hidden() && (stale || sending) && now - writtenAt < LEAVE_GRACE;
+    nav.track(
+      !held && cutDir === 0 && rig.settled && Math.abs(cur - Math.round(cur)) < 0.01,
+      !held && cutDir === 0 && !sendingWait,
+      written,
+    );
     if (!moving && Number.isInteger(cur) && cur !== restedAt) {
       restedAt = cur;
       opts.onRest?.(cur);
@@ -783,6 +804,7 @@ export function startAtelier(opts: AtelierOptions) {
 
     const stillMoving =
       dirty ||
+      (written && sendingWait) ||
       (envStale && !hidden()) ||
       moving ||
       Math.abs(panTargetYaw - panYaw) > 1e-4 ||
@@ -798,9 +820,8 @@ export function startAtelier(opts: AtelierOptions) {
   wake();
 
   const api = {
-    /** 看板の文字を書き終えた。カメラを引きはじめる */
-    leaveSign() {
-      nav.leaveSign();
+    /** 看板の文字を書き終えた。止まっている描画を起こす */
+    wake() {
       invalidate();
     },
     /** 場所 i へ移る */

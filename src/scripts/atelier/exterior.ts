@@ -19,11 +19,13 @@ import {
   MeshBasicMaterial,
   Object3D,
   OneFactor,
-  PlaneGeometry,
+  Shape,
+  ShapeGeometry,
   ShaderMaterial,
   SRGBColorSpace,
   Texture,
   TextureLoader,
+  Vector2,
   Vector3,
   ZeroFactor,
   type Scene,
@@ -33,6 +35,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LOGO, LOGO_INK } from '../../data/logo';
 import { DOOR, ROOM, SIGN } from './config';
+import { SIGN_BOARD, boardHalfPath, boardOutline } from './sign';
 import { buildGrass, GRASS_MASK_SRC } from './grass';
 import { EnvProbe, glassMaterial } from './reflection';
 import { buildForest } from './forest';
@@ -77,16 +80,35 @@ export interface Exterior {
   dispose: () => void;
 }
 
-/** 看板のロゴを描いた画像（端末に応じて解像度を調整し、モバイルの VRAM 消費を抑える） */
-// 形は LOGO（Kaio's の塗り・細い線・STUDIO）
+/** 看板の板の表の色（焼き込んだ板の平均の色） */
+const SIGN_FACE = 'rgb(247, 238, 222)';
+
+/** 看板の板の表（板の色・縁の内側の線・ロゴ）を描いた画像（端末に応じて解像度を調整し、モバイルの VRAM 消費を抑える） */
+// 焼き込んだ板の表は、線の途中に段差があり、カメラが動くと面の継ぎ目に細い筋がちらつく。
+// オープニングの筆の文字と入れ替わる所でいちばん大きく映るので、同じ形をここで描いて上に重ねる
 function signTexture(light: boolean) {
-  const W = light ? 1024 : 2048;
-  const k = W / LOGO.w;
+  const boardW = (SIGN_BOARD.w / SIGN.w) * LOGO.w;
+  const boardH = (SIGN_BOARD.h / SIGN.w) * LOGO.w;
+  const W = light ? 1248 : 2496;
+  const k = W / boardW;
   const c = document.createElement('canvas');
   c.width = W;
-  c.height = Math.round(LOGO.h * k);
+  c.height = Math.round(boardH * k);
   const ctx = c.getContext('2d')!;
+  ctx.fillStyle = SIGN_FACE;
+  ctx.fillRect(0, 0, c.width, c.height);
+  // ここから先は、ロゴの枠の左上を原点とする LOGO の座標で描く
   ctx.scale(k, k);
+  ctx.translate((boardW - LOGO.w) / 2, (boardH - LOGO.h) / 2);
+  const m = LOGO.w / SIGN.w;
+  ctx.strokeStyle = LOGO_INK;
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = SIGN_BOARD.lineWidth * m;
+  ctx.lineJoin = 'round';
+  const line = new Path2D();
+  for (const side of [1, -1] as const) line.addPath(new Path2D(boardHalfPath(LOGO.w / 2, LOGO.h / 2, m, SIGN_BOARD.lineInset, side)));
+  ctx.stroke(line);
+  ctx.globalAlpha = 1;
   ctx.fillStyle = LOGO_INK;
   ctx.fill(new Path2D(LOGO.script));
   for (const l of LOGO.letters) ctx.fill(new Path2D(l.d));
@@ -125,13 +147,24 @@ export function buildExterior(opts: {
   // 看板の文字（外観の読み込みを待たずに置く。オープニングの筆の文字はこの位置に重ねて描かれる）
   {
     const tex = track(signTexture(!!opts.light));
-    const text = new Mesh(
-      track(new PlaneGeometry(SIGN.w, SIGN.h)),
-      track(new MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false })),
+    const geo = track(new ShapeGeometry(new Shape(boardOutline().map(([x, y]) => new Vector2(x, y)))));
+    const p = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / SIGN_BOARD.w + 0.5, p.getY(i) / SIGN_BOARD.h + 0.5);
+    const face = new Mesh(
+      geo,
+      track(new MeshBasicMaterial({ map: tex, fog: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })),
     );
-    text.position.set(SIGN.x, SIGN.y, SIGN.z);
-    text.renderOrder = 1;
-    group.add(text);
+    face.position.set(SIGN.x, SIGN.y, SIGN.z);
+    // 看板の真正面では、真横を向いた壁板の側面が奥行きの誤差で板の上に細い筋として出ることがある。
+    // ここでは看板の手前に何も無いので、奥行きを比べずに最後に描く
+    face.renderOrder = 1;
+    face.onBeforeRender = (_r, _s, camera) => {
+      const { x, y, z } = camera.position;
+      const dz = z - SIGN.z;
+      face.material.depthTest = !(dz > 0 && Math.abs(x - SIGN.x) < dz * 0.6 && Math.hypot(x - SIGN.x, y - SIGN.y, dz) < 2.5);
+    };
+    group.add(face);
   }
 
   // 窓ガラスに映る景色。建物は写さず、家の前に立って見た空と森だけを写す

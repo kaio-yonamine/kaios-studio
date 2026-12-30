@@ -29,6 +29,8 @@ export interface NavigatorOptions {
 const DWELL = 700;
 /** 手を離したとき、これだけ動いていれば、その向きの場所まで進む。それより小さければ元の場所へ戻る */
 const COMMIT = 0.05;
+/** 書き終えてからの引きを、操作で止めるのに要る戻す量（px） */
+const REVERSE = 24;
 /** 1 区間ぶんのホイールの量（px） */
 const WHEEL_SPAN = 520;
 /** 1 区間ぶんの指の動き（画面の高さに対する割合） */
@@ -58,33 +60,18 @@ export function createNavigator(o: NavigatorOptions) {
   /** 着いて止まっている場所と、着いた時刻 */
   let restStop = -1;
   let restAt = 0;
-  /** 看板の文字を書き終えたところか。看板の前では止まらず、そのままカメラを引く */
-  let written = false;
-  const rested = () => restStop >= 0 && (written || performance.now() - restAt >= DWELL);
+  const rested = () => restStop >= 0 && performance.now() - restAt >= DWELL;
   /** 場所で止まっている間に始まった操作で、まだ動かせない */
   let locked = false;
-  /** 動かせない間に操作された量 */
-  let pushed = 0;
   /**
-   * 看板の前では、文字を書き終えるのを待つ間の「先へ」の操作を 1 回だけ覚えておき、止まる時間が過ぎたら進む。
-   * 待っていることが画面から分からず、操作が効かないように見えるため
+   * 書き終えた後の、看板から外観への引き。
+   * wait: まだ引いていない。書き終えて準備が済んだら（毎コマ確かめる）、操作の有無によらず引きはじめる
+   * run: 引いている。先へ進む操作は受け取らない（受け取ると、終わりかけの惰性などで速さが乱れる）。はっきり戻す操作だけで止める
+   * done: 引き終えた、または操作で止めた。看板へ戻ってきても勝手には引かない。文字を書く前まで戻ると wait に返る
    */
-  let pending = 0;
-  const forget = () => {
-    clearTimeout(pending);
-    pending = 0;
-  };
-  const queueStart = () => {
-    forget();
-    if (!o.atSign()) return;
-    if (!o.isActive() || !rested()) {
-      pending = window.setTimeout(queueStart, 60);
-      return;
-    }
-    rig.glideTo(1);
-    o.wake();
-  };
-  const isStart = (dir: number) => dir > 0 && min === 0 && max === 0;
+  let leave: 'wait' | 'run' | 'done' = rig.at > 0 ? 'done' : 'wait';
+  /** 引いている間に、戻す向きへ続けて操作された量（px） */
+  let against = 0;
   /**
    * 操作のはじめ。動ける範囲を、いる場所の両隣（途中ならその区間の両端）までにする。
    * 場所に着いて間もないときは動かさない
@@ -96,14 +83,11 @@ export function createNavigator(o: NavigatorOptions) {
     min = locked ? k : clamp(here ? k - 1 : Math.floor(rig.at), 0, last);
     max = locked ? k : clamp(here ? k + 1 : Math.ceil(rig.at), 0, last);
     origin = rig.at;
-    pushed = 0;
-    forget();
   };
   const drag = (delta: number) => {
     holding = true;
     // 指を置いたまま止まる時間が過ぎたら、そこから動かせるようにする
     if (locked && rested()) begin();
-    pushed += delta;
     rig.drag(delta, min, max);
     o.wake();
   };
@@ -111,10 +95,6 @@ export function createNavigator(o: NavigatorOptions) {
   const release = (dir: number) => {
     if (!holding) return;
     holding = false;
-    if (locked && isStart(dir) && pushed > COMMIT) {
-      queueStart();
-      return;
-    }
     const g = rig.goal;
     const d = dir || Math.sign(g - origin);
     const to = d > 0 ? Math.ceil(g - COMMIT) : d < 0 ? Math.floor(g + COMMIT) : Math.round(g);
@@ -145,7 +125,6 @@ export function createNavigator(o: NavigatorOptions) {
     wheelAt = now;
 
     if (isPage(dir)) {
-      forget();
       // 書いていた勢いのまま看板の前を飛び出さないよう、この操作の残りは使わない
       wheelDir = dir;
       spent = true;
@@ -154,6 +133,19 @@ export function createNavigator(o: NavigatorOptions) {
       return;
     }
     if (e.cancelable) e.preventDefault();
+
+    if (leave !== 'done') {
+      // 書き終えてからの引きの間（と、その準備を待つ間）。はっきり戻したときだけ、操作に返す
+      against = dir > 0 || gap > WHEEL_GAP ? 0 : against + size;
+      if (leave === 'wait' || against < REVERSE) {
+        wheelDir = 1;
+        spent = true;
+        peak = dir > 0 ? Math.max(gap > WHEEL_GAP ? 0 : peak, rate) : peak;
+        low = Infinity;
+        return;
+      }
+      leave = 'done';
+    }
 
     const again = spent && rate > 0.3 && rate > low * 2.5;
     const sustained = spent && rested() && rate >= peak * WHEEL_SUSTAIN;
@@ -212,10 +204,14 @@ export function createNavigator(o: NavigatorOptions) {
       const dy = startY - y; // 指を上へ払う（+）と先へ進む
       if (dy !== 0 && isPage(Math.sign(dy))) {
         touch = 'page';
-        forget();
         return;
       }
       if (e.cancelable) e.preventDefault();
+      // 書き終えてからの引きの間は、はっきり戻したときだけ操作に返す
+      if (leave !== 'done') {
+        if (leave === 'wait' || dy > -REVERSE) return;
+        leave = 'done';
+      }
       if (Math.hypot(dx, dy) < 8) return;
       // 横の動きは部屋の見回し（index.ts）に譲る。比率はそちらと揃える
       if (Math.abs(dx) > Math.abs(dy) * 1.15) {
@@ -277,11 +273,12 @@ export function createNavigator(o: NavigatorOptions) {
       o.goTo(dir > 0 ? last : 0);
       return;
     }
-    begin();
-    if (locked) {
-      if (isStart(dir)) queueStart();
-      return;
+    if (leave !== 'done') {
+      if (leave === 'wait' || dir > 0) return;
+      leave = 'done';
     }
+    begin();
+    if (locked) return;
     rig.glideTo(dir > 0 ? max : min);
     o.wake();
   };
@@ -294,31 +291,43 @@ export function createNavigator(o: NavigatorOptions) {
   window.addEventListener('keydown', onKey, { signal });
 
   return {
-    /** 毎コマ呼ぶ。カメラが場所に着いて止まっているかを伝える（文字を書き終えるまでの看板の前は、着いたとみなさない） */
-    track(resting: boolean) {
+    /**
+     * 毎コマ呼ぶ。
+     * resting: カメラが場所に着いて止まっているか（文字を書き終えるまでの看板の前は、着いたとみなさない）
+     * canLeave: 文字を書き終え、準備も済んで、看板の前から離れてよいか
+     * written: 文字を書き終えているか
+     */
+    track(resting: boolean, canLeave: boolean, written: boolean) {
       const k = resting ? Math.round(rig.at) : -1;
-      if (k === restStop) return;
-      if (restStop === 0) written = false;
-      restStop = k;
-      restAt = performance.now();
-    },
-    /** 文字を書き終えた。準備が済みしだい、操作を待たずに看板の前から外観へ引く */
-    leaveSign() {
-      if (rig.at > 0 || rig.goal > 0) return;
-      written = true;
-      queueStart();
+      if (k !== restStop) {
+        restStop = k;
+        restAt = performance.now();
+      }
+      if (leave === 'run') {
+        if (rig.settled && rig.at > 0.97) leave = 'done';
+      } else if (rig.at > 0 || rig.goal > 0) leave = 'done';
+      else if (!written) leave = 'wait';
+      else if (leave === 'wait' && canLeave && o.isActive() && o.atSign()) {
+        // 書いている間から続いている操作は、ここで終わりにする
+        holding = false;
+        touch = 'none';
+        spent = true;
+        against = 0;
+        clearTimeout(idle);
+        leave = 'run';
+        rig.glideTo(1);
+        o.wake();
+      }
     },
     /** 進行中の操作をやめる（リンクなどで別の場所へ移るとき） */
     cancel() {
-      forget();
-      written = false;
+      leave = 'done';
       holding = false;
       touch = 'none';
       spent = true;
       clearTimeout(idle);
     },
     dispose() {
-      forget();
       clearTimeout(idle);
       ac.abort();
     },
