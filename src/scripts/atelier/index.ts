@@ -512,10 +512,19 @@ export function startAtelier(opts: AtelierOptions) {
   const hidden = () => !ready || cur < COVER_END;
   /** 途中の場所で、描く準備ができるのを白い画面のまま待っているか */
   const awaitingReady = () => cutDir < 0 && !ready && rig.at >= COVER_END;
+  /** 準備を続けて進めてよい時間（ms）。これを超えたら画面を描く番を譲る */
+  const WARM_SLICE = 6;
+  let sliceAt = 0;
+  const mustWait = () => document.hidden || isOverlayBlocking() || !!opts.isBusy?.();
   /** 画面を描く番を譲り、筆が動いている間は待つ */
-  const breathe = async () => {
+  const rest = async () => {
     do await new Promise((r) => setTimeout(r, 8));
-    while (!disposed && (document.hidden || isOverlayBlocking() || opts.isBusy?.()));
+    while (!disposed && mustWait());
+    sliceAt = performance.now();
+  };
+  /** 続けて準備を進める途中のひと息。軽い処理は、毎回譲らずにまとめて進める */
+  const breathe = async () => {
+    if (mustWait() || performance.now() - sliceAt >= WARM_SLICE) await rest();
   };
 
   /** 1 つの形だけを 1 画素に描き、形と画像を GPU へ送り終える */
@@ -596,7 +605,7 @@ export function startAtelier(opts: AtelierOptions) {
           stale = false;
           await warmOnce();
         }
-        await breathe();
+        await rest();
         if (disposed || !hidden()) break;
         // 画像は続けて届くので、2 回目からは落ち着くのを待ってまとめて写す
         if (envStale && full && !stale && (!ready || performance.now() - contentChangedAt > ENV_SETTLE)) {
@@ -789,7 +798,9 @@ export function startAtelier(opts: AtelierOptions) {
   wake();
 
   const api = {
-    renderNow() {
+    /** 看板の文字を書き終えた。カメラを引きはじめる */
+    leaveSign() {
+      nav.leaveSign();
       invalidate();
     },
     /** 場所 i へ移る */

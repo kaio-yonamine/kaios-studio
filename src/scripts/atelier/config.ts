@@ -19,7 +19,7 @@ export const SIGN = {
 } as const;
 
 /** 筆でロゴと看板の枠を書くためのスクロール区間（画面の高さの何倍か） */
-export const ATELIER_WRITE_SCREENS = 2.4;
+export const ATELIER_WRITE_SCREENS = 2.15;
 
 /**
  * カメラが止まる場所の定義。

@@ -7,6 +7,7 @@
 // - 動かしている間: カメラは操作の量だけ進み、戻せばすぐ戻る。速すぎるぶんは捨てる（path.ts の createRig）
 // - 手を離したら: 動かしていた向きの場所まで、そのままの勢いからなめらかに進んで止まる
 // - 1 回の操作で進めるのは隣の場所まで。勢いよく回しても、場所を飛ばさない
+// - 看板の文字を書き終えたら、操作を待たずにそのまま外観まで引く（ロゴができた後に間を空けない）
 // - 場所に着いたら、操作を続けていても少しの間（DWELL）は止まって見せる
 import type { Rig } from './path';
 
@@ -57,7 +58,9 @@ export function createNavigator(o: NavigatorOptions) {
   /** 着いて止まっている場所と、着いた時刻 */
   let restStop = -1;
   let restAt = 0;
-  const rested = () => restStop >= 0 && performance.now() - restAt >= DWELL;
+  /** 看板の文字を書き終えたところか。看板の前では止まらず、そのままカメラを引く */
+  let written = false;
+  const rested = () => restStop >= 0 && (written || performance.now() - restAt >= DWELL);
   /** 場所で止まっている間に始まった操作で、まだ動かせない */
   let locked = false;
   /** 動かせない間に操作された量 */
@@ -73,8 +76,8 @@ export function createNavigator(o: NavigatorOptions) {
   };
   const queueStart = () => {
     forget();
-    if (!o.isActive() || !o.atSign()) return;
-    if (!rested()) {
+    if (!o.atSign()) return;
+    if (!o.isActive() || !rested()) {
       pending = window.setTimeout(queueStart, 60);
       return;
     }
@@ -295,12 +298,20 @@ export function createNavigator(o: NavigatorOptions) {
     track(resting: boolean) {
       const k = resting ? Math.round(rig.at) : -1;
       if (k === restStop) return;
+      if (restStop === 0) written = false;
       restStop = k;
       restAt = performance.now();
+    },
+    /** 文字を書き終えた。準備が済みしだい、操作を待たずに看板の前から外観へ引く */
+    leaveSign() {
+      if (rig.at > 0 || rig.goal > 0) return;
+      written = true;
+      queueStart();
     },
     /** 進行中の操作をやめる（リンクなどで別の場所へ移るとき） */
     cancel() {
       forget();
+      written = false;
       holding = false;
       touch = 'none';
       spent = true;
