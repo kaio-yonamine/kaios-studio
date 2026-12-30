@@ -1,12 +1,12 @@
-// アトリエの空間を描き、スクロール量に合わせてカメラを動かす。
+// アトリエの空間を描き、カメラを動かす。
 // 最初は扉の右の看板の文字に寄った場所（sign）。オープニングで白い画面に筆で書いた文字が、実はこの看板の文字で、
-// カメラが引くと小屋が現れ、扉をくぐって部屋の中へ入っていく。
+// カメラが引くと小屋が現れる。ここまでは操作なしで流れ、扉を押すと部屋の中へ入っていく。
 // カメラは「止まる場所（stop）」を順にめぐる。操作に付いて動き、手を離すと隣の場所まで進んで止まり、文字を見せる。
 // 道順・カメラの動きの速さは path.ts、指・ホイール・キーの操作の受け付けは navigate.ts にある。
 //
 // 軽さとなめらかさのための設計:
 // - 完全オンデマンド描画ループ: カメラ・揺れが目標に収束したら requestAnimationFrame を完全停止（アイドル時 CPU/GPU 0%）
-// - スクロール・マウス移動・リサイズ・タブ復帰・非同期テクスチャ読込完了で即座にループを再開
+// - 操作・マウス移動・リサイズ・タブ復帰・非同期テクスチャ読込完了で即座にループを再開
 // - オープニングの白い画面の下では描かず、筆が止まっている間に、シェーダーの準備と画像の転送を少しずつ済ませる（warm）
 // - Contact パネルや非表示タブの間は 3D 描画を休止
 // - ホバーの Raycaster 判定はフレームあたり最大1回・Works 付近のみに制限し、毎フレームの配列生成もゼロにする
@@ -109,10 +109,6 @@ export interface AtelierOptions {
   canvas: HTMLCanvasElement;
   /** 最初にいる場所（0 が看板の前） */
   initial: number;
-  /** 筆で書く区間のスクロールを終えたか（ページの終わりまで来たか） */
-  isWritten: () => boolean;
-  /** 看板の前を離れている間、ページのスクロールを筆で書き終えた位置に留める */
-  pinPage: () => void;
   /** 場所 i に止まったとき（戻ってきたときに同じ場所から見せるために覚えておく） */
   onRest?: (i: number) => void;
   /**
@@ -140,7 +136,7 @@ export interface AtelierOptions {
   canLeaveSign?: () => boolean;
   /** 描く準備ができたとき（キャンバスを見せてよい） */
   onReady?: () => void;
-  /** 最初の画面へ戻るとき、真っ白な間に呼ぶ（ページのスクロールと筆を書く前に戻す） */
+  /** 最初の画面へ戻るとき、真っ白な間に呼ぶ（筆を書く前に戻す） */
   onRestart?: () => void;
   /** 離れた場所へ移るときの、白い画面の濃さ（0→1） */
   onCut?: (white: number) => void;
@@ -236,13 +232,12 @@ export function startAtelier(opts: AtelierOptions) {
   let signOverlaySettled = false;
   /**
    * 場所ごとの、画面の縦のずらし（CSS px、+ で下へ）。見せたいものが、ヘッダーと文字の枠に隠れない範囲の中央に来るようにする。
-   * 看板の前（場所 0）はヘッダーを出さず、筆の文字と重ねるので 0 のまま
    */
   let viewShift: number[] = [];
   const measureShift = () => {
     const portrait = isPortraitViewport(sizeW, sizeH);
     viewShift = ATELIER_STOPS.map((_, i) => {
-      if (i === 0 || !opts.getClearArea) return 0;
+      if (!opts.getClearArea) return 0;
       const a = opts.getClearArea(i, portrait);
       return (a.top + a.bottom - sizeH) / 2;
     });
@@ -443,10 +438,6 @@ export function startAtelier(opts: AtelierOptions) {
     }
   };
 
-  const onScroll = () => {
-    if (rig.goal > 0 || cur > COVER_END) opts.pinPage();
-    wake();
-  };
   const onVisibilityChange = () => {
     if (!document.hidden) invalidate();
   };
@@ -458,7 +449,6 @@ export function startAtelier(opts: AtelierOptions) {
   classObserver.observe(rootEl, { attributes: true, attributeFilter: ['class'] });
 
   window.addEventListener('resize', resize, { passive: true });
-  window.addEventListener('scroll', onScroll, { passive: true });
   document.addEventListener('visibilitychange', onVisibilityChange);
   if (!coarse) {
     window.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -481,9 +471,12 @@ export function startAtelier(opts: AtelierOptions) {
   }
 
   const goTo = (i: number) => {
+    if (i === 0) {
+      goHome();
+      return;
+    }
     nav.cancel();
     restart = false;
-    opts.pinPage();
     if (opts.reduceMotion) rig.jump(i);
     else if (cutDir > 0 || Math.abs(i - cur) > CUT_DISTANCE) {
       cutTo = i;
@@ -492,7 +485,7 @@ export function startAtelier(opts: AtelierOptions) {
     // お問い合わせの画面を閉じるのを待っている間に押されても、閉じた後に動き出すよう、描き直しを予約しておく
     invalidate();
   };
-  /** 最初の画面（何も書いていない白い画面）へ戻る */
+  /** 最初の画面（何も書いていない白い画面）へ戻り、オープニングを流し直す */
   const goHome = () => {
     nav.cancel();
     if (opts.reduceMotion) {
@@ -511,7 +504,6 @@ export function startAtelier(opts: AtelierOptions) {
     last: STOP_COUNT - 1,
     door: OUTSIDE,
     onBlocked: opts.onDoorBlocked,
-    atSign: opts.isWritten,
     isActive: () =>
       !disposed &&
       cutDir <= 0 &&
@@ -522,7 +514,6 @@ export function startAtelier(opts: AtelierOptions) {
     goTo,
     wake,
   });
-  let touring = false;
 
   const pose: Pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
   const pos = new Vector3();
@@ -726,19 +717,11 @@ export function startAtelier(opts: AtelierOptions) {
     nav.track(
       !held && cutDir === 0 && rig.settled && Math.abs(cur - Math.round(cur)) < 0.01,
       !held && cutDir === 0 && !sendingWait,
-      written,
     );
     if (!moving && Number.isInteger(cur) && cur !== restedAt) {
       restedAt = cur;
       opts.onRest?.(cur);
     }
-    // 看板の前を離れている間は、指の動きをブラウザのスクロールに渡さない
-    const tour = cur > 0 || rig.goal > 0;
-    if (tour !== touring) {
-      touring = tour;
-      rootEl.classList.toggle('is-atelier-touring', tour);
-    }
-
     // 看板の前（筆で文字を書いている間）は揺らさない。筆の文字を 3D の看板の文字にぴったり重ねるため
     const swayAmt = opts.reduceMotion ? 0 : 0.06 * smooth(clamp01((cur - 0.15) / 0.5));
     const sx = sway.x;
@@ -885,7 +868,7 @@ export function startAtelier(opts: AtelierOptions) {
       Math.abs(panTargetYaw - panYaw) > 1e-4 ||
       (swayAmt > 0 && (Math.abs(pointer.x - sway.x) > 1e-3 || Math.abs(pointer.y - sway.y) > 1e-3));
 
-    // 止まったら少し（0.12 秒）だけ回して止める。次はスクロール・マウス・リサイズ・画像の読み込み完了で wake() が起こす
+    // 止まったら少し（0.12 秒）だけ回して止める。次は操作・マウス・リサイズ・画像の読み込み完了で wake() が起こす
     quiet = stillMoving ? 0 : quiet + dt;
     if (stillMoving || quiet < 0.12) {
       raf = requestAnimationFrame(frame);
@@ -905,7 +888,6 @@ export function startAtelier(opts: AtelierOptions) {
     /** 扉を押した。小屋の全体を見ているときだけ、中へ入る */
     enterDoor() {
       if (doorNear < 0.5 || cutDir > 0) return;
-      opts.pinPage();
       nav.enter();
     },
     /** 扉を指し示している間、もう少し開ける */
@@ -927,7 +909,6 @@ export function startAtelier(opts: AtelierOptions) {
       raf = 0;
       classObserver.disconnect();
       window.removeEventListener('resize', resize);
-      window.removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);

@@ -33,8 +33,6 @@ const BOARD_RANGES = [
 
 /** Canvas の画素数の上限。大きな高精細モニターでも、毎コマの描画を軽く保つ */
 const MAX_PIXELS = 8e6;
-/** 上へ戻して線を消していくとき、描き直しをまとめる単位（かけらの数） */
-const REWIND = 24;
 
 const EMPTY_DASH: number[] = [];
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -156,7 +154,6 @@ export function createInkRenderer(canvas: HTMLCanvasElement): InkRenderer {
     if (count < doneCount) {
       doneCtx.clearRect(-PAD_X, -PAD_Y, VIEW_W, VIEW_H);
       doneCount = 0;
-      count = Math.max(0, count - REWIND);
     }
     strokeChunks(doneCtx, doneCount, count, Infinity);
     doneCount = count;
