@@ -8,6 +8,7 @@
 // - 手を離したら: 動かしていた向きの場所まで、そのままの勢いからなめらかに進んで止まる
 // - 1 回の操作で進めるのは隣の場所まで。勢いよく回しても、場所を飛ばさない
 // - 看板の文字を書き終えたら、操作を待たずにそのまま外観まで引く（ロゴができた後に間を空けない）
+// - 外観（door）から先へは、スクロールでは進まない。扉を押したとき（enter）だけ中へ入る。室内から外へはスクロールで戻れる
 // - 場所に着いたら、操作を続けていても少しの間（DWELL）は止まって見せる
 import type { Rig } from './path';
 
@@ -15,6 +16,10 @@ export interface NavigatorOptions {
   rig: Rig;
   /** 最後の場所の番号 */
   last: number;
+  /** 扉の前（小屋の全体）の場所の番号。ここから先へは enter でだけ進む */
+  door: number;
+  /** 扉の前で、先へ進む操作をされた（扉を押すよう知らせる） */
+  onBlocked?: () => void;
   /** 筆で書く区間のスクロールを終え、看板の前にいるか */
   atSign: () => boolean;
   /** いま操作を受け付けるか（お問い合わせやメニューが開いている間などは false） */
@@ -70,18 +75,23 @@ export function createNavigator(o: NavigatorOptions) {
    * done: 引き終えた、または操作で止めた。看板へ戻ってきても勝手には引かない。文字を書く前まで戻ると wait に返る
    */
   let leave: 'wait' | 'run' | 'done' = rig.at > 0 ? 'done' : 'wait';
+  /** run で向かっている場所。看板からの引きのほか、扉を押して中へ入る間も run として扱う */
+  let runTo = 1;
   /** 引いている間に、戻す向きへ続けて操作された量（px） */
   let against = 0;
+  const isHere = (k: number) => Math.abs(rig.at - k) < 0.01;
+  /** 扉の前で止まっていて、先へ進む操作を受け付けない */
+  const blocked = () => isHere(o.door) && rested();
   /**
    * 操作のはじめ。動ける範囲を、いる場所の両隣（途中ならその区間の両端）までにする。
    * 場所に着いて間もないときは動かさない
    */
   const begin = () => {
     const k = Math.round(rig.at);
-    const here = Math.abs(rig.at - k) < 0.01;
+    const here = isHere(k);
     locked = here && !rested();
     min = locked ? k : clamp(here ? k - 1 : Math.floor(rig.at), 0, last);
-    max = locked ? k : clamp(here ? k + 1 : Math.ceil(rig.at), 0, last);
+    max = locked ? k : clamp(here ? (k === o.door ? k : k + 1) : Math.ceil(rig.at), 0, last);
     origin = rig.at;
   };
   const drag = (delta: number) => {
@@ -155,6 +165,7 @@ export function createNavigator(o: NavigatorOptions) {
       low = Infinity;
       spent = false;
       begin();
+      if (dir > 0 && blocked()) o.onBlocked?.();
     }
     peak = Math.max(peak, rate);
     low = Math.min(low, rate);
@@ -206,7 +217,9 @@ export function createNavigator(o: NavigatorOptions) {
         touch = 'page';
         return;
       }
-      if (e.cancelable) e.preventDefault();
+      // 扉を押す指のわずかなずれは、押す操作として残す
+      const onDoor = e.target instanceof Element && !!e.target.closest('[data-door]');
+      if (e.cancelable && !(onDoor && Math.hypot(dx, dy) < 8)) e.preventDefault();
       // 書き終えてからの引きの間は、はっきり戻したときだけ操作に返す
       if (leave !== 'done') {
         if (leave === 'wait' || dy > -REVERSE) return;
@@ -248,6 +261,7 @@ export function createNavigator(o: NavigatorOptions) {
       // 止めてから離したときは、払ったとはみなさない
       const flick = performance.now() - lastT < 90 && Math.abs(speed) > 0.12;
       holding = true;
+      if (heading > 0 && blocked()) o.onBlocked?.();
       // 短く払っただけでも、払った向きの場所まで進む
       if (flick) rig.drag(Math.sign(speed) * COMMIT * 1.5, min, max);
       release(flick ? Math.sign(speed) : heading);
@@ -279,6 +293,10 @@ export function createNavigator(o: NavigatorOptions) {
     }
     begin();
     if (locked) return;
+    if (dir > 0 && blocked()) {
+      o.onBlocked?.();
+      return;
+    }
     rig.glideTo(dir > 0 ? max : min);
     o.wake();
   };
@@ -304,7 +322,7 @@ export function createNavigator(o: NavigatorOptions) {
         restAt = performance.now();
       }
       if (leave === 'run') {
-        if (rig.settled && rig.at > 0.97) leave = 'done';
+        if (rig.settled && rig.at > runTo - 0.03) leave = 'done';
       } else if (rig.at > 0 || rig.goal > 0) leave = 'done';
       else if (!written) leave = 'wait';
       else if (leave === 'wait' && canLeave && o.isActive() && o.atSign()) {
@@ -315,9 +333,19 @@ export function createNavigator(o: NavigatorOptions) {
         against = 0;
         clearTimeout(idle);
         leave = 'run';
+        runTo = 1;
         rig.glideTo(1);
         o.wake();
       }
+    },
+    /** 扉を押した。中へ入り終えるまで、先へ進む操作は受け取らない（はっきり戻せば外へ戻れる） */
+    enter() {
+      this.cancel();
+      against = 0;
+      leave = 'run';
+      runTo = o.door + 1;
+      rig.glideTo(runTo);
+      o.wake();
     },
     /** 進行中の操作をやめる（リンクなどで別の場所へ移るとき） */
     cancel() {

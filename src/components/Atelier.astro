@@ -2,7 +2,7 @@
 // ホームのアトリエ。何もない白い画面でスクロールするとロゴの「Kaio's」が筆で一画ずつ書かれ、細い線が引かれて
 // 「STUDIO」が一文字ずつ浮かび上がる（オープニング）。
 // さらにスクロールするとカメラが引いて、その文字が小屋の扉の横の看板の文字だったとわかる。
-// そのまま扉をくぐって部屋に入り、壁の作品（Works）→イーゼル（About）→扉の側の壁の郵便受け（Contact）とめぐる。
+// 引いたところで止まり、扉を押すと中へ入る（スクロールでは入らない）。部屋の中はスクロールで、壁の作品（Works）→イーゼル（About）→扉の側の壁の郵便受け（Contact）とめぐる。
 //
 // 3D は飾りで、文字とリンクはすべてこの HTML にある（読み上げ・検索・WebGL が使えない環境でも読める）。
 // WebGL で表示できるときだけ html.is-atelier を付け、文字を画面に重ねて、カメラの位置に合わせて出し入れする。
@@ -36,6 +36,27 @@ const recent = getRecentWorks(3);
     <div class="atelier__white" data-white></div>
     <canvas class="atelier__ink" data-ink></canvas>
   </div>
+
+  <!-- 小屋の扉。押すと中へ入る。3D の扉の位置に重ね、縁の光・広がる輪・札で押せることを知らせる -->
+  <button class="atelier__door" type="button" data-door aria-label="扉を開けて中に入る">
+    <span class="atelier__door-halo" aria-hidden="true"></span>
+    <svg class="atelier__door-light" aria-hidden="true">
+      <defs>
+        <!-- 足もとの草花の上に線が乗らないよう、下へ向かって消す -->
+        <linearGradient id="door-light" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0.6" stop-color="#ffe3a8"></stop>
+          <stop offset="0.95" stop-color="#ffe3a8" stop-opacity="0"></stop>
+        </linearGradient>
+      </defs>
+      <polygon class="atelier__door-wave" data-door-shape></polygon>
+      <polygon class="atelier__door-glow" data-door-shape></polygon>
+    </svg>
+    <span class="atelier__door-tag" aria-hidden="true">
+      <span class="atelier__door-paper">
+        <span class="atelier__door-label--mouse">Click</span><span class="atelier__door-label--touch">Tap</span> to enter
+      </span>
+    </span>
+  </button>
 
   <!-- ページのスクロールは筆で書く区間だけ。看板の前がページの終わりで、そこから先は操作がそのままカメラを動かす（navigate.ts） -->
   <div class="atelier__track" data-atelier-track style={`--write: ${ATELIER_WRITE_SCREENS}`}></div>
@@ -117,6 +138,8 @@ const recent = getRecentWorks(3);
   const track = wrap?.querySelector<HTMLElement>('[data-atelier-track]');
   const panels = [...(wrap?.querySelectorAll<HTMLElement>('[data-panel]') ?? [])];
   const hintBtn = wrap?.querySelector<HTMLButtonElement>('[data-atelier-hint]');
+  const doorBtn = wrap?.querySelector<HTMLButtonElement>('[data-door]');
+  const doorShapes = [...(doorBtn?.querySelectorAll<SVGPolygonElement>('[data-door-shape]') ?? [])];
   const cutEl = wrap?.querySelector<HTMLElement>('[data-cut]');
   const white = wrap?.querySelector<HTMLElement>('[data-white]');
   const inkCanvas = wrap?.querySelector<HTMLCanvasElement>('[data-ink]');
@@ -280,6 +303,41 @@ const recent = getRecentWorks(3);
     }
   };
 
+  // ---- 扉 ----
+  /** 押せる範囲の、扉の外側の余白と、最小の幅（CSS px）。スマホでは扉が小さく映るため、指で押せる広さを確かめる */
+  const DOOR_PAD = 10;
+  const DOOR_MIN_W = 76;
+  let doorShown = -1;
+  const placeDoor = (c: readonly number[], near: number) => {
+    if (!doorBtn) return;
+    if (near !== doorShown) {
+      doorShown = near;
+      doorBtn.style.opacity = near.toFixed(2);
+      doorBtn.style.visibility = near > 0 ? 'visible' : 'hidden';
+      doorBtn.classList.toggle('is-active', near > 0.6);
+    }
+    if (near <= 0) return;
+    const x0 = Math.min(c[0], c[6]);
+    const x1 = Math.max(c[2], c[4]);
+    const y0 = Math.min(c[1], c[3]);
+    const y1 = Math.max(c[5], c[7]);
+    const padX = Math.max(DOOR_PAD, (DOOR_MIN_W - (x1 - x0)) / 2);
+    const left = x0 - padX;
+    const top = y0 - DOOR_PAD;
+    doorBtn.style.transform = `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`;
+    doorBtn.style.width = `${(x1 - x0 + padX * 2).toFixed(1)}px`;
+    doorBtn.style.height = `${(y1 - y0 + DOOR_PAD * 2).toFixed(1)}px`;
+    doorBtn.style.setProperty('--door-w', `${(x1 - x0).toFixed(1)}px`);
+    const points = [0, 2, 4, 6].map((i) => `${(c[i] - left).toFixed(1)},${(c[i + 1] - top).toFixed(1)}`).join(' ');
+    for (const s of doorShapes) s.setAttribute('points', points);
+  };
+  /** スクロールで入ろうとしたとき、札を弾ませて扉を押すよう知らせる */
+  const nudgeDoor = () => {
+    if (!doorBtn || doorBtn.classList.contains('is-nudged')) return;
+    doorBtn.classList.add('is-nudged');
+    window.setTimeout(() => doorBtn.classList.remove('is-nudged'), 900);
+  };
+
   // 3D を出せないと決まったときだけ、文字を普通のページとして並べる
   const showPlain = () => {
     root.classList.remove('is-atelier', 'is-atelier-ready', 'is-atelier-writing');
@@ -372,6 +430,8 @@ const recent = getRecentWorks(3);
         onIntroDone: () => root.classList.add('is-atelier-drawn'),
         onStop: (_i, near) => showPanels(near),
         onSign: placeInk,
+        onDoor: placeDoor,
+        onDoorBlocked: nudgeDoor,
         getClearArea: (i, portrait) => {
           const header = document.querySelector<HTMLElement>('.site-header')?.offsetHeight ?? 0;
           const panel = panels.find((p) => Number(p.dataset.panel) === i);
@@ -397,6 +457,11 @@ const recent = getRecentWorks(3);
         },
       });
       onWritten = atelier.wake;
+      doorBtn?.addEventListener('click', atelier.enterDoor);
+      doorBtn?.addEventListener('pointerenter', (e) => atelier.hoverDoor(e.pointerType === 'mouse'));
+      doorBtn?.addEventListener('pointerleave', () => atelier.hoverDoor(false));
+      doorBtn?.addEventListener('focus', () => atelier.hoverDoor(doorBtn.matches(':focus-visible')));
+      doorBtn?.addEventListener('blur', () => atelier.hoverDoor(false));
       // ヘッダーの /#about などと、ブラウザの「戻る／進む」
       const followLink = () => {
         const i = stopFromHistory() ?? stopFromHash();
@@ -450,6 +515,7 @@ const recent = getRecentWorks(3);
   .atelier__cut,
   .atelier__track,
   .atelier__write,
+  .atelier__door,
   .atelier__panel--hint {
     display: none;
   }
@@ -591,6 +657,203 @@ const recent = getRecentWorks(3);
       right: var(--pad-x);
       width: auto;
       padding: 1.1rem 1.2rem 1.25rem;
+    }
+  }
+
+  /* ---- 扉（小屋の全体を見ている間だけ） ---- */
+  :global(html.is-atelier) .atelier__door {
+    --glow: #ffdf9e;
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #1c1511;
+    font: inherit;
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    touch-action: pinch-zoom;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* 札も扉と同じく押せる */
+  :global(html.is-atelier) .atelier__door.is-active,
+  :global(html.is-atelier) .atelier__door.is-active .atelier__door-tag {
+    pointer-events: auto;
+  }
+  .atelier__door:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 4px;
+  }
+  .atelier__door-light {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .atelier__door-light polygon {
+    fill: none;
+    stroke: url(#door-light);
+    stroke-linejoin: round;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  /* 扉のまわりの壁を暖かく照らす、にじんだ光 */
+  .atelier__door-halo {
+    position: absolute;
+    inset: -26% auto;
+    left: 50%;
+    width: calc(var(--door-w) * 3.5);
+    translate: -50% 0;
+    background: radial-gradient(closest-side, rgba(255, 214, 130, 0) 20%, rgba(255, 206, 112, 0.56) 42%, rgba(255, 196, 96, 0.2) 68%, rgba(255, 190, 90, 0) 100%);
+    -webkit-mask-image: linear-gradient(#000 48%, transparent 76%);
+    mask-image: linear-gradient(#000 48%, transparent 76%);
+    pointer-events: none;
+    animation: atelier-door-glow 2.6s ease-in-out infinite;
+  }
+  /* 扉の縁からもれる、室内の灯りのような光。ゆっくり息をする */
+  .atelier__door-glow {
+    stroke-width: 3;
+    filter: drop-shadow(0 0 4px var(--glow)) drop-shadow(0 0 12px #ffbe55);
+    animation: atelier-door-glow 2.6s ease-in-out infinite;
+    transition: stroke-width 0.3s ease;
+  }
+  /* 扉の形のまま外へ広がって消える輪 */
+  .atelier__door-wave {
+    stroke-width: 2.5;
+    vector-effect: non-scaling-stroke;
+    animation: atelier-door-wave 2.6s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
+  }
+  .atelier__door:not(.is-active) .atelier__door-halo,
+  .atelier__door:not(.is-active) polygon,
+  .atelier__door:not(.is-active) .atelier__door-tag {
+    animation-play-state: paused;
+  }
+  .atelier__door:hover .atelier__door-halo,
+  .atelier__door:focus-visible .atelier__door-halo,
+  .atelier__door.is-nudged .atelier__door-halo {
+    animation: none;
+  }
+  .atelier__door:hover .atelier__door-glow,
+  .atelier__door:focus-visible .atelier__door-glow,
+  .atelier__door.is-nudged .atelier__door-glow {
+    animation: none;
+    stroke-width: 4;
+  }
+  /* 扉の上に吊るした紙の札 */
+  .atelier__door-tag {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 0.7rem);
+    translate: -50% 0;
+    pointer-events: none;
+    animation: atelier-door-tag 2.6s ease-in-out infinite;
+  }
+  .atelier__door-paper {
+    position: relative;
+    display: block;
+    padding: 0.4rem 1rem 0.45rem;
+    background: #fdfbf7;
+    box-shadow:
+      0 1px 2px rgba(40, 24, 10, 0.2),
+      0 10px 22px -8px rgba(20, 12, 4, 0.6);
+    font-family: var(--font-paint);
+    font-size: 1.25rem;
+    line-height: 1.3;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    transition: scale 0.3s var(--ease);
+  }
+  .atelier__door-paper::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: calc(100% - 1px);
+    width: 14px;
+    height: 8px;
+    translate: -50% 0;
+    background: inherit;
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+  .atelier__door:hover .atelier__door-paper {
+    scale: 1.06;
+  }
+  .atelier__door.is-nudged .atelier__door-paper {
+    animation: atelier-door-nudge 0.9s ease;
+  }
+  .atelier__door-label--touch {
+    display: none;
+  }
+  @media (hover: none) and (pointer: coarse) {
+    .atelier__door-label--mouse {
+      display: none;
+    }
+    .atelier__door-label--touch {
+      display: inline;
+    }
+  }
+  @keyframes atelier-door-glow {
+    0%,
+    100% {
+      opacity: 0.35;
+    }
+    45% {
+      opacity: 1;
+    }
+  }
+  @keyframes atelier-door-wave {
+    0%,
+    20% {
+      opacity: 0;
+      transform: scale(1);
+    }
+    35% {
+      opacity: 0.85;
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.95, 1.3);
+    }
+  }
+  @keyframes atelier-door-tag {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    45% {
+      transform: translateY(5px);
+    }
+  }
+  @keyframes atelier-door-nudge {
+    0%,
+    100% {
+      transform: none;
+    }
+    20% {
+      transform: translateY(-10px) scale(1.12);
+    }
+    45% {
+      transform: translateY(4px) scale(1.04);
+    }
+    65% {
+      transform: translateY(-4px) scale(1.04);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .atelier__door-halo,
+    .atelier__door-glow,
+    .atelier__door-tag,
+    .atelier__door.is-nudged .atelier__door-paper {
+      animation: none;
+    }
+    .atelier__door-wave {
+      display: none;
     }
   }
 
