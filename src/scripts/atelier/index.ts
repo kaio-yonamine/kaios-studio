@@ -76,8 +76,7 @@ const DOOR_LEFT = -0.45;
 const DOOR_FACE_Z = ROOM.z1 + 0.08;
 /**
  * 画面の座標にして onDoor で知らせる点（x, y, z）。
- * 扉の四隅（左上・右上・右下・左下）、扉のすき間からの灯りが落ちる足もとの四隅（奥の左右・手前の右左）、
- * 案内の立て札の根もと（横長の画面では踏み段の右前、縦長の画面では小道の左の芝生）
+ * 扉の四隅（左上・右上・右下・左下）、扉のすき間からの灯りが落ちる足もとの四隅（奥の左右・手前の右左）
  */
 const DOOR_POINTS: readonly (readonly [number, number, number])[] = [
   [DOOR_LEFT, DOOR.h, DOOR_FACE_Z],
@@ -88,9 +87,7 @@ const DOOR_POINTS: readonly (readonly [number, number, number])[] = [
   [DOOR_LEFT + DOOR.w, -0.025, DOOR_FACE_Z],
   [1.15, -0.4, 4.1],
   [0.05, -0.4, 4.1],
-  [2.05, -0.42, 4.9],
 ];
-const SIGNPOST_PORTRAIT = [-4.85, -0.42, 8.35] as const;
 /** 扉の正面のこの距離まで来たら、横の木などが画面に入らないので、中を見せる描き方に切り替える */
 const INSIDE_VIEW_FROM = 2.6;
 
@@ -125,7 +122,7 @@ export interface AtelierOptions {
   onSign?: (rect: ScreenRect, param: number, ready: boolean) => void;
   /**
    * 扉まわりの点（DOOR_POINTS の順に x, y。CSS px）と、扉の前にいる度合い（0→1）。扉の前にいる間、動くたびに知らせる。
-   * 押せる範囲・案内の板・灯りを、3D の扉に重ねるのに使う
+   * 押せる範囲・灯りを、3D の扉に重ねるのに使う
    */
   onDoor?: (points: readonly number[], near: number) => void;
   /** 扉の前で、スクロールで先へ進もうとした */
@@ -853,8 +850,8 @@ export function startAtelier(opts: AtelierOptions) {
         doorNear = near;
         camera.updateMatrixWorld();
         for (let i = 0; i < DOOR_POINTS.length; i++) {
-          const p = i === DOOR_POINTS.length - 1 && isPortraitViewport(sizeW, sizeH) ? SIGNPOST_PORTRAIT : DOOR_POINTS[i];
-          corner.set(p[0], p[1], p[2]).project(camera);
+          const [x, y, z] = DOOR_POINTS[i];
+          corner.set(x, y, z).project(camera);
           doorPoints[i * 2] = ((corner.x + 1) / 2) * sizeW;
           doorPoints[i * 2 + 1] = ((1 - corner.y) / 2) * sizeH;
         }
