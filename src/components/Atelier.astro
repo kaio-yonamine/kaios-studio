@@ -166,7 +166,10 @@ const recent = getRecentWorks(3);
   /** 筆が書き終わったときに、待っているカメラを起こす */
   let wakeCamera: (() => void) | undefined;
 
-  const inkGoal = () => (reduceMotion || cameraParam > 0.02 ? 1 : writeProgress());
+  /** 白く溶けて切り替わっている間か。この間は筆を動かさない（スクロール位置が先に変わり、文字が一瞬書かれて見えるため） */
+  let cutting = false;
+
+  const inkGoal = () => (cutting ? inkAt : reduceMotion || cameraParam > 0.02 ? 1 : writeProgress());
   const inkFrame = (now: number) => {
     inkRaf = 0;
     const dt = Math.min(0.05, Math.max(0.001, (now - inkLast) / 1000));
@@ -250,7 +253,8 @@ const recent = getRecentWorks(3);
     }
 
     // 筆で書いている間（白い画面の間）はヘッダーを隠す
-    root.classList.toggle('is-atelier-writing', whiteA > 0.5);
+    // 途中の場所で読み込みを待つ白い画面では、出したままにする
+    root.classList.toggle('is-atelier-writing', whiteA > 0.5 && param < 0.5);
   };
 
   // 前のコマと同じ値なら DOM を触らない
@@ -272,9 +276,6 @@ const recent = getRecentWorks(3);
       p.classList.toggle('is-active', v > 0.6);
     }
   };
-
-  // オープニングの前（ページの先頭）は、ヘッダーを出さずに待つ
-  if (window.scrollY < 10 && !location.hash) root.classList.add('is-atelier-writing');
 
   // 3D を出せないと決まったときだけ、文字を普通のページとして並べる
   const showPlain = () => {
@@ -310,12 +311,21 @@ const recent = getRecentWorks(3);
       inkAt = inkGoal();
       ink.draw(inkAt);
     }
-    showPanels([1]);
+    if (initial > 0) {
+      // 途中の場所から始めるときは、筆の文字と案内を一度も見せない
+      pinPage();
+      inkAt = 1;
+      ink?.draw(inkAt);
+      if (initRect) placeInk(initRect, initial, false);
+      showPanels([]);
+    } else {
+      showPanels([1]);
+    }
 
     let hintRaf = 0;
     const onScrollInk = () => {
       wakeInk();
-      if (hintRaf || root.classList.contains('is-atelier-ready')) return;
+      if (initial > 0 || hintRaf || root.classList.contains('is-atelier-ready')) return;
       hintRaf = requestAnimationFrame(() => {
         hintRaf = 0;
         // Three.js 起動前でもスクロール案内が自然に消えるようにする
@@ -337,13 +347,6 @@ const recent = getRecentWorks(3);
         window.scrollTo({ top: targetY, behavior: reduceMotion ? 'auto' : 'smooth' });
       }
     });
-
-    if (initial > 0) {
-      pinPage();
-      cameraParam = initial;
-      inkAt = 1;
-      ink?.draw(inkAt);
-    }
 
     // Three.js と外観・室内の glTF を読み込む（筆で書いている間に読み終える）。読み込みに失敗したら普通のページで見せる
     try {
@@ -372,7 +375,17 @@ const recent = getRecentWorks(3);
           // 横長の画面では文字の枠は左右の下に寄っているので、避けるのはヘッダーだけでよい
           return { top: header, bottom: portrait && panel ? panel.offsetTop : canvas.clientHeight };
         },
+        onRestart: () => {
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          cameraParam = 0;
+          inkAt = inkVel = 0;
+          ink?.draw(0);
+        },
         onCut: (v) => {
+          if (cutting !== (v > 0)) {
+            cutting = v > 0;
+            wakeInk();
+          }
           const o = v.toFixed(3);
           if (!cutEl || o === lastCut) return;
           lastCut = o;
@@ -387,6 +400,13 @@ const recent = getRecentWorks(3);
         if (i !== undefined) atelier.goTo(i);
       };
       window.addEventListener('popstate', followLink);
+      // 左上のロゴ: ページを読み直さず、白く溶けて最初の画面へ戻る
+      document.querySelector<HTMLAnchorElement>('.site-header__logo')?.addEventListener('click', (e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        history.pushState({ atelier: 0 }, '', location.pathname + location.search);
+        atelier.goHome();
+      });
       document.addEventListener('click', (e) => {
         // 同じ行き先をもう一度押したときは、上のイベントが起きない
         const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href*="#"]') : null;

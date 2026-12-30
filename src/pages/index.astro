@@ -6,6 +6,14 @@ import Atelier from '../components/Atelier.astro';
 ---
 
 <BaseLayout painted>
+  <!-- 最初の画面（白い画面）から始まるときは、ヘッダーを最初のコマから隠しておく。後から隠すと、一瞬見えてから消える -->
+  <script is:inline slot="head">
+    (() => {
+      const stop = history.state && history.state.atelier;
+      const opening = typeof stop === 'number' ? stop === 0 && location.hash !== '#contact' : !location.hash;
+      if (opening) document.documentElement.classList.add('is-atelier-writing');
+    })();
+  </script>
   <SiteHeader />
   <main>
     <!-- 見出しは読み上げ・検索用。画面では、オープニングで看板の文字として筆で書かれる -->

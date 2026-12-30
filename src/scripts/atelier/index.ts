@@ -106,6 +106,8 @@ export interface AtelierOptions {
   canLeaveSign?: () => boolean;
   /** 描く準備ができたとき（キャンバスを見せてよい） */
   onReady?: () => void;
+  /** 最初の画面へ戻るとき、真っ白な間に呼ぶ（ページのスクロールと筆を書く前に戻す） */
+  onRestart?: () => void;
   /** 離れた場所へ移るときの、白い画面の濃さ（0→1） */
   onCut?: (white: number) => void;
   /** 道順の場所 i で、ヘッダーと文字の枠に隠れない範囲（CSS px、上端と下端） */
@@ -436,9 +438,17 @@ export function startAtelier(opts: AtelierOptions) {
   let cut = 0;
   let cutDir = 0;
   let cutTo = 0;
+  /** 切り替えた先で、オープニングを最初からやり直すか */
+  let restart = false;
+  // 途中の場所から始めるとき（再読み込みなど）は、準備ができるまで白い画面で待ち、そこから溶けて現れる
+  if (opts.initial > 0 && !opts.reduceMotion) {
+    cut = 1;
+    cutDir = -1;
+  }
 
   const goTo = (i: number) => {
     nav.cancel();
+    restart = false;
     opts.pinPage();
     if (opts.reduceMotion) rig.jump(i);
     else if (cutDir > 0 || Math.abs(i - cur) > CUT_DISTANCE) {
@@ -448,6 +458,20 @@ export function startAtelier(opts: AtelierOptions) {
     // お問い合わせの画面を閉じるのを待っている間に押されても、閉じた後に動き出すよう、描き直しを予約しておく
     invalidate();
   };
+  /** 最初の画面（何も書いていない白い画面）へ戻る */
+  const goHome = () => {
+    nav.cancel();
+    if (opts.reduceMotion) {
+      rig.jump(0);
+      cur = 0;
+      opts.onRestart?.();
+    } else {
+      restart = true;
+      cutTo = 0;
+      cutDir = 1;
+    }
+    invalidate();
+  };
   const nav = createNavigator({
     rig,
     last: STOP_COUNT - 1,
@@ -455,6 +479,7 @@ export function startAtelier(opts: AtelierOptions) {
     isActive: () =>
       !disposed &&
       cutDir <= 0 &&
+      (ready || cur < COVER_END) &&
       !isOverlayBlocking() &&
       !rootEl.classList.contains('is-menu-open') &&
       rootEl.classList.contains('is-atelier'),
@@ -485,6 +510,8 @@ export function startAtelier(opts: AtelierOptions) {
   let ready = false;
 
   const hidden = () => !ready || cur < COVER_END;
+  /** 途中の場所で、描く準備ができるのを白い画面のまま待っているか */
+  const awaitingReady = () => cutDir < 0 && !ready && rig.at >= COVER_END;
   /** 画面を描く番を譲り、筆が動いている間は待つ */
   const breathe = async () => {
     do await new Promise((r) => setTimeout(r, 8));
@@ -615,9 +642,14 @@ export function startAtelier(opts: AtelierOptions) {
         // 真っ白な間に、着く場所へカメラを移す
         rig.jump(cutTo);
         cutDir = -1;
+        if (restart) {
+          restart = false;
+          cur = 0;
+          opts.onRestart?.();
+        }
       }
     } else {
-      if (cutDir < 0) {
+      if (cutDir < 0 && !awaitingReady()) {
         cut = Math.max(0, cut - dt / CUT_IN);
         if (cut === 0) cutDir = 0;
       }
@@ -625,7 +657,7 @@ export function startAtelier(opts: AtelierOptions) {
     }
     cur = Math.min(STOP_COUNT - 1, Math.max(0, rig.at));
     opts.onCut?.(smooth(cut));
-    const moving = rig.moving || cutDir !== 0;
+    const moving = rig.moving || (cutDir !== 0 && !awaitingReady());
     nav.track(!held && cutDir === 0 && rig.settled && Math.abs(cur - Math.round(cur)) < 0.01);
     if (!moving && Number.isInteger(cur) && cur !== restedAt) {
       restedAt = cur;
@@ -762,6 +794,7 @@ export function startAtelier(opts: AtelierOptions) {
     },
     /** 場所 i へ移る */
     goTo,
+    goHome,
     get param() {
       return cur;
     },
