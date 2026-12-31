@@ -34,7 +34,7 @@ export const INTERIOR_SRC = { full: '/atelier/interior.glb', light: '/atelier/in
 /** 読み込みを先に始めておく（オープニングの間に呼ぶ） */
 export const preloadInterior = (src: string) => preloadExterior(src);
 
-/** イーゼルに掛ける肖像デッサン（public/atelier/portraits/portrait-01〜11.webp、4:5）。ページを開くたびに 1 枚を選んで読み込む */
+/** イーゼルに掛ける肖像デッサン（public/atelier/portraits/portrait-01〜11.webp、4:5）。ページを開くたびに 1 枚を選んで読み込む（再読み込みでは直前と同じもの） */
 const PORTRAIT_COUNT = 11;
 const pickPortrait = () =>
   `/atelier/portraits/portrait-${String(1 + Math.floor(Math.random() * PORTRAIT_COUNT)).padStart(2, '0')}.webp`;
@@ -60,6 +60,10 @@ export interface AtelierScene {
   pinned: Object3D[];
   /** 外観と室内の glTF 読み込みが済んだら解決する */
   ready: Promise<void>;
+  /** 壁の作品・肖像・窓の外の画像が届いたら（失敗も含む）解決する */
+  picturesReady: Promise<void>;
+  /** イーゼルに掛けた絵の URL */
+  portrait: string;
   /** 扉の開き具合（0→1） */
   setDoor: (open: number) => void;
   /** 外観を見せるか。部屋に入ったら隠し、窓の外は写真の板で見せる */
@@ -142,6 +146,8 @@ export function buildAtelier(opts: {
   light?: boolean;
   /** URL ハッシュ（/#about など）で最初から室内を表示するときは室内テクスチャも即座に読み込む */
   prioritizeRoom?: boolean;
+  /** イーゼルに掛ける絵（省略時は選ぶ） */
+  portrait?: string;
   /** 非同期テクスチャの読み込み完了時に再描画を要求するコールバック */
   onInvalidate?: () => void;
 }): AtelierScene {
@@ -244,16 +250,25 @@ export function buildAtelier(opts: {
   // 室内の追加画像（作品カバー・肖像画・窓の外の景色）は、オープニング中は外観 glTF の帯域を妨げないよう外観完了後に読み込む
   const loader = new TextureLoader();
   const deferredLoads: Array<() => void> = [];
+  const pictures: Promise<void>[] = [];
   const scheduleTexture = (url: string, apply: (tex: Texture) => void) => {
+    let settle = () => {};
+    pictures.push(new Promise((r) => (settle = r)));
     const start = () => {
       if (disposed) return;
-      const tex = loader.load(url, () => {
-        if (disposed) {
-          tex.dispose();
-          return;
-        }
-        roomChanged();
-      });
+      const tex = loader.load(
+        url,
+        () => {
+          settle();
+          if (disposed) {
+            tex.dispose();
+            return;
+          }
+          roomChanged();
+        },
+        undefined,
+        settle,
+      );
       tex.colorSpace = SRGBColorSpace;
       tex.anisotropy = anisotropy;
       disposables.push(tex);
@@ -339,6 +354,7 @@ export function buildAtelier(opts: {
   });
   interior.add(worksGroup);
 
+  const portrait = opts.portrait ?? pickPortrait();
   // ---- イーゼルの肖像（About）。イーゼルとキャンバスは焼き込み済み ----
   {
     const easel = new Group();
@@ -366,7 +382,7 @@ export function buildAtelier(opts: {
     easel.rotation.y = -0.55;
     place(easel, 1.75, 0, -0.55, interior);
 
-    scheduleTexture(pickPortrait(), (port) => {
+    scheduleTexture(portrait, (port) => {
       drawing.map = port;
       drawing.needsUpdate = true;
       face.visible = true;
@@ -413,6 +429,8 @@ export function buildAtelier(opts: {
     root,
     pinned,
     ready: Promise.all([exterior.ready, interiorReady]).then(() => undefined),
+    picturesReady: Promise.all(pictures).then(() => undefined),
+    portrait,
     setDoor: exterior.setDoor,
     setOutside(visible: boolean) {
       if (exterior.group.visible !== visible) exterior.group.visible = visible;

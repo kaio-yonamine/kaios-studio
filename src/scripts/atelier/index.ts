@@ -43,6 +43,7 @@ import {
 import { EXTERIOR_SRC, preloadExterior } from './exterior';
 import { createNavigator } from './navigate';
 import { buildRoute, createRig, panelNearness, type Pose } from './path';
+import { clearSnapshot, saveSnapshot } from './snapshot';
 import { INTERIOR_SRC, buildAtelier, layoutWorks, preloadInterior, type PinnedWork } from './scene';
 
 export { webglAvailable };
@@ -146,6 +147,10 @@ export interface AtelierOptions {
   reduceMotion?: boolean;
   /** URL ハッシュ指定などで最初から室内を優先するとき */
   prioritizeRoom?: boolean;
+  /** 直前の画面の写真で隠れているか。白から溶かさず、準備ができたら写真と入れ替わる */
+  covered?: boolean;
+  /** イーゼルに掛ける絵（省略時は選ぶ） */
+  portrait?: string;
 }
 
 export function startAtelier(opts: AtelierOptions) {
@@ -199,6 +204,7 @@ export function startAtelier(opts: AtelierOptions) {
     interiorSrc: light ? INTERIOR_SRC.light : INTERIOR_SRC.full,
     light,
     prioritizeRoom: opts.prioritizeRoom,
+    portrait: opts.portrait,
     onInvalidate: () => {
       contentChangedAt = performance.now();
       stale = true;
@@ -209,7 +215,9 @@ export function startAtelier(opts: AtelierOptions) {
 
   // 外観と室内が読み込めるまでは、オープニングの白い画面を外さない
   let assetsReady = false;
-  atelier.ready.then(() => {
+  // 写真と入れ替わるときは、壁の作品や肖像が後から現れて見えないよう、その画像も待つ
+  const pictures = opts.covered && opts.prioritizeRoom ? atelier.picturesReady : undefined;
+  Promise.all([atelier.ready, pictures]).then(() => {
     if (disposed) return;
     assetsReady = true;
     // 書体が届いて文字の枠の高さが変わっていることがあるので、測り直す
@@ -299,7 +307,7 @@ export function startAtelier(opts: AtelierOptions) {
   const clampYaw = (v: number) => Math.max(-MAX_PAN_YAW, Math.min(MAX_PAN_YAW, v));
   const isAtAtelier = () => !opts.reduceMotion && Math.abs(cur - ROOM_STOP) <= 0.35;
   const canPanAtAtelier = () =>
-    isAtAtelier() && !isOverlayBlocking() && !rootEl.classList.contains('is-menu-open');
+    ready && isAtAtelier() && !isOverlayBlocking() && !rootEl.classList.contains('is-menu-open');
 
   let panTargetYaw = 0;
   let panYaw = 0;
@@ -465,20 +473,24 @@ export function startAtelier(opts: AtelierOptions) {
   /** 切り替えた先で、オープニングを最初からやり直すか */
   let restart = false;
   // 途中の場所から始めるとき（再読み込みなど）は、準備ができるまで白い画面で待ち、そこから溶けて現れる
-  if (opts.initial > 0 && !opts.reduceMotion) {
+  if (opts.initial > 0 && !opts.reduceMotion && !opts.covered) {
     cut = 1;
     cutDir = -1;
   }
 
+  /** 途中の場所から始めて、まだ準備ができていないか */
+  const awaitingStart = () => !ready && cur >= COVER_END;
   const goTo = (i: number) => {
     if (i === 0) {
       goHome();
       return;
     }
+    // 準備ができる前に、いまいる場所へのリンクを押したとき
+    if (awaitingStart() && i === cur && cutDir <= 0) return;
     nav.cancel();
     restart = false;
     if (opts.reduceMotion) rig.jump(i);
-    else if (cutDir > 0 || Math.abs(i - cur) > CUT_DISTANCE) {
+    else if (cutDir > 0 || awaitingStart() || Math.abs(i - cur) > CUT_DISTANCE) {
       cutTo = i;
       cutDir = 1;
     } else rig.glideTo(i);
@@ -524,7 +536,9 @@ export function startAtelier(opts: AtelierOptions) {
   const doorPoints: number[] = new Array(DOOR_POINTS.length * 2).fill(0);
   let doorNear = 0;
   let doorHover = false;
-  let ajar = 0;
+  let ajar = opts.initial > OUTSIDE ? 1 : opts.initial === OUTSIDE ? DOOR_AJAR : 0;
+  /** 準備ができる前に扉が押されたか */
+  let enterWanted = false;
   let ajarVel = 0;
   let doorOpen = 0;
   const signRect: ScreenRect = { x: 0, y: 0, w: 0, h: 0 };
@@ -549,6 +563,8 @@ export function startAtelier(opts: AtelierOptions) {
   const awaitingReady = () => cutDir < 0 && !ready && rig.at >= COVER_END;
   /** 準備を続けて進めてよい時間（ms）。これを超えたら画面を描く番を譲る */
   const WARM_SLICE = 6;
+  /** 途中の場所から始めるときは、待っている間に動くものがないので、長めに続けて早く済ませる */
+  const WARM_SLICE_STILL = 40;
   let sliceAt = 0;
   const mustWait = (light: boolean) => document.hidden || isOverlayBlocking() || !!opts.isBusy?.(light);
   /** 画面を描く番を譲り、筆が動いている間は待つ */
@@ -559,7 +575,7 @@ export function startAtelier(opts: AtelierOptions) {
   };
   /** 続けて準備を進める途中のひと息。軽い処理は、毎回譲らずにまとめて進める */
   const breathe = async (light = false) => {
-    if (mustWait(light) || performance.now() - sliceAt >= WARM_SLICE) await rest(light);
+    if (mustWait(light) || performance.now() - sliceAt >= (awaitingStart() ? WARM_SLICE_STILL : WARM_SLICE)) await rest(light);
   };
 
   /** 1 つの形だけを 1 画素に描き、形と画像を GPU へ送り終える */
@@ -665,6 +681,7 @@ export function startAtelier(opts: AtelierOptions) {
     renderer.render(scene, camera);
     ready = true;
     opts.onReady?.();
+    if (enterWanted && cutDir === 0) nav.enter();
     invalidate();
   };
 
@@ -674,6 +691,59 @@ export function startAtelier(opts: AtelierOptions) {
   let quiet = 0;
   let wasReady = false;
   let lastCursor = '';
+
+  /** いまの位置・見回し・扉の開き具合に、カメラと部屋を合わせる */
+  const aim = (swayAmt: number) => {
+    route(cur, pose);
+    // 外の道のりでは、看板の前（扉のすぐ横）を通り過ぎるまで扉は閉じたまま
+    const toDoor = cur < OUTSIDE ? Infinity : pose.z - ROOM.z1;
+    doorOpen = Math.max(ajar, smooth(clamp01((DOOR_OPEN_FROM - toDoor) / (DOOR_OPEN_FROM - DOOR_OPEN_TO))));
+    atelier.setDoor(doorOpen);
+    // 部屋の全体が見える場所（room）まで来たら外観は隠す（窓の外は写真の板が見せる）。
+    // それより手前では、足もとに扉の敷居や外の床が見えるので残しておく。
+    // 逆に扉をくぐるまでは、窓の外の大きな写真の板（約 17m×11m）を隠して描く量を減らす
+    atelier.setOutside(cur < ROOM_STOP - 0.01);
+    atelier.setWindowView(toDoor < INSIDE_VIEW_FROM);
+
+    camera.setViewOffset(sizeW, sizeH, 0, -shiftAt(cur), sizeW, sizeH);
+    // 室内の横スワイプ見回し（panYaw）は左右の向きに足す。壁の垂直は傾かない
+    const yaw = pose.yaw - panYaw;
+    pos.set(pose.x, pose.y, pose.z);
+    look.set(Math.sin(yaw) * Math.cos(pose.pitch), Math.sin(pose.pitch), -Math.cos(yaw) * Math.cos(pose.pitch));
+    camera.position.copy(pos);
+    camera.lookAt(look.add(pos));
+    if (swayAmt > 1e-5) {
+      right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      // 見ている物を中心に回り込むように、向きも少し戻す
+      camera.getWorldDirection(look).multiplyScalar(SWAY_PIVOT).add(pos);
+      camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
+      camera.lookAt(look);
+    }
+  };
+
+  /** 止まっている場所の、マウスでの揺れや見回しのない画面を撮る。次に開いたときの最初のコマと同じになる */
+  const takeSnapshot = () => {
+    if (disposed || renderer.getContext().isContextLost()) return;
+    // 準備が済む前にもう一度離れるときは、前に撮ったものをそのまま使う
+    if (!ready) return;
+    if (restedAt < OUTSIDE) {
+      clearSnapshot();
+      return;
+    }
+    const kept = { cur, panYaw, ajar };
+    cur = restedAt;
+    panYaw = 0;
+    ajar = cur > OUTSIDE ? 1 : DOOR_AJAR;
+    aim(0);
+    renderer.render(scene, camera);
+    saveSnapshot(opts.canvas, { stop: restedAt, w: sizeW, h: sizeH, portrait: atelier.portrait });
+    ({ cur, panYaw, ajar } = kept);
+    // ブラウザがページを残しておき「戻る」でそのまま再開したときは、いまの位置で描き直す
+    dirty = true;
+  };
+  window.addEventListener('pagehide', takeSnapshot);
+  window.addEventListener('pageshow', invalidate);
 
   function frame(now: number) {
     raf = 0;
@@ -723,7 +793,7 @@ export function startAtelier(opts: AtelierOptions) {
       opts.onRest?.(cur);
     }
     // 看板の前（筆で文字を書いている間）は揺らさない。筆の文字を 3D の看板の文字にぴったり重ねるため
-    const swayAmt = opts.reduceMotion ? 0 : 0.06 * smooth(clamp01((cur - 0.15) / 0.5));
+    const swayAmt = opts.reduceMotion || awaitingStart() ? 0 : 0.06 * smooth(clamp01((cur - 0.15) / 0.5));
     const sx = sway.x;
     const sy = sway.y;
     if (swayAmt > 0) {
@@ -733,8 +803,9 @@ export function startAtelier(opts: AtelierOptions) {
       if (Math.abs(pointer.x - sway.x) < 1e-4) sway.x = pointer.x;
       if (Math.abs(pointer.y - sway.y) < 1e-4) sway.y = pointer.y;
     } else {
-      sway.x = pointer.x;
-      sway.y = pointer.y;
+      // 途中の場所から始めるときは、写真と同じ正面から見せて、そこから揺れはじめる
+      sway.x = awaitingStart() ? 0 : pointer.x;
+      sway.y = awaitingStart() ? 0 : pointer.y;
     }
 
     if (!isAtAtelier()) panTargetYaw = 0;
@@ -772,33 +843,7 @@ export function startAtelier(opts: AtelierOptions) {
     const needRender = reflect || readyNow !== wasReady || cur !== prev || swayMoved || panMoved || ajar !== prevAjar || dirty;
 
     if (needRender) {
-      route(cur, pose);
-      // 外の道のりでは、看板の前（扉のすぐ横）を通り過ぎるまで扉は閉じたまま
-      const toDoor = cur < OUTSIDE ? Infinity : pose.z - ROOM.z1;
-      doorOpen = Math.max(ajar, smooth(clamp01((DOOR_OPEN_FROM - toDoor) / (DOOR_OPEN_FROM - DOOR_OPEN_TO))));
-      atelier.setDoor(doorOpen);
-      // 部屋の全体が見える場所（room）まで来たら外観は隠す（窓の外は写真の板が見せる）。
-      // それより手前では、足もとに扉の敷居や外の床が見えるので残しておく。
-      // 逆に扉をくぐるまでは、窓の外の大きな写真の板（約 17m×11m）を隠して描く量を減らす
-      atelier.setOutside(cur < ROOM_STOP - 0.01);
-      atelier.setWindowView(toDoor < INSIDE_VIEW_FROM);
-
-      camera.setViewOffset(sizeW, sizeH, 0, -shiftAt(cur), sizeW, sizeH);
-      // 室内の横スワイプ見回し（panYaw）は左右の向きに足す。壁の垂直は傾かない
-      const yaw = pose.yaw - panYaw;
-      pos.set(pose.x, pose.y, pose.z);
-      look.set(Math.sin(yaw) * Math.cos(pose.pitch), Math.sin(pose.pitch), -Math.cos(yaw) * Math.cos(pose.pitch));
-      camera.position.copy(pos);
-      camera.lookAt(look.add(pos));
-      if (swayAmt > 1e-5) {
-        right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-        up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-        // 見ている物を中心に回り込むように、向きも少し戻す
-        camera.getWorldDirection(look).multiplyScalar(SWAY_PIVOT).add(pos);
-        camera.position.addScaledVector(right, sway.x * swayAmt).addScaledVector(up, -sway.y * swayAmt * 0.6);
-        camera.lookAt(look);
-      }
-
+      aim(swayAmt);
       // 白い画面で隠れている間は描かず、代わりに準備を進める
       if (!hidden()) {
         if (reflect) {
@@ -828,7 +873,7 @@ export function startAtelier(opts: AtelierOptions) {
       wasReady = readyNow;
     }
     if (opts.onDoor) {
-      const near = ready ? panelNearness(cur, OUTSIDE) * (1 - cut) : 0;
+      const near = ready || opts.covered ? panelNearness(cur, OUTSIDE) * (1 - cut) : 0;
       if ((near > 0 && needRender) || near !== doorNear) {
         doorNear = near;
         camera.updateMatrixWorld();
@@ -888,6 +933,10 @@ export function startAtelier(opts: AtelierOptions) {
     /** 扉を押した。小屋の全体を見ているときだけ、中へ入る */
     enterDoor() {
       if (doorNear < 0.5 || cutDir > 0) return;
+      if (!ready) {
+        enterWanted = true;
+        return;
+      }
       nav.enter();
     },
     /** 扉を指し示している間、もう少し開ける */
@@ -908,6 +957,8 @@ export function startAtelier(opts: AtelierOptions) {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
       classObserver.disconnect();
+      window.removeEventListener('pagehide', takeSnapshot);
+      window.removeEventListener('pageshow', invalidate);
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('touchstart', onTouchStart);
