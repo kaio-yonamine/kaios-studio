@@ -25,8 +25,6 @@ const recent = getRecentWorks(3);
 
 <div class="atelier" data-atelier data-works={pinnedWorksJson}>
   <canvas class="atelier__canvas" aria-hidden="true"></canvas>
-  <!-- ヘッダーのリンクなどで離れた場所へ移るときに、いったん溶けて隠す白い画面 -->
-  <div class="atelier__cut" data-cut aria-hidden="true"></div>
   <!-- 画面の四隅をわずかに落として、視線を中央へ集める -->
   <div class="atelier__vignette" aria-hidden="true"></div>
 
@@ -35,6 +33,10 @@ const recent = getRecentWorks(3);
     <div class="atelier__white" data-white></div>
     <canvas class="atelier__ink" data-ink></canvas>
   </div>
+  <!-- 再読み込みなどで途中の場所から始めるとき、3D の準備が済むまで見せておく直前の画面の写真（snapshot.ts） -->
+  <div class="atelier__snapshot" data-snapshot aria-hidden="true" hidden><img alt="" decoding="sync" /></div>
+  <!-- ヘッダーのリンクなどで離れた場所へ移るときに、いったん溶けて隠す白い画面 -->
+  <div class="atelier__cut" data-cut aria-hidden="true"></div>
 
   <!-- 小屋の扉。押すと中へ入る。3D の扉の位置に重ねる。
        押せることは、扉の上の手描き風の吹き出し・扉のすき間からもれる灯り・漂う光の粒で知らせる -->
@@ -104,6 +106,30 @@ const recent = getRecentWorks(3);
   </div>
 </div>
 
+<!-- 直前の画面の写真があれば、最初のコマから見せる（下のスクリプトは読み込みを待つので、それでは白い画面が挟まる） -->
+<script is:inline>
+  (() => {
+    try {
+      const snap = JSON.parse(sessionStorage.getItem('atelier-snapshot') || 'null');
+      const stop = history.state && history.state.atelier;
+      // 高さは、スマホのブラウザのバーの出入りぶんの違いを許す
+      if (!snap || snap.stop !== stop || snap.w !== innerWidth || Math.abs(snap.h - innerHeight) > 130) return;
+      const el = document.querySelector('[data-snapshot]');
+      el.firstElementChild.src = snap.image;
+      el.dataset.portrait = snap.portrait;
+      el.hidden = false;
+      document.documentElement.classList.add('is-atelier');
+      const panel = document.querySelector(`[data-panel="${stop}"]`);
+      if (panel) {
+        panel.style.opacity = '1';
+        panel.style.visibility = 'visible';
+      }
+    } catch {
+      // 読めないときは、白い画面で待つ
+    }
+  })();
+</script>
+
 <script>
   import {
     ATELIER_STOPS,
@@ -121,6 +147,7 @@ const recent = getRecentWorks(3);
   const doorBtn = wrap?.querySelector<HTMLButtonElement>('[data-door]');
   const doorSpill = doorBtn?.querySelector<SVGPolygonElement>('[data-door-spill]');
   const cutEl = wrap?.querySelector<HTMLElement>('[data-cut]');
+  const snapshot = wrap?.querySelector<HTMLElement>('[data-snapshot]');
   const white = wrap?.querySelector<HTMLElement>('[data-white]');
   const inkCanvas = wrap?.querySelector<HTMLCanvasElement>('[data-ink]');
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -257,6 +284,7 @@ const recent = getRecentWorks(3);
       lastWhiteVisible = wVis;
       white.style.visibility = wVis ? 'visible' : 'hidden';
     }
+    if (!wVis) fadeSnapshot();
     const iVis = inkA > 0;
     if (iVis !== lastInkVisible) {
       lastInkVisible = iVis;
@@ -337,8 +365,25 @@ const recent = getRecentWorks(3);
     window.setTimeout(() => doorBtn.classList.remove('is-nudged'), 2200);
   };
 
+  // ---- 直前の画面の写真 ----
+  const covered = !!snapshot && !snapshot.hidden;
+  const dropSnapshot = () => snapshot?.remove();
+  /** 同じ画面の 3D が下に描けてから、写真を溶かす */
+  let fading = false;
+  const fadeSnapshot = () => {
+    if (fading || !snapshot?.isConnected) return;
+    fading = true;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        snapshot.classList.add('is-leaving');
+        window.setTimeout(dropSnapshot, 400);
+      }),
+    );
+  };
+
   // 3D を出せないと決まったときだけ、文字を普通のページとして並べる
   const showPlain = () => {
+    dropSnapshot();
     root.classList.remove('is-atelier', 'is-atelier-ready', 'is-atelier-writing');
     root.classList.add('is-atelier-plain');
     panels.forEach((p) => p.removeAttribute('style'));
@@ -361,7 +406,7 @@ const recent = getRecentWorks(3);
     root.classList.add('is-atelier');
     const initRect = syncInkViewport();
     if (initRect) ink?.place(initRect);
-    showPanels([]);
+    showPanels(ATELIER_STOPS.map((_, i) => (covered && i === initial ? 1 : 0)));
     let onPrepared = () => {};
     if (initial > 0) {
       // 途中の場所から始めるときは、筆の文字を一度も見せない
@@ -401,6 +446,8 @@ const recent = getRecentWorks(3);
         works: pinnedWorks,
         reduceMotion,
         prioritizeRoom: initial > 1,
+        covered,
+        portrait: covered ? snapshot.dataset.portrait : undefined,
         onReady: () => {
           root.classList.add('is-atelier-ready');
           onPrepared();
@@ -419,6 +466,7 @@ const recent = getRecentWorks(3);
           return { top: header, bottom: portrait && panel ? panel.offsetTop : visibleH };
         },
         onRestart: () => {
+          dropSnapshot();
           cameraParam = 0;
           if (reduceMotion) {
             showStillLogo();
@@ -429,6 +477,8 @@ const recent = getRecentWorks(3);
           playing = true;
         },
         onCut: (v) => {
+          // 真っ白な間に外す
+          if (v >= 1) dropSnapshot();
           if (cutting !== (v > 0)) {
             cutting = v > 0;
             wakeInk();
@@ -453,7 +503,9 @@ const recent = getRecentWorks(3);
       // ヘッダーの /#about などと、ブラウザの「戻る／進む」
       const followLink = () => {
         const i = stopFromHistory() ?? stopFromHash();
-        if (i !== undefined) atelier.goTo(i);
+        if (i === undefined) return;
+        if (reduceMotion) dropSnapshot();
+        atelier.goTo(i);
       };
       window.addEventListener('popstate', followLink);
       // 左上のロゴ: ページを読み直さず、白く溶けて最初の画面へ戻り、オープニングを流し直す
@@ -469,6 +521,7 @@ const recent = getRecentWorks(3);
         const i = a && a.hash === location.hash && a.pathname === location.pathname ? stopFromHash() : undefined;
         if (i === undefined) return;
         history.replaceState({ ...history.state, atelier: undefined }, '');
+        if (reduceMotion) dropSnapshot();
         atelier.goTo(i);
       });
     } catch (err) {
@@ -500,6 +553,7 @@ const recent = getRecentWorks(3);
   .atelier__canvas,
   .atelier__vignette,
   .atelier__cut,
+  .atelier__snapshot[hidden],
   .atelier__write,
   .atelier__door {
     display: none;
@@ -541,7 +595,8 @@ const recent = getRecentWorks(3);
     height: 100lvh;
     opacity: 0;
   }
-  :global(html.is-atelier-ready) .atelier__vignette {
+  :global(html.is-atelier-ready) .atelier__vignette,
+  .atelier__snapshot::after {
     position: fixed;
     top: 0;
     left: 0;
@@ -552,7 +607,31 @@ const recent = getRecentWorks(3);
     pointer-events: none;
     background: radial-gradient(ellipse 78% 82% at 50% 48%, rgba(28, 16, 6, 0) 52%, rgba(28, 16, 6, 0.3) 100%);
   }
-  :global(html.is-atelier-ready) .atelier__cut {
+  /* 直前の画面の写真。キャンバスと四隅の影（::after）に、同じ大きさで重ねる */
+  .atelier__snapshot {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    width: 100vw;
+    height: 100vh;
+    height: 100lvh;
+    pointer-events: none;
+    transition: opacity 0.35s ease;
+  }
+  .atelier__snapshot::after {
+    content: '';
+  }
+  .atelier__snapshot.is-leaving {
+    opacity: 0;
+  }
+  .atelier__snapshot img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  :global(html.is-atelier) .atelier__cut {
     position: fixed;
     inset: 0;
     z-index: 1;
